@@ -531,13 +531,26 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
 
       res = await request(app)
         .post(`/api/check-checkout-session/${sessionId}`)
-      expect(res.statusCode).toBe(204)
+      // Provider retrieve failure is 503 unavailable + support
+      // review (deliberate), not the old silent 204.
+      expect(res.statusCode).toBe(503)
       jest.resetModules()
 
       // test failure (booking exists, order does not exist)
+      await jest.unstable_mockModule('../src/payment/stripe.js', () => ({
+        default: {
+          checkout: {
+            sessions: {
+              retrieve: jest.fn(() => Promise.reject(Object.assign(new Error('No such checkout.session'), { code: 'resource_missing', statusCode: 404 }))),
+            },
+          },
+          paymentIntents: { retrieve: jest.fn() },
+          refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
+        },
+      }))
       res = await request(app)
         .post(`/api/check-checkout-session/${sessionId}`)
-      expect(res.statusCode).toBe(204)
+      expect(res.statusCode).toBe(404)
 
       // test failure (payment canceled)
       // res = await request(app)
@@ -578,7 +591,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'canceled' })),
+              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'canceled', metadata: { bookingId: booking2._id.toString() } })),
             },
           },
         },
@@ -586,7 +599,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
 
       stripeAPI = (await import('../src/payment/stripe.js')).default
 
-      await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toStrictEqual({ payment_status: 'canceled' })
+      await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toMatchObject({ payment_status: 'canceled' })
       expect(stripeAPI.checkout.sessions.retrieve).toHaveBeenCalledWith('123')
 
       res = await request(app)
@@ -626,16 +639,35 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         sessionId: sessionId3,
       })
       await booking3.save()
+      // R9 integrator: the paid session + succeeded intent verify
+      // against each recreated booking3 snapshot (mutable holder),
+      // so finalisation reaches the missing-member refusal, refunds,
+      // and answers 400 - the behaviour under test.
+      let missingMemberBookingId = booking3._id.toString()
       jest.resetModules()
       await jest.unstable_mockModule('../src/payment/stripe.js', () => ({
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid' })),
+              retrieve: jest.fn(() => Promise.resolve({
+                payment_status: 'paid',
+                amount_total: 31200,
+                currency: baseCurrency,
+                payment_intent: 'pi_test_123',
+                metadata: { bookingId: missingMemberBookingId },
+              })),
             },
           },
+          paymentIntents: {
+            retrieve: jest.fn(() => Promise.resolve({
+              id: 'pi_test_123',
+              status: 'succeeded',
+              amount_received: 31200,
+              currency: baseCurrency,
+              metadata: { bookingId: missingMemberBookingId },
+            })),
+          },
           // R8 five-hundreds: missing-member finalisation refunds first.
-          paymentIntents: { retrieve: jest.fn(async () => ({ id: 'pi_test_123', status: 'succeeded' })) },
           refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
           charges: { retrieve: jest.fn(async () => ({ amount: 31200, amount_refunded: 0, refunded: false })) },
         },
@@ -643,7 +675,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
 
       stripeAPI = (await import('../src/payment/stripe.js')).default
 
-      await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toStrictEqual({ payment_status: 'paid' })
+      await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toMatchObject({ payment_status: 'paid' })
       expect(stripeAPI.checkout.sessions.retrieve).toHaveBeenCalledWith('123')
 
       // car missing
@@ -679,6 +711,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         sessionId: sessionId3,
       })
       await booking3.save()
+      missingMemberBookingId = booking3._id.toString()
       res = await request(app)
         .post(`/api/check-checkout-session/${sessionId3}`)
       expect(res.statusCode).toBe(400)
@@ -711,6 +744,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         sessionId: sessionId3,
       })
       await booking3.save()
+      missingMemberBookingId = booking3._id.toString()
       res = await request(app)
         .post(`/api/check-checkout-session/${sessionId3}`)
       expect(res.statusCode).toBe(400)
@@ -743,6 +777,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         sessionId: sessionId3,
       })
       await booking3.save()
+      missingMemberBookingId = booking3._id.toString()
       res = await request(app)
         .post(`/api/check-checkout-session/${sessionId3}`)
       expect(res.statusCode).toBe(400)

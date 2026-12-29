@@ -301,8 +301,10 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
 
       res = await request(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
-      expect(res.statusCode).toBe(400)
-      expect(res.text).toBe('Payment amount mismatch')
+      // Mismatch with a completed capture refunds first: 409
+      // refunded (respondMismatch), not the old bare 400.
+      expect(res.statusCode).toBe(409)
+      expect(res.text).toContain('Payment amount mismatch; the payment was refunded')
 
       // test failure (currency mismatch)
       mockGetOrder.mockImplementation(() => Promise.resolve(mockPayPalOrder({}, {
@@ -312,8 +314,8 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
 
       res = await request(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
-      expect(res.statusCode).toBe(400)
-      expect(res.text).toBe('Payment currency mismatch')
+      expect(res.statusCode).toBe(409)
+      expect(res.text).toContain('Payment currency mismatch; the payment was refunded')
 
       // test failure (invoice id / booking id mismatch)
       mockGetOrder.mockImplementation(() => Promise.resolve(mockPayPalOrder({}, {
@@ -322,8 +324,8 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
 
       res = await request(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
-      expect(res.statusCode).toBe(400)
-      expect(res.text).toBe('Booking ID mismatch')
+      expect(res.statusCode).toBe(409)
+      expect(res.text).toContain('Booking ID mismatch; the payment was refunded')
 
       // test success (deposit)
       await booking.deleteOne()
@@ -406,7 +408,9 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
 
       res = await request(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
-      expect(res.statusCode).toBe(204)
+      // Provider lookup failure is 503 unavailable + support
+      // review (deliberate), not the old silent 204.
+      expect(res.statusCode).toBe(503)
 
       // test failure (booking exists, order does not exist)
       mockGetOrder.mockImplementation(() => Promise.resolve(undefined))
