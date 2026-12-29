@@ -42,6 +42,30 @@ const populatedPaths = [
   { path: 'supplier', select: 'fullName' },
 ]
 
+// R27 (gap-hunt #6) - the create-time purpose/method guards, shared
+// so update() and confirm() re-run them on the post-edit / stored
+// shape: the edit path was the one door where a pending entry could
+// become a Charge credit (double-collected deposit-kept money) or a
+// cheque/card deposit, and confirm() posted it without re-checking.
+const DEPOSIT_METHOD_ERROR = 'DEPOSIT_METHOD: The deposit is cash or wire transfer only; cheque and card are not allowed.'
+const CHARGE_PURPOSE_ERROR = 'CHARGE_PURPOSE_DEPOSIT_KEPT: Charge means kept from the deposit (no new money) and is posted by deposit settlement. Record new money toward an approved charge with purpose chargeCash.'
+const paymentShapeGuardError = (
+  purpose: bookcarsTypes.RentalPaymentPurpose | undefined,
+  direction: bookcarsTypes.RentalPaymentDirection | undefined,
+  method: bookcarsTypes.RentalPaymentMethod | undefined,
+): string | null => {
+  if ((purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit
+    && direction === bookcarsTypes.RentalPaymentDirection.Credit
+    && ![bookcarsTypes.RentalPaymentMethod.Cash, bookcarsTypes.RentalPaymentMethod.BankTransfer].includes(method as bookcarsTypes.RentalPaymentMethod)) {
+    return DEPOSIT_METHOD_ERROR
+  }
+  if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+    && direction === bookcarsTypes.RentalPaymentDirection.Credit) {
+    return CHARGE_PURPOSE_ERROR
+  }
+  return null
+}
+
 // OpFix26 A residual 1 - payments rows + CSV share one trashed
 // universe with the headline totals (OpFix25 A): default excludes
 // payments of trashed bookings, ?trashed=only is the explicit
@@ -244,7 +268,7 @@ export const create = async (req: Request, res: Response) => {
     if ((payload.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit
       && direction === bookcarsTypes.RentalPaymentDirection.Credit
       && ![bookcarsTypes.RentalPaymentMethod.Cash, bookcarsTypes.RentalPaymentMethod.BankTransfer].includes(payload.method)) {
-      res.status(400).send('DEPOSIT_METHOD: The deposit is cash or wire transfer only; cheque and card are not allowed.')
+      res.status(400).send(DEPOSIT_METHOD_ERROR)
       return
     }
     if (!user || !mongoose.isValidObjectId(payload?.booking) || Number.isNaN(date.getTime())
@@ -272,7 +296,7 @@ export const create = async (req: Request, res: Response) => {
     // ChargeCash (drawer-linked); a manual Charge credit double-collected.
     if (payload.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
       && direction === bookcarsTypes.RentalPaymentDirection.Credit) {
-      res.status(400).send('CHARGE_PURPOSE_DEPOSIT_KEPT: Charge means kept from the deposit (no new money) and is posted by deposit settlement. Record new money toward an approved charge with purpose chargeCash.')
+      res.status(400).send(CHARGE_PURPOSE_ERROR)
       return
     }
     if (direction === bookcarsTypes.RentalPaymentDirection.Debit) {
@@ -501,13 +525,22 @@ export const confirm = async (req: Request, res: Response) => {
       res.status(403).send('Counter agents cannot confirm payment entries')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency fxRate supplier booking source')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction purpose method amount currency fxRate supplier booking source')
     if (!payment) {
       res.sendStatus(404)
       return
     }
     if (payment.status !== bookcarsTypes.RentalPaymentStatus.Pending) {
       res.status(409).send('Only a pending payment entry can be confirmed')
+      return
+    }
+    // R27 (gap-hunt #6) - defence in depth: re-run the create guards
+    // on the stored shape, so a hand-crafted/legacy pending row
+    // (Charge credit, cheque/card deposit) can never confirm into
+    // posted money through this door either.
+    const confirmGuardError = paymentShapeGuardError(payment.purpose, payment.direction, payment.method)
+    if (confirmGuardError) {
+      res.status(400).send(confirmGuardError)
       return
     }
     // Approvals policy (owner-approved defaults 2026-11-17, effect
@@ -1935,6 +1968,37 @@ export const update = async (req: Request, res: Response) => {
       res.status(400).send('Invalid payment entry')
       return
     }
+    // R27 (gap-hunt #6) - re-run the create guards on the post-edit
+    // shape, and freeze purpose/method while an approval request is
+    // Pending/Approved: the approver decided one money movement
+    // (bucket + drawer), so re-purposing/re-methoding the pending
+    // entry at the same amount must not post a different one.
+    // Purpose/method change under a gate = reject/withdraw the
+    // request and open a new one. Ungated pending edits are
+    // unaffected apart from the guards.
+    const nextPurpose = payload.purpose || payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
+    const nextMethod = payload.method || payment.method
+    const editGuardError = paymentShapeGuardError(nextPurpose, payment.direction, nextMethod)
+    if (editGuardError) {
+      res.status(400).send(editGuardError)
+      return
+    }
+    const purposeChanged = payload.purpose !== undefined
+      && payload.purpose !== (payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent)
+    const methodChanged = payload.method !== undefined && payload.method !== payment.method
+    const amountIncrease = amount !== undefined && amount > payment.amount
+      && payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
+    let approvalGate: Awaited<ReturnType<typeof findLatestApproval>> = null
+    if (purposeChanged || methodChanged || amountIncrease) {
+      approvalGate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
+    }
+    const gateLive = approvalGate
+      && (approvalGate.status === bookcarsTypes.ApprovalDecision.Pending
+        || approvalGate.status === bookcarsTypes.ApprovalDecision.Approved)
+    if ((purposeChanged || methodChanged) && gateLive) {
+      res.status(409).send('This payment entry has an approval request; its purpose and method cannot be changed while the request is pending or approved. Reject or withdraw the request and open a new one for the changed entry.')
+      return
+    }
     if (amount !== undefined) {
       const purpose = payload.purpose || payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
       const { remaining, recorded, currency } = await getPurposeRemaining(payment.booking, purpose)
@@ -1978,13 +2042,9 @@ export const update = async (req: Request, res: Response) => {
     // Decreases stay allowed (the approval still covers them), and
     // entries with no request (below threshold, or never gated) are
     // unaffected. The cap check above already ran.
-    if (amount !== undefined && amount > payment.amount
-      && payment.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
-      const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
-      if (gate && (gate.status === bookcarsTypes.ApprovalDecision.Pending || gate.status === bookcarsTypes.ApprovalDecision.Approved)) {
-        res.status(409).send('This refund has an approval request; its amount cannot be increased while the request is pending or approved. Ask for a new approval for the higher amount first.')
-        return
-      }
+    if (amountIncrease && gateLive) {
+      res.status(409).send('This refund has an approval request; its amount cannot be increased while the request is pending or approved. Ask for a new approval for the higher amount first.')
+      return
     }
     // R15-B15 — conditional update on status Pending: a confirm
     // landing between the read above and this write must not have

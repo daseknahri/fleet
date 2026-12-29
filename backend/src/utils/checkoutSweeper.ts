@@ -12,6 +12,7 @@ import User from '../models/User'
 import * as logger from './logger'
 import { createNonOverlappingTick } from './nonOverlappingTick'
 import * as mailHelper from './mailHelper'
+import { emailParagraphAttrs, escapeHtml } from './emailHtml'
 import { createInAppNotification, deliverNotification, incrementNotificationCounter, resolveReminderRecipients } from './reminderNotify'
 import { sweepExpiredTempLicenses } from './tempLicenseSweep'
 import { getContractReceivable } from './contractReceivable'
@@ -844,9 +845,9 @@ const notifyHeldForReview = async (
       from: env.SMTP_FROM,
       to: owner.email,
       subject,
-      html: `<p>
-    ${i18n.t('HELLO')}${owner.fullName},<br><br>
-    ${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART1')}${reference}${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART2')}${deadline}${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART3')}<br><br>
+      html: `<p ${emailParagraphAttrs(owner.language)}>
+    ${i18n.t('HELLO')}${escapeHtml(owner.fullName)},<br><br>
+    ${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART1')}${escapeHtml(reference)}${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART2')}${escapeHtml(deadline)}${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART3')}<br><br>
     ${i18n.t('REGARDS')}<br>
     </p>`,
     }
@@ -913,9 +914,9 @@ const notifyRefundFailed = async (
       from: env.SMTP_FROM,
       to: owner.email,
       subject,
-      html: `<p>
-    ${i18n.t('HELLO')}${owner.fullName},<br><br>
-    ${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART1')}${reference}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART2')}${amountText}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART3')}${reason}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART4')}${deadline}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART5')}<br><br>
+      html: `<p ${emailParagraphAttrs(owner.language)}>
+    ${i18n.t('HELLO')}${escapeHtml(owner.fullName)},<br><br>
+    ${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART1')}${escapeHtml(reference)}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART2')}${escapeHtml(amountText)}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART3')}${escapeHtml(reason)}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART4')}${escapeHtml(deadline)}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART5')}<br><br>
     ${i18n.t('REGARDS')}<br>
     </p>`,
     }
@@ -977,9 +978,9 @@ const notifyProviderUnreachable = async (
       from: env.SMTP_FROM,
       to: owner.email,
       subject,
-      html: `<p>
-    ${i18n.t('HELLO')}${owner.fullName},<br><br>
-    ${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART1')}${reference}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART2')}${detail}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART3')}${deadline}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART4')}<br><br>
+      html: `<p ${emailParagraphAttrs(owner.language)}>
+    ${i18n.t('HELLO')}${escapeHtml(owner.fullName)},<br><br>
+    ${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART1')}${escapeHtml(reference)}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART2')}${escapeHtml(detail)}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART3')}${escapeHtml(deadline)}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART4')}<br><br>
     ${i18n.t('REGARDS')}<br>
     </p>`,
     }
@@ -1017,9 +1018,9 @@ const notifyHoldExpired = async (hold: { _id: mongoose.Types.ObjectId, driver: m
       from: env.SMTP_FROM,
       to: driver.email,
       subject: message,
-      html: `<p>
-    ${i18n.t('HELLO')}${driver.fullName},<br><br>
-    ${i18n.t('BOOKING_HOLD_EXPIRED_PART1')}${hold.reference || hold._id}${i18n.t('BOOKING_HOLD_EXPIRED_PART2')}${env.FRONTEND_HOST}<br><br>
+      html: `<p ${emailParagraphAttrs(driver.language)}>
+    ${i18n.t('HELLO')}${escapeHtml(driver.fullName)},<br><br>
+    ${i18n.t('BOOKING_HOLD_EXPIRED_PART1')}${escapeHtml(hold.reference || hold._id)}${i18n.t('BOOKING_HOLD_EXPIRED_PART2')}${escapeHtml(env.FRONTEND_HOST)}<br><br>
     ${i18n.t('REGARDS')}<br>
     </p>`,
     }

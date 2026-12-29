@@ -6,6 +6,7 @@ import * as env from '../config/env.config'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { renderNotificationTemplate, type TemplateVars } from './notificationTemplates'
+import { emailShell } from './emailHtml'
 
 /**
  * R10-C04 — one small shared util behind the transactional driver
@@ -37,7 +38,7 @@ export const emailDriver = async (opts: {
       from: env.SMTP_FROM,
       to: driver.email,
       subject: rendered.subject,
-      html: `<p>Hello ${driver.fullName},<br><br>${rendered.body}<br><br>Regards<br></p>`,
+      html: emailShell({ language: driver.language, name: driver.fullName, body: rendered.body }),
       ...(opts.pdf ? { attachments: [{ filename: opts.pdf.filename, content: opts.pdf.content, contentType: 'application/pdf' }] } : {}),
     })
     return !!info?.messageId

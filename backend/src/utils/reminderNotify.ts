@@ -14,6 +14,7 @@ import User from '../models/User'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { renderNotificationTemplate } from './notificationTemplates'
+import { emailShell } from './emailHtml'
 import { notifyRecipients } from './notifyPool'
 import { randomUUID } from 'node:crypto'
 
@@ -568,7 +569,7 @@ export const notifyReminderFired = async (
             from: env.SMTP_FROM,
             to: recipient.email,
             subject: rendered.subject,
-            html: `<p>Hello ${recipient.fullName},<br><br>${rendered.body}${reminder.note ? `<br><br>${reminder.note}` : ''}<br><br>Regards<br></p>`,
+            html: emailShell({ language: owner?.language, name: recipient.fullName, body: rendered.body, note: reminder.note }),
           }
           const info = await mailHelper.sendMail(mailOptions)
           return info?.messageId as string | undefined
@@ -646,7 +647,7 @@ export const notifyClientSignedOnline = async (bookingId: string): Promise<void>
         from: env.SMTP_FROM,
         to: owner.email,
         subject: rendered.subject,
-        html: `<p>Hello ${owner.fullName},<br><br>${rendered.body}<br><br>Regards<br></p>`,
+        html: emailShell({ language: owner.language, name: owner.fullName, body: rendered.body }),
       }
       const info = await mailHelper.sendMail(mailOptions)
       return info?.messageId as string | undefined

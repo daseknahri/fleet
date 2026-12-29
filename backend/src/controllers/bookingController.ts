@@ -27,6 +27,7 @@ import { isPlausiblePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../
 import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification, incrementNotificationCounter } from '../utils/reminderNotify'
 import { notifyAgencyStaff } from '../utils/staffNotify'
+import { emailParagraphAttrs, emailShell, escapeHtml } from '../utils/emailHtml'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import { sendApiError } from '../utils/apiError'
@@ -777,10 +778,10 @@ export const notify = async (driver: env.User, bookingId: string, user: env.User
       from: env.SMTP_FROM,
       to: user.email,
       subject: message,
-      html: `<p>
-    ${i18n.t('HELLO')}${user.fullName},<br><br>
-    ${message}<br><br>
-    ${helper.joinURL(env.ADMIN_HOST, `update-booking?b=${bookingId}`)}<br><br>
+      html: `<p ${emailParagraphAttrs(user.language)}>
+    ${i18n.t('HELLO')}${escapeHtml(user.fullName)},<br><br>
+    ${escapeHtml(message)}<br><br>
+    ${escapeHtml(helper.joinURL(env.ADMIN_HOST, `update-booking?b=${bookingId}`))}<br><br>
     ${i18n.t('REGARDS')}<br>
     </p>`,
     }
@@ -814,7 +815,7 @@ return
         from: env.SMTP_FROM,
         to: driver.email,
         subject: message,
-        html: `<p>Hello ${driver.fullName},<br><br>${message}<br><br>Regards<br></p>`,
+        html: emailShell({ language: driver.language, name: driver.fullName, body: message }),
       })
     }
   } catch (err) {
@@ -894,26 +895,26 @@ export const confirm = async (user: env.User, supplier: env.User, booking: env.B
     to: user.email,
     subject: `${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART2')}`,
     html:
-      `<p>
-        ${i18n.t('HELLO')}${user.fullName},<br><br>
-        ${!payLater ? `${i18n.t('BOOKING_CONFIRMED_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_CONFIRMED_PART2')}`
+      `<p ${emailParagraphAttrs(user.language)}>
+        ${i18n.t('HELLO')}${escapeHtml(user.fullName)},<br><br>
+        ${!payLater ? `${i18n.t('BOOKING_CONFIRMED_PART1')} ${escapeHtml(booking.reference || booking._id)} ${i18n.t('BOOKING_CONFIRMED_PART2')}`
         + '<br><br>' : ''}
-        ${i18n.t('BOOKING_CONFIRMED_PART3')}${car.supplier.fullName}${i18n.t('BOOKING_CONFIRMED_PART4')}${pickupLocationName}${i18n.t('BOOKING_CONFIRMED_PART5')}`
-      + `${from} ${i18n.t('BOOKING_CONFIRMED_PART6')}`
-      + `${car.name}${i18n.t('BOOKING_CONFIRMED_PART7')}`
+        ${i18n.t('BOOKING_CONFIRMED_PART3')}${escapeHtml(car.supplier.fullName)}${i18n.t('BOOKING_CONFIRMED_PART4')}${escapeHtml(pickupLocationName)}${i18n.t('BOOKING_CONFIRMED_PART5')}`
+      + `${escapeHtml(from)} ${i18n.t('BOOKING_CONFIRMED_PART6')}`
+      + `${escapeHtml(car.name)}${i18n.t('BOOKING_CONFIRMED_PART7')}`
       + `<br><br>${i18n.t('BOOKING_AMOUNT_RENT_TOTAL')}${receivable.rentalTotalInclVat} ${receivable.currency}<br>`
       + `${i18n.t('BOOKING_AMOUNT_DEPOSIT')}${receivable.refundableDeposit} ${receivable.currency}<br>`
       + `${i18n.t('BOOKING_AMOUNT_ALREADY_PAID')}${receivable.postedPayments + receivable.depositPayments} ${receivable.currency}<br>`
       + (receivable.outstandingBalance > 0
         ? `${i18n.t('BOOKING_AMOUNT_DUE_AT_PICKUP')}${receivable.outstandingBalance} ${receivable.currency}<br>`
         : `${i18n.t('BOOKING_AMOUNT_NOTHING_DUE')}<br>`)
-      + (holdDeadline ? `${i18n.t('BOOKING_AMOUNT_HOLD_EXPIRES')}${holdDeadline}.<br>` : '')
+      + (holdDeadline ? `${i18n.t('BOOKING_AMOUNT_HOLD_EXPIRES')}${escapeHtml(holdDeadline)}.<br>` : '')
       + (payLater ? `${i18n.t('BOOKING_AMOUNT_PAY_CASH_OR_WIRE')}<br>` : '')
       + `<br><br>${i18n.t('BOOKING_CONFIRMED_PART8')}<br><br>`
-      + `${i18n.t('BOOKING_CONFIRMED_PART9')}${car.supplier.fullName}${i18n.t('BOOKING_CONFIRMED_PART10')}${dropOffLocationName}${i18n.t('BOOKING_CONFIRMED_PART11')}`
-      + `${to} ${i18n.t('BOOKING_CONFIRMED_PART12')}`
-      + `<br><br>${i18n.t('BOOKING_CONFIRMED_PART13')}<br><br>${i18n.t('BOOKING_CONFIRMED_PART14')}${env.FRONTEND_HOST}<br><br>
-        ${i18n.t('BOOKING_CONFIRMED_PART15')}<a href="${env.FRONTEND_HOST}/booking-lookup">${env.FRONTEND_HOST}/booking-lookup</a><br><br>
+      + `${i18n.t('BOOKING_CONFIRMED_PART9')}${escapeHtml(car.supplier.fullName)}${i18n.t('BOOKING_CONFIRMED_PART10')}${escapeHtml(dropOffLocationName)}${i18n.t('BOOKING_CONFIRMED_PART11')}`
+      + `${escapeHtml(to)} ${i18n.t('BOOKING_CONFIRMED_PART12')}`
+      + `<br><br>${i18n.t('BOOKING_CONFIRMED_PART13')}<br><br>${i18n.t('BOOKING_CONFIRMED_PART14')}${escapeHtml(env.FRONTEND_HOST)}<br><br>
+        ${i18n.t('BOOKING_CONFIRMED_PART15')}<a href="${escapeHtml(env.FRONTEND_HOST)}/booking-lookup">${escapeHtml(env.FRONTEND_HOST)}/booking-lookup</a><br><br>
         ${i18n.t('REGARDS')}<br>
         </p>`,
   }
@@ -2582,10 +2583,10 @@ export const checkout = async (req: Request, res: Response) => {
           from: env.SMTP_FROM,
           to: user.email,
           subject: i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
-          html: `<p>
-          ${i18n.t('HELLO')}${user.fullName},<br><br>
+          html: `<p ${emailParagraphAttrs(user.language)}>
+          ${i18n.t('HELLO')}${escapeHtml(user.fullName)},<br><br>
           ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
-          ${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email || '')}&t=${encodeURIComponent(rawToken)}<br><br>
+          ${escapeHtml(`${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email || '')}&t=${encodeURIComponent(rawToken)}`)}<br><br>
           ${i18n.t('REGARDS')}<br>
           </p>`,
         }
@@ -3072,10 +3073,10 @@ export const notifyDriver = async (booking: env.Booking) => {
       from: env.SMTP_FROM,
       to: driver.email,
       subject: message,
-      html: `<p>
-    ${i18n.t('HELLO')}${driver.fullName},<br><br>
-    ${message}<br><br>
-    ${helper.joinURL(env.FRONTEND_HOST, `booking?b=${booking._id}`)}<br><br>
+      html: `<p ${emailParagraphAttrs(driver.language)}>
+    ${i18n.t('HELLO')}${escapeHtml(driver.fullName)},<br><br>
+    ${escapeHtml(message)}<br><br>
+    ${escapeHtml(helper.joinURL(env.FRONTEND_HOST, `booking?b=${booking._id}`))}<br><br>
     ${i18n.t('REGARDS')}<br>
     </p>`,
     }

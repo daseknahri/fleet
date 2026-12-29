@@ -131,6 +131,18 @@ describe('R24 provision pack boots as written (gap-hunt #2)', () => {
     expect(vars.BC_BACKUP_MAX_AGE_HOURS).toBe('36')
     expect('BC_BACKUP_LAST_AT' in vars).toBe(true)
     expect('BC_GIT_COMMIT' in vars).toBe(true)
+    // R27 (gap-hunt #5): the checklist emits the runnable backup-job
+    // env block + command; those job vars stay OUT of the app env
+    // file so the compose-parity allowlist below stays empty (the
+    // app only reads the stamp, the job writes it).
+    const { checklist } = prov.buildProvisionFiles(BASE_ARGS, { mongoPassword: 'fixture' })
+    expect(checklist).toContain('BC_BACKUP_DIR=/backups')
+    expect(checklist).toContain('BC_BACKUP_CDN_DIR=/var/www/cdn/bookcars')
+    expect(checklist).toContain('BC_BACKUP_STAMP_FILE=/bookcars/backend/logs/backup-last-at.txt')
+    expect(checklist).toContain('node scripts/backup.mjs')
+    expect(checklist).toContain('--allow-missing-files')
+    expect('BC_BACKUP_CDN_DIR' in vars).toBe(false)
+    expect('BC_BACKUP_DIR' in vars).toBe(false)
     // env.brand23: every key emitted (values are the operator's to
     // fill; required identity keys already carry real values here).
     for (const key of BRAND23) {

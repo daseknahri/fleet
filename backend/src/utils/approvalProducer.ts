@@ -8,6 +8,7 @@ import { createInAppNotification, resolveOwnerManagerRecipients } from './remind
 import { ApprovalReasonCode, ApprovalReasonParams, isApprovalReasonCode, sanitizeApprovalReasonParams } from './approvalPolicy'
 import { approvalCreatedNotification, escapeApprovalNotificationHtml } from './approvalNotification'
 import { notifyRecipients } from './notifyPool'
+import { emailParagraphAttrs, escapeHtml } from './emailHtml'
 
 /**
  * Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02).
@@ -90,7 +91,7 @@ export const notifyApprovalCreated = async (approval: {
             from: env.SMTP_FROM,
             to: recipient.email,
             subject,
-            html: `<p>${escapeApprovalNotificationHtml(body)}</p><p><a href="${env.ADMIN_HOST}/approbations">${openLabel}</a></p>`,
+            html: `<p ${emailParagraphAttrs(recipient.language)}>${escapeApprovalNotificationHtml(body)}</p><p ${emailParagraphAttrs(recipient.language)}><a href="${escapeHtml(env.ADMIN_HOST)}/approbations">${escapeHtml(openLabel)}</a></p>`,
           })
         } catch (err) {
           logger.error('[approvalProducer] Approval request email failed', err)

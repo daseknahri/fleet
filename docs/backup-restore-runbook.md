@@ -27,8 +27,11 @@ ga-backup-2026-12-29_03-00-00-000Z/
 - **Files**: `BC_BACKUP_CDN_DIR` (prod: `/var/www/cdn/bookcars`, the `cdn`
   volume) plus optional `BC_BACKUP_FILES_DIRS` (comma list). Every file
   is listed in the manifest with size, mtime and sha256, copied, and the
-  copy re-hashed. A configured-but-missing dir **fails the run**; an
-  unconfigured missing default is recorded as `state: "missing"`.
+  copy re-hashed. A configured-but-missing dir **fails the run**, and
+  so does an **unset** `BC_BACKUP_CDN_DIR` (R27 gap-hunt #5: the old
+  missing-default path stamped green with zero files backed up).
+  `--allow-missing-files` is the only way past, as a deliberate ack
+  recorded in the manifest - never the scheduled default.
 - **Env**: names only (`BC_*`, `VITE_BC_*`, `SERVICE_*` + the names in
   `backend/.env.example`), so a restore knows what must exist again.
   Values are never written anywhere.
@@ -49,7 +52,10 @@ dump. Only on an exact match:
 Any failure exits non-zero and leaves the previous stamp untouched. An
 empty database refuses to stamp (`--allow-empty` only for a deliberate
 empty provision). `--no-drill` exists for emergencies and **never**
-stamps.
+stamps. `--drill-only` also re-hashes **every manifest file entry**
+against `files/<label>/` before and after the restore drill: a file
+deleted or tampered inside an existing backup dir fails the drill,
+marks the manifest `failed`, and leaves the stamp untouched.
 
 Writes during the dump can make counts differ and fail the drill
 (fail-closed, by design): rerun in a quiet window, or set
@@ -82,7 +88,7 @@ flip `/health` to 503 — a first deploy must still start — so **alert on
 | `BC_BACKUP_DB_URI` / `BC_DB_URI` | — (required) | source; inside compose use the `mongo` host URI |
 | `BC_BACKUP_DB_NAME` | from URI, else `bookcars` | |
 | `BC_BACKUP_DIR` | `./backups` | put it on a volume that survives the app |
-| `BC_BACKUP_CDN_DIR` | `/var/www/cdn/bookcars` | set explicitly in prod so a missing volume fails loud |
+| `BC_BACKUP_CDN_DIR` | `/var/www/cdn/bookcars` | **required explicitly** (unset fails, R27); `--allow-missing-files` ack only |
 | `BC_BACKUP_FILES_DIRS` | — | extra dirs, comma list |
 | `BC_BACKUP_STAMP_FILE` | `<BC_BACKUP_DIR>/BC_BACKUP_LAST_AT.txt` | |
 | `BC_BACKUP_ENV_FILE` | — | optional dotenv file whose `BC_BACKUP_LAST_AT=` line is updated |
@@ -158,7 +164,10 @@ CDN/fichiers, hash vérifié après copie).
 - **Fichiers** : `BC_BACKUP_CDN_DIR` (prod : `/var/www/cdn/bookcars`,
   volume `cdn`) + `BC_BACKUP_FILES_DIRS` optionnel. Chaque fichier est
   listé (taille, mtime, sha256), copié, puis re-hashé. Un dossier
-  configuré mais absent **fait échouer** l'exécution.
+  configuré mais absent **fait échouer** l'exécution, tout comme un
+  `BC_BACKUP_CDN_DIR` **non défini** (R27 #5). `--allow-missing-files`
+  est le seul contournement, en acquittement délibéré consigné dans le
+  manifeste - jamais le défaut planifié.
 - **Env** : noms uniquement, jamais les valeurs.
 
 ### Le test de restauration (pourquoi le tampon a un sens)
@@ -173,7 +182,10 @@ sauvegarde, pas du test — re-tester une vieille sauvegarde avec
 rétention s'applique. Tout échec sort en erreur et laisse l'ancien
 tampon intact. Une base vide refuse le tampon (`--allow-empty`
 uniquement pour un provisionnement vide délibéré). `--no-drill` ne
-tamponne **jamais**.
+tamponne **jamais**. `--drill-only` re-hashe aussi **chaque entrée
+fichier du manifeste** avant et après le test : un fichier supprimé ou
+altéré dans un dossier de sauvegarde existant fait échouer le test,
+marque le manifeste `failed` et laisse le tampon intact.
 
 Des écritures pendant le dump peuvent faire différer les comptages et
 échouer le test (fermé par défaut, volontaire) : relancer en période
