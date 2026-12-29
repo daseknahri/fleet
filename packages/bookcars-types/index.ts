@@ -3324,6 +3324,10 @@ export interface MaintenanceExpense {
   car?: string | Car | null
   // F7 / W3 M-5 — the work order this expense belongs to, if any.
   workOrder?: string | MaintenanceWorkOrder | null
+  // Car-Pro R2 28 Dec 2026 — optional contract link: this expense was
+  // incurred for one rental contract (fuel top-up, cleaning, fine paid
+  // for that rental). Cost attribution only; never client money.
+  booking?: string | Booking | null
   // 25 Dec 2026 (merge) - the one classification. Legacy rows may
   // still be uncategorised until the lazy backfill maps type ->
   // system category; every write now sets it.
@@ -3585,6 +3589,11 @@ export interface UpsertMaintenanceExpensePayload {
   // create; null = unlink; an id must exist, belong to the expense's
   // agency, and (when the expense has a car) to that same car.
   workOrder?: string | null
+  // Car-Pro R2 — optional contract link: omit = leave unchanged on
+  // update / unlinked on create; null = unlink; an id must exist,
+  // belong to the expense's agency, and match the expense car when
+  // one is chosen (the car is derived from the contract otherwise).
+  booking?: string | null
   // 25 Dec 2026 (merge) - send category (the one list). Omit on
   // update = leave unchanged; null = re-resolve from type (or the
   // Other system category). An id must exist and belong to the
@@ -4107,6 +4116,51 @@ export interface OverdueReceivableResponse {
   rows: OverdueReceivableRow[]
   outstandingTotal: number
   overdueTotal: number
+}
+
+/** Car-Pro R2 28 Dec 2026 — cautions (deposits) ledger row. Deposit
+ * money is a liability, never revenue: stillHeld + kept + returned
+ * reconciles to what was collected; due is what was never collected. */
+export type CautionStatusChip = 'active' | 'late' | 'reserved' | 'waiting' | 'completed' | 'cancelled'
+export interface CautionRow {
+  booking: Booking
+  statusChip: CautionStatusChip
+  lifecycle?: ContractLifecycle
+  status?: BookingStatus
+  currency: string
+  /** Contract deposit amount (snapshot / car fallback). */
+  depositAmount: number
+  /** Still to collect from the client. */
+  depositDue: number
+  /** Net deposit money received (in minus returned). */
+  depositNet: number
+  /** In hand for the client right now: max(0, net - kept). */
+  depositStillHeld: number
+  /** Returned to the client (posted deposit debits). */
+  depositReturned: number
+  /** Kept against approved charges (Charge reclassification). */
+  depositKept: number
+}
+export interface CautionsResponse {
+  metricDictionaryVersion: string
+  rows: CautionRow[]
+  totals: { depositDue: number, depositStillHeld: number, depositReturned: number, depositKept: number }
+}
+
+/** Car-Pro R2 — per-contract cost view: expenses linked to the
+ * contract plus approved client charges, kept as separate totals
+ * (agency cost vs client charge are never summed together). */
+export interface ContractCostsResponse {
+  bookingId: string
+  currency: string
+  expenses: Array<{
+    _id: string, date: Date | string, type: MaintenanceExpenseType, amount: number,
+    paidAmount: number, vendor?: string, note?: string,
+  }>
+  expensesTotal: number
+  expensesPaid: number
+  expensesUnpaid: number
+  approvedChargesTotal: number
 }
 
 export interface Data<T> {

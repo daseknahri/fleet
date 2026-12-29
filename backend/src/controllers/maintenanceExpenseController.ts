@@ -14,6 +14,7 @@ import MaintenanceCategory from '../models/MaintenanceCategory'
 import MaintenanceExpenseAudit from '../models/MaintenanceExpenseAudit'
 import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
+import Booking from '../models/Booking'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import RecurringObligation from '../models/RecurringObligation'
 import CashMovement from '../models/CashMovement'
@@ -142,6 +143,14 @@ export const normalizeMaintenanceExpensePayload = (payload: bookcarsTypes.Upsert
       : strictText(payload.workOrder)
   // Next pass - category: undefined = not supplied, null = uncategorised,
   // otherwise an id (validated by the caller against the agency).
+  // Car-Pro R2 — booking (contract link): undefined = not supplied,
+  // null = unlink, otherwise an id validated by the caller (same
+  // agency, same car when one is chosen).
+  const booking = payload.booking === undefined
+    ? undefined
+    : payload.booking === null
+      ? null
+      : strictText(payload.booking)
   const category = payload.category === undefined
     ? undefined
     : payload.category === null
@@ -152,6 +161,8 @@ export const normalizeMaintenanceExpensePayload = (payload: bookcarsTypes.Upsert
   if (vendor === null || note === null || receipt === null || carRaw === null
     || (payload.workOrder !== undefined && payload.workOrder !== null && typeof payload.workOrder !== 'string')
     || (payload.category !== undefined && payload.category !== null && typeof payload.category !== 'string')
+    || (payload.booking !== undefined && payload.booking !== null && typeof payload.booking !== 'string')
+    || (booking !== undefined && booking !== null && !mongoose.isValidObjectId(booking))
     || (car !== undefined && !mongoose.isValidObjectId(car))
     || (workOrder !== undefined && workOrder !== null && !mongoose.isValidObjectId(workOrder))
     || (category !== undefined && category !== null && !mongoose.isValidObjectId(category))
@@ -177,7 +188,7 @@ export const normalizeMaintenanceExpensePayload = (payload: bookcarsTypes.Upsert
 
   return {
     car, date, type: payload.type, amount, paidAmount, mileage,
-    vendor: vendor as string, note: note as string, receipt, workOrder, category,
+    vendor: vendor as string, note: note as string, receipt, workOrder, booking, category,
     scope: payload.scope, expenseKind: payload.expenseKind,
     identity: identity || undefined,
     identityKey: identity ? identityKeyFor(identity) : undefined,
@@ -277,6 +288,21 @@ const getWorkOrderInScope = async (workOrderId: string, supplierId: string, carI
     return null
   }
   return workOrder
+}
+
+/** Car-Pro R2 — the linked contract must exist, belong to the
+ * expense's agency, not be trashed, and (when the expense has a
+ * car) be a rental of that same car. A contract cost on the wrong
+ * car would poison both the per-contract and per-car totals. */
+const getBookingInScope = async (bookingId: string, supplierId: string, carId?: string | null) => {
+  const booking = await Booking.findOne({ _id: bookingId, supplier: supplierId, deletedAt: null }).select('_id car supplier')
+  if (!booking) {
+    return null
+  }
+  if (carId && String(booking.car || '') !== carId.toString()) {
+    return null
+  }
+  return booking
 }
 
 const isAllowedReceipt = (filename: string) => {
@@ -421,8 +447,11 @@ export const fixedDoorError = (body: bookcarsTypes.UpsertMaintenanceExpensePaylo
   if (body?.expenseKind && !body?.scope) {
     return 'EXPENSE_SCOPE_REQUIRED: Choose whether this expense is for a car or for the agency.'
   }
-  if (body?.scope === bookcarsTypes.ExpenseScope.Car && !body?.car) {
+  if (body?.scope === bookcarsTypes.ExpenseScope.Car && !body?.car && !body?.booking) {
     return 'EXPENSE_SCOPE_MISMATCH: Scope is car but no car was chosen.'
+  }
+  if (body?.scope === bookcarsTypes.ExpenseScope.Agency && body?.booking) {
+    return 'EXPENSE_SCOPE_MISMATCH: A contract-linked expense is a car expense. Choose car scope or clear the contract.'
   }
   if (body?.scope === bookcarsTypes.ExpenseScope.Agency && body?.car) {
     return 'EXPENSE_SCOPE_MISMATCH: Scope is agency but a car was chosen. Clear the car or choose car scope.'
@@ -478,6 +507,24 @@ export const create = async (req: Request, res: Response) => {
     // audit the access with the car's agency.
     if (isAdmin && car) {
       await logAdminCrossAgencyAccess(req, [expenseSupplier], 'maintenance-expense:create')
+    }
+
+    // Car-Pro R2 — contract link: same agency, same car. With no car
+    // chosen the contract's car is derived (a contract cost is always
+    // a car cost), so per-car totals stay true.
+    if (payload.booking) {
+      const linkedBooking = await getBookingInScope(payload.booking, expenseSupplier, car ? car._id.toString() : null)
+      if (!linkedBooking) {
+        res.status(400).send('Contract not found for this expense')
+        return
+      }
+      if (!car && linkedBooking.car) {
+        car = await getCarInScope(String(linkedBooking.car), expenseSupplier, isAdmin)
+        if (!car) {
+          res.status(400).send('Contract not found for this expense')
+          return
+        }
+      }
     }
 
     // F7 / W3 M-5 — the linked work order must belong to the expense's
@@ -550,6 +597,7 @@ export const create = async (req: Request, res: Response) => {
       existing.supplier.toString() === expenseSupplier
       && String(existing.car || '') === String(car ? car._id : '')
       && String(existing.workOrder || '') === String(payload.workOrder || '')
+      && String(existing.booking || '') === String(payload.booking || '')
       && String(existing.category || '') === classification.categoryId
       && existing.type === classification.type
       && Math.abs(Number(existing.amount) - payload.amount) <= 0.005
@@ -561,6 +609,8 @@ export const create = async (req: Request, res: Response) => {
         { path: 'car', select: 'name licensePlate' },
         { path: 'supplier', select: 'fullName' },
         { path: 'workOrder', select: 'title status' },
+      { path: 'booking', select: 'reference from to' },
+        { path: 'booking', select: 'reference from to' },
         { path: 'category', select: 'name color systemKey active' },
       ])
       res.status(200).json({ ...withPaymentState(existing), duplicate: true, message: DUPLICATE_RECORDED_MESSAGE })
@@ -671,12 +721,14 @@ export const create = async (req: Request, res: Response) => {
       { field: 'amount', after: expense.amount },
       { field: 'car', after: changeValue(car ? car._id : null) },
       { field: 'workOrder', after: changeValue(expense.workOrder) },
+      { field: 'booking', after: changeValue(expense.booking) },
       { field: 'category', after: changeValue(expense.category) },
     ])
     await expense.populate([
       { path: 'car', select: 'name licensePlate' },
       { path: 'supplier', select: 'fullName' },
       { path: 'workOrder', select: 'title status' },
+      { path: 'booking', select: 'reference from to' },
       { path: 'category', select: 'name color systemKey active' },
     ])
     res.status(201).json(withPaymentState(expense))
@@ -725,6 +777,29 @@ export const update = async (req: Request, res: Response) => {
       if (!car || car.supplier.toString() !== expense.supplier.toString()) {
         res.status(400).send('Vehicle must belong to the expense agency')
         return
+      }
+    }
+
+    // Car-Pro R2 — contract link on update: undefined keeps the
+    // current link, null unlinks, an id must be same-agency and
+    // match the effective car (derived from the contract when the
+    // payload carries no car). An unchanged link whose car changed
+    // under it is refused the same way.
+    const effectiveBookingId = payload.booking !== undefined
+      ? payload.booking
+      : (expense.booking ? expense.booking.toString() : null)
+    if (effectiveBookingId) {
+      const linkedBooking = await getBookingInScope(effectiveBookingId, expense.supplier.toString(), car ? car._id.toString() : null)
+      if (!linkedBooking) {
+        res.status(400).send('Contract not found for this expense')
+        return
+      }
+      if (!car && linkedBooking.car) {
+        car = await getCarInScope(String(linkedBooking.car), expense.supplier.toString(), user.type === bookcarsTypes.UserType.Admin)
+        if (!car || car.supplier.toString() !== expense.supplier.toString()) {
+          res.status(400).send('Contract not found for this expense')
+          return
+        }
       }
     }
 
@@ -804,6 +879,7 @@ export const update = async (req: Request, res: Response) => {
       note: expense.note,
       receipt: expense.receipt,
       workOrder: expense.workOrder ? expense.workOrder.toString() : null,
+      booking: expense.booking ? expense.booking.toString() : null,
       category: expense.category ? expense.category.toString() : null,
     }
 
@@ -828,6 +904,9 @@ export const update = async (req: Request, res: Response) => {
     }
     if (payload.workOrder !== undefined) {
       expense.workOrder = payload.workOrder ? new mongoose.Types.ObjectId(payload.workOrder) : null as unknown as typeof expense.workOrder
+    }
+    if (payload.booking !== undefined) {
+      expense.booking = payload.booking ? new mongoose.Types.ObjectId(payload.booking) : null as unknown as typeof expense.booking
     }
     expense.category = new mongoose.Types.ObjectId(classification.categoryId) as unknown as typeof expense.category
     expense.scope = payload.scope || scopeForCar(car ? car._id.toString() : undefined)
@@ -856,6 +935,7 @@ await removePrivateReceipt(previousReceipt)
       note: expense.note,
       receipt: expense.receipt,
       workOrder: expense.workOrder ? expense.workOrder.toString() : null,
+      booking: expense.booking ? expense.booking.toString() : null,
       category: expense.category ? expense.category.toString() : null,
     }
     const changes = (Object.keys(before) as Array<keyof typeof before>)
@@ -868,6 +948,7 @@ await removePrivateReceipt(previousReceipt)
       { path: 'car', select: 'name licensePlate' },
       { path: 'supplier', select: 'fullName' },
       { path: 'workOrder', select: 'title status' },
+      { path: 'booking', select: 'reference from to' },
       { path: 'category', select: 'name color systemKey active' },
     ])
     res.json(withPaymentState(expense))

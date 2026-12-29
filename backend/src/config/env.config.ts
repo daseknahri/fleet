@@ -2049,6 +2049,8 @@ export interface MaintenanceExpense extends Document {
   car?: Types.ObjectId | null
   // F7 / W3 M-5 — the work order this expense belongs to, if any.
   workOrder?: Types.ObjectId | null
+  // Car-Pro R2 28 Dec 2026 — optional contract link (cost attribution).
+  booking?: Types.ObjectId | null
   // Next pass - the agency-created category (MaintenanceCategory), if any.
   // Null/absent = uncategorised (legacy expenses stay valid).
   category?: Types.ObjectId | null

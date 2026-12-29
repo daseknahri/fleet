@@ -12,6 +12,11 @@ const routes = {
   exportCsv: '/api/rental-payments/export.csv',
   // F6 / W3 P-3 — shared outstanding/receivable table (ReadPayments).
   overdue: '/api/rental-payments/overdue',
+  // Car-Pro R2 28 Dec 2026 — cautions ledger + per-contract costs
+  // (ReadPayments, like overdue; deposit/cost money is never shown
+  // to roles without payment reading).
+  cautions: '/api/rental-payments/cautions',
+  contractCosts: '/api/rental-payments/bookings/:bookingId/contract-costs',
   // GH-11 — pending wire/manual refunds list (ReadPayments).
   pendingRefunds: '/api/rental-payments/pending-refunds',
   // WhatsApp payment flow: staff queue of declared transfers awaiting

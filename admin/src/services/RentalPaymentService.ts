@@ -117,3 +117,11 @@ export const confirm = (paymentId: string, amount?: number): Promise<bookcarsTyp
 
 export const rejectWhatsApp = (paymentId: string, reason: string): Promise<bookcarsTypes.RentalPayment> =>
   axiosInstance.post(`/api/rental-payments/${encodeURIComponent(paymentId)}/reject-whatsapp`, { reason }, { withCredentials: true }).then((res) => res.data)
+
+// Car-Pro R2 28 Dec 2026 — cautions ledger + per-contract costs
+// (ReadPayments, same gate as the receivables table).
+export const cautions = (): Promise<bookcarsTypes.CautionsResponse> =>
+  axiosInstance.get('/api/rental-payments/cautions', { withCredentials: true }).then((res) => res.data)
+
+export const contractCosts = (bookingId: string): Promise<bookcarsTypes.ContractCostsResponse> =>
+  axiosInstance.get(`/api/rental-payments/bookings/${encodeURIComponent(bookingId)}/contract-costs`, { withCredentials: true }).then((res) => res.data)

@@ -10,6 +10,7 @@ import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded'
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded'
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded'
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
+import WhatsAppIcon from '@mui/icons-material/WhatsApp'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import Layout from '@/components/Layout'
@@ -26,6 +27,7 @@ import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { buildWhatsAppUrl, formatTemplate } from '@/utils/whatsapp'
 
 import '@/assets/css/payments.css'
 
@@ -193,10 +195,10 @@ const Payments = () => {
   // GH-02 / Wave 3.1 + GH-11 — Payments tabs: the receivables chase
   // ('receivables', the morning view), the ledger ('payments') and
   // the pending refunds ('refunds').
-  type PaymentsTab = 'payments' | 'receivables' | 'refunds'
+  type PaymentsTab = 'payments' | 'receivables' | 'refunds' | 'cautions'
   type ReceivablesFilter = 'all' | 'overdue-due-soon' | 'overdue' | 'due-soon' | 'confirmed-unpaid' | 'paid-unconfirmed' | 'holds-expiring' | 'paid-in-full' | 'age-current' | 'age-1-7' | 'age-8-30' | 'age-30-plus'
   const tabParam = searchParams.get('tab')
-  const activeTab: PaymentsTab = tabParam === 'payments' || tabParam === 'refunds' ? tabParam : 'receivables'
+  const activeTab: PaymentsTab = tabParam === 'payments' || tabParam === 'refunds' || tabParam === 'cautions' ? tabParam : 'receivables'
   const setActiveTab = (tab: PaymentsTab) => updateParams({ tab: tab === 'receivables' ? null : tab })
   const filterParam = searchParams.get('filter') || 'overdue-due-soon'
   const receivablesFilter: ReceivablesFilter = ([
@@ -220,6 +222,10 @@ const Payments = () => {
   const clientIdParam = searchParams.get('clientId')
   const clientIdFilter = clientIdParam && /^[0-9a-fA-F]{24}$/.test(clientIdParam) ? clientIdParam : undefined
   const [pendingRefunds, setPendingRefunds] = useState<RentalPaymentService.PendingRefundsResponse | null>(null)
+  // Car-Pro R2 — cautions ledger + per-contract costs dialog.
+  const [cautionsData, setCautionsData] = useState<bookcarsTypes.CautionsResponse | null>(null)
+  const [costsFor, setCostsFor] = useState<{ booking: bookcarsTypes.Booking, costs: bookcarsTypes.ContractCostsResponse | null } | null>(null)
+  const [chasingId, setChasingId] = useState('')
   const [markingRefundId, setMarkingRefundId] = useState<string | null>(null)
   const [confirmingId, setConfirmingId] = useState('')
   const [noShowId, setNoShowId] = useState('')
@@ -348,6 +354,22 @@ const Payments = () => {
       void refreshReceivables()
     }
   }, [refreshReceivables, agencyPermissions?.loaded, paymentsDenied])
+
+  // Car-Pro R2 — cautions ledger fetch (degrades to empty, never
+  // breaks the page, same rule as collections/refunds).
+  const refreshCautions = useCallback(async () => {
+    try {
+      setCautionsData(await RentalPaymentService.cautions())
+    } catch {
+      setCautionsData(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (agencyPermissions?.loaded && !paymentsDenied && activeTab === 'cautions') {
+      void refreshCautions()
+    }
+  }, [refreshCautions, agencyPermissions?.loaded, paymentsDenied, activeTab])
 
   // R6-26 — the dialog's Rent/Deposit caps come from the
   // purpose-remaining endpoint (server side, VAT-inclusive cap,
@@ -848,6 +870,66 @@ const Payments = () => {
     }
   }
 
+  // Car-Pro R2 — WhatsApp chase on the receivables row: prefilled
+  // balance + due date in the operator's language (fr/ar first-class),
+  // opened in the operator's own WhatsApp. The click logs a CONTACT
+  // (context receivables-chase) — never a payment, never money moved.
+  const chaseUrlFor = (row: ReceivableRow): string | null => {
+    const driver = row.booking?.driver
+    const phone = driver && typeof driver !== 'string' ? driver.phone : undefined
+    const due = row.paymentDueAt || row.dueAt || row.booking.to
+    const message = formatTemplate(strings.WA_CHASE_MSG, {
+      client: customerName(row.booking),
+      reference: bookingLabel(row.booking),
+      amount: formatAmount(row.outstandingBalance + row.depositDue),
+      currency: row.currency || 'MAD',
+      due: due ? formatDate(new Date(due)) : '—',
+    })
+    return buildWhatsAppUrl(phone, message)
+  }
+
+  const handleWhatsAppChase = async (row: ReceivableRow) => {
+    const url = chaseUrlFor(row)
+    const bookingId = row.booking._id
+    if (!url || chasingId || !bookingId) {
+      return
+    }
+    globalThis.open(url, '_blank', 'noopener')
+    setChasingId(bookingId)
+    try {
+      await BookingService.contactLogBooking(bookingId, 'whatsapp', 'whatsapp-chase', 'receivables-chase')
+      setNotice(strings.WA_CHASE_LOGGED)
+      await refreshReceivables()
+    } catch (error) {
+      helper.error(error)
+    } finally {
+      setChasingId('')
+    }
+  }
+
+  const cautionChipLabel = (chip: bookcarsTypes.CautionStatusChip) => (
+    chip === 'active' ? strings.CAUTION_ACTIVE
+      : chip === 'late' ? strings.CAUTION_LATE
+        : chip === 'reserved' ? strings.CAUTION_RESERVED
+          : chip === 'waiting' ? strings.CAUTION_WAITING
+            : chip === 'completed' ? strings.CAUTION_COMPLETED
+              : strings.CAUTION_CANCELLED
+  )
+
+  const openContractCosts = async (booking: bookcarsTypes.Booking) => {
+    if (!booking._id) {
+      return
+    }
+    setCostsFor({ booking, costs: null })
+    try {
+      const costs = await RentalPaymentService.contractCosts(booking._id)
+      setCostsFor((current) => (current && current.booking._id === booking._id ? { booking, costs } : current))
+    } catch (error) {
+      helper.error(error)
+      setCostsFor(null)
+    }
+  }
+
   const handleMarkNoShow = async (bookingId?: string) => {
     if (!bookingId || noShowId) {
       return
@@ -946,12 +1028,13 @@ const Payments = () => {
           <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.DEPOSITS_HELD_TOTAL}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : depositsHeldTotal === null ? '—' : formatAmount(depositsHeldTotal)}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-payments__summary-icon"><ReceiptLongRoundedIcon /></span><small>{strings.ENTRIES}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : paymentsTotal}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-payments__summary-icon agency-payments__summary-icon--warning"><WarningAmberRoundedIcon /></span><small>{strings.OVERDUE}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : overdueTotal === null ? '—' : formatAmount(overdueTotal)}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {typeof collections.collectionRatePct !== 'number' || !Number.isFinite(collections.collectionRatePct) ? '—' : `${collections.collectionRatePct.toFixed(0)}%`}{collections.trashedCollected ? ` · ${strings.TRASHED_EXCLUDED.replace('{amount}', formatAmount(collections.trashedCollected))}` : ''}</small>}</CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {typeof collections.collectionRatePct !== 'number' || !Number.isFinite(collections.collectionRatePct) ? '—' : `${collections.collectionRatePct.toFixed(0)}%`}{collections.trashedCollected ? ` · ${strings.TRASHED_EXCLUDED.replace('{amount}', formatAmount(collections.trashedCollected))}` : ''}<br />{strings.COLLECTION_FORMULA}</small>}</CardContent></Card>
         </div>
         <div className="agency-payments__tabs" role="tablist">
           <Button variant={activeTab === 'receivables' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('receivables')}>{strings.TAB_RECEIVABLES}</Button>
           <Button variant={activeTab === 'payments' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('payments')}>{strings.TAB_PAYMENTS}</Button>
           <Button variant={activeTab === 'refunds' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('refunds')}>{strings.TAB_REFUNDS}{pendingRefunds && pendingRefunds.count > 0 ? ` (${pendingRefunds.count})` : ''}</Button>
+          <Button variant={activeTab === 'cautions' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('cautions')}>{strings.TAB_CAUTIONS}</Button>
         </div>
         {activeTab === 'receivables' && (
         <section className="agency-payments__panel agency-payments__receivables">
@@ -1006,6 +1089,18 @@ const Payments = () => {
                     overflow menu: every row shows one primary
                     action (Take payment), row heights stay
                     consistent. */}
+                {(row.outstandingBalance > 0 || row.depositDue > 0) && (
+                  <IconButton
+                    size="small"
+                    aria-label={strings.WA_CHASE}
+                    title={chaseUrlFor(row) ? strings.WA_CHASE : strings.WA_CHASE_NO_PHONE}
+                    disabled={!chaseUrlFor(row) || chasingId === row.booking._id}
+                    onClick={() => void handleWhatsAppChase(row)}
+                    sx={{ width: 44, height: 44 }}
+                  >
+                    <WhatsAppIcon />
+                  </IconButton>
+                )}
                 {hasSecondaryActions(row) && (
                   <IconButton size="small" aria-label={strings.MORE_ACTIONS} onClick={(e) => { setActionsMenuAnchor(e.currentTarget); setActionsMenuRow(row) }}>
                     <MoreVertIcon />
@@ -1014,6 +1109,40 @@ const Payments = () => {
               </span>
             </div>
           ))}
+        </section>
+        )}
+        {activeTab === 'cautions' && (
+        <section className="agency-payments__panel agency-payments__receivables">
+          <div className="agency-payments__panel-title">{strings.CAUTIONS_TITLE}<HelpIcon text={strings.CAUTIONS_HELP} /></div>
+          <div className="agency-payments__table-head agency-payments__cautions-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.STATUS}</span><span>{strings.DEPOSIT_AMOUNT}</span><span>{strings.DEPOSIT_DUE}</span><span>{strings.DEPOSIT_STILL_HELD}</span><span>{strings.DEPOSIT_RETURNED}</span><span>{strings.DEPOSIT_KEPT}</span><span>{strings.ACTIONS}</span></div>
+          {!cautionsData || cautionsData.rows.length === 0 ? (
+            <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_CAUTIONS}</p></div>
+          ) : cautionsData.rows.map((row) => (
+            <div className="agency-payments__row agency-payments__cautions-row" key={row.booking._id}>
+              <strong data-label={strings.CONTRACT}>{bookingLabel(row.booking)}</strong>
+              <span data-label={strings.CUSTOMER}>{customerName(row.booking)}</span>
+              <span data-label={strings.VEHICLE}>{carName(row.booking)}</span>
+              <span data-label={strings.STATUS}><Chip size="small" label={cautionChipLabel(row.statusChip)} color={row.statusChip === 'late' ? 'warning' : row.statusChip === 'active' ? 'success' : 'default'} variant="outlined" /></span>
+              <span data-label={strings.DEPOSIT_AMOUNT}>{formatAmount(row.depositAmount)}</span>
+              <span data-label={strings.DEPOSIT_DUE}>{formatAmount(row.depositDue)}</span>
+              <strong data-label={strings.DEPOSIT_STILL_HELD}>{formatAmount(row.depositStillHeld)}</strong>
+              <span data-label={strings.DEPOSIT_RETURNED}>{formatAmount(row.depositReturned)}</span>
+              <span data-label={strings.DEPOSIT_KEPT}>{formatAmount(row.depositKept)}</span>
+              <span data-label={strings.ACTIONS}>
+                <Button size="small" variant="outlined" sx={{ minHeight: 44 }} onClick={() => void openContractCosts(row.booking)}>{strings.CONTRACT_COSTS}</Button>
+              </span>
+            </div>
+          ))}
+          {cautionsData && cautionsData.rows.length > 0 && (
+            <div className="agency-payments__row agency-payments__cautions-row agency-payments__cautions-totals">
+              <strong>{strings.CAUTIONS_TOTAL}</strong><span /><span /><span /><span />
+              <strong data-label={strings.DEPOSIT_DUE}>{formatAmount(cautionsData.totals.depositDue)}</strong>
+              <strong data-label={strings.DEPOSIT_STILL_HELD}>{formatAmount(cautionsData.totals.depositStillHeld)}</strong>
+              <strong data-label={strings.DEPOSIT_RETURNED}>{formatAmount(cautionsData.totals.depositReturned)}</strong>
+              <strong data-label={strings.DEPOSIT_KEPT}>{formatAmount(cautionsData.totals.depositKept)}</strong>
+              <span />
+            </div>
+          )}
         </section>
         )}
         {activeTab === 'refunds' && (
@@ -1123,6 +1252,33 @@ const Payments = () => {
           <MenuItem disabled={noShowId === actionsMenuRow.booking._id} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); handleMarkNoShow(id) }}>{strings.MARK_NO_SHOW}</MenuItem>
         )}
       </Menu>
+      {/* Car-Pro R2 — per-contract costs: linked expenses (agency
+          cost) and approved client charges as separate totals. */}
+      <Dialog open={!!costsFor} onClose={() => setCostsFor(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{strings.CONTRACT_COSTS}{costsFor ? ` — ${bookingLabel(costsFor.booking)}` : ''}</DialogTitle>
+        <DialogContent className="agency-payments__form">
+          {!costsFor?.costs ? (
+            <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div>
+          ) : (
+            <>
+              {costsFor.costs.expenses.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">{strings.NO_CONTRACT_EXPENSES}</Typography>
+              ) : costsFor.costs.expenses.map((expense) => (
+                <div className="agency-payments__cost-line" key={expense._id}>
+                  <span>{formatDate(new Date(expense.date))} · {expense.vendor || expense.type}{expense.note ? ` — ${expense.note}` : ''}</span>
+                  <strong>{formatAmount(expense.amount)}</strong>
+                </div>
+              ))}
+              <div className="agency-payments__cost-line"><span>{strings.EXPENSES_TOTAL}</span><strong>{formatAmount(costsFor.costs.expensesTotal)}</strong></div>
+              <div className="agency-payments__cost-line"><span>{strings.EXPENSES_PAID} / {strings.EXPENSES_UNPAID}</span><strong>{formatAmount(costsFor.costs.expensesPaid)} / {formatAmount(costsFor.costs.expensesUnpaid)}</strong></div>
+              <div className="agency-payments__cost-line"><span>{strings.APPROVED_CHARGES_TOTAL}</span><strong>{formatAmount(costsFor.costs.approvedChargesTotal)}</strong></div>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCostsFor(null)} sx={{ minHeight: 44 }}>{strings.CLOSE}</Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={dialogOpen} onClose={() => { if (!saving) { setDialogOpen(false); setRefundBooking(null) } }} fullWidth maxWidth="sm">
         <DialogTitle>{editingPayment ? strings.EDIT_PAYMENT : strings.NEW}<HelpIcon text={`${helpStrings.HELP_RECORD_PAYMENT} ${helpStrings.HELP_PARTIAL_OVERPAY} ${helpStrings.HELP_CHARGE_KEPT_VS_CASH}`} /></DialogTitle>
         <DialogContent className="agency-payments__form">

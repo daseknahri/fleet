@@ -57,6 +57,10 @@ const maintenanceExpenseSchema = new Schema<env.MaintenanceExpense>(
     receipt: { type: String, trim: true, maxlength: 255 },
     // F7 / W3 M-5 — the work order this expense belongs to, if any.
     workOrder: { type: Schema.Types.ObjectId, ref: 'MaintenanceWorkOrder', index: true },
+    // Car-Pro R2 28 Dec 2026 — optional contract link (cost
+    // attribution only; validated same-agency + same-car in the
+    // controller, exactly like workOrder).
+    booking: { type: Schema.Types.ObjectId, ref: 'Booking', index: true },
     // Next pass - the agency-created category, if any.
     category: { type: Schema.Types.ObjectId, ref: 'MaintenanceCategory', index: true },
     // 25 Dec 2026 (Track B) — recurring obligation period marker.

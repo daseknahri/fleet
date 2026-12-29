@@ -11,6 +11,7 @@ import Booking from '../models/Booking'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import ContractCharge from '../models/ContractCharge'
+import MaintenanceExpense from '../models/MaintenanceExpense'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
 import { getPendingWireRefundAmount, getRentDebitsSince, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, isDuplicateKeyError, isReplayOf, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
@@ -875,7 +876,7 @@ export const overdue = async (req: Request, res: Response) => {
       // can surface it on the live-bookings row (a paid-but-
       // unconfirmed Pending hold triages from this queue, not the
       // Void loop).
-      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail closeWithBalance depositSettlement depositDisposition')
+      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail closeWithBalance depositSettlement depositDisposition contactLog')
       .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
       .sort({ to: 1 })
       .lean()
@@ -921,6 +922,27 @@ export const overdue = async (req: Request, res: Response) => {
       }
     }
     mergeReminderRows(reminderRows)
+    // Car-Pro R2 28 Dec 2026 — a WhatsApp chase from this row logs a
+    // contact (context 'receivables-chase'), never a payment. Those
+    // contacts are chase history exactly like a sent reminder, so
+    // last-reminded / count read them too; confirm-queue calls and
+    // return-alert contacts stay out (different job).
+    for (const booking of bookings) {
+      const log = (booking as unknown as { contactLog?: Array<{ at?: Date | string, channel?: string, context?: string }> }).contactLog || []
+      for (const entry of log) {
+        if (entry.context !== 'receivables-chase') {
+          continue
+        }
+        const key = String(booking._id)
+        const current = remindersByBooking.get(key) || { lastRemindedAt: undefined, reminderCount: 0 }
+        current.reminderCount += 1
+        const at = entry.at ? new Date(entry.at) : undefined
+        if (at && (!current.lastRemindedAt || at.getTime() > current.lastRemindedAt.getTime())) {
+          current.lastRemindedAt = at
+        }
+        remindersByBooking.set(key, current)
+      }
+    }
     const rows: ReceivableRow[] = []
     const paidInFullRows: ReceivableRow[] = []
     // One row builder shared by the live bookings and the Void holds
@@ -2260,6 +2282,166 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[rentalPayment.collectionsSummary] ${i18n.t('ERROR')}`, err)
+    sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}
+
+
+// Car-Pro R2 28 Dec 2026 — cautions (deposits) ledger: every contract
+// that carries a deposit, live and completed, in one list. A paid-in-
+// full contract whose deposit is still held finally has a list home.
+// Deposit money is a liability, never revenue, and is never netted
+// against rent here: due (never collected) + stillHeld (in hand for
+// the client) + kept (reclassified to approved charges) + returned
+// reconciles to the contract deposit + any over-collection. Trashed
+// bookings are out (same universe as receivables/collections);
+// cancelled contracts stay only when deposit money actually moved.
+export const cautions = async (req: Request, res: Response) => {
+  try {
+    const now = new Date()
+    const bookings = await Booking.find({
+      ...getScope(req),
+      status: { $ne: bookcarsTypes.BookingStatus.Void },
+      deletedAt: null,
+    })
+      .select('_id reference price financialSnapshot from to lifecycle status car driver supplier depositSettlement depositDisposition')
+      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
+      .sort({ to: 1 })
+      .lean()
+    const receivables = await getContractReceivables(bookings as never)
+    const bookingIds = bookings.map((booking) => booking._id)
+    // Returned = posted deposit debits (money handed back). The net
+    // deposit leg alone cannot split returned from never-collected.
+    const returnedRows = bookingIds.length > 0 ? await RentalPayment.aggregate([
+      {
+        $match: {
+          booking: { $in: bookingIds },
+          purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+          direction: bookcarsTypes.RentalPaymentDirection.Debit,
+          $or: postedStatusOr,
+        },
+      },
+      { $group: { _id: '$booking', total: { $sum: '$amount' } } },
+    ]) : []
+    const returnedByBooking = new Map<string, number>(
+      (returnedRows as Array<{ _id: mongoose.Types.ObjectId, total: number }>)
+        .map((row) => [row._id.toString(), Number(row.total || 0)]),
+    )
+    const rows: bookcarsTypes.CautionRow[] = []
+    for (const booking of bookings) {
+      const receivable = receivables.get(String(booking._id))
+      if (!receivable) {
+        continue
+      }
+      const depositReturned = round2(returnedByBooking.get(String(booking._id)) || 0)
+      const depositNet = round2(receivable.depositPayments)
+      const depositKept = round2(receivable.depositKept)
+      const depositAmount = round2(receivable.refundableDeposit)
+      const hasDeposit = depositAmount > 0 || depositNet !== 0 || depositReturned > 0 || depositKept > 0
+      if (!hasDeposit) {
+        continue
+      }
+      const lifecycle = (booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft) as bookcarsTypes.ContractLifecycle
+      const status = booking.status as bookcarsTypes.BookingStatus
+      const cancelled = lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+        || status === bookcarsTypes.BookingStatus.Cancelled
+      // A cancelled contract with no deposit movement is noise; one
+      // that took money stays until the money is settled.
+      if (cancelled && depositNet === 0 && depositReturned === 0 && depositKept === 0) {
+        continue
+      }
+      const to = booking.to ? new Date(booking.to) : undefined
+      const from = booking.from ? new Date(booking.from) : undefined
+      const statusChip: bookcarsTypes.CautionStatusChip = cancelled
+        ? 'cancelled'
+        : lifecycle === bookcarsTypes.ContractLifecycle.Completed || lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
+          ? 'completed'
+          : lifecycle === bookcarsTypes.ContractLifecycle.Active
+            ? (to && to.getTime() < now.getTime() ? 'late' : 'active')
+            : lifecycle === bookcarsTypes.ContractLifecycle.Confirmed
+              ? (from && from.getTime() > now.getTime() ? 'reserved' : (to && to.getTime() < now.getTime() ? 'late' : 'active'))
+              : 'waiting'
+      rows.push({
+        booking: booking as unknown as bookcarsTypes.Booking,
+        statusChip,
+        lifecycle,
+        status,
+        currency: receivable.currency,
+        depositAmount,
+        // B2 one-derivation: settled/disposed/completed/cancelled due=0, held=0 when settled (disposition moves no ledger money, local recompute would lie).
+        depositDue: round2(receivable.depositDue),
+        depositNet,
+        depositStillHeld: round2(receivable.depositHeld),
+        depositReturned,
+        depositKept,
+      })
+    }
+    res.json({
+      metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
+      rows,
+      totals: {
+        depositDue: round2(rows.reduce((sum, row) => sum + row.depositDue, 0)),
+        depositStillHeld: round2(rows.reduce((sum, row) => sum + row.depositStillHeld, 0)),
+        depositReturned: round2(rows.reduce((sum, row) => sum + row.depositReturned, 0)),
+        depositKept: round2(rows.reduce((sum, row) => sum + row.depositKept, 0)),
+      },
+    } satisfies bookcarsTypes.CautionsResponse)
+  } catch (err) {
+    logger.error(`[rentalPayment.cautions] ${i18n.t('ERROR')}`, err)
+    sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}
+
+// Car-Pro R2 28 Dec 2026 — per-contract cost view: expenses linked to
+// this contract (agency cost) beside approved client charges. The
+// two totals are reported separately and never summed: an expense
+// the agency paid is not money the client owes unless a charge was
+// approved for it. ReadPayments-gated like the cautions ledger.
+export const contractCosts = async (req: Request, res: Response) => {
+  try {
+    const bookingId = String(req.params.bookingId || '')
+    if (!mongoose.isValidObjectId(bookingId)) {
+      res.status(400).send('Invalid booking')
+      return
+    }
+    const booking = await Booking.findOne({ _id: bookingId, ...getScope(req), deletedAt: null })
+      .select('_id financialSnapshot').lean()
+    if (!booking) {
+      res.sendStatus(404)
+      return
+    }
+    const [expenses, chargeRows] = await Promise.all([
+      MaintenanceExpense.find({ booking: booking._id, ...getScope(req) })
+        .select('_id date type amount paidAmount vendor note')
+        .sort({ date: 1 })
+        .lean(),
+      ContractCharge.aggregate([
+        { $match: { booking: booking._id, status: bookcarsTypes.ApprovalDecision.Approved } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]),
+    ])
+    const rows = expenses.map((expense) => ({
+      _id: String(expense._id),
+      date: expense.date,
+      type: expense.type,
+      amount: round2(Number(expense.amount || 0)),
+      paidAmount: round2(Number(expense.paidAmount || 0)),
+      vendor: expense.vendor || undefined,
+      note: expense.note || undefined,
+    }))
+    const expensesTotal = round2(rows.reduce((sum, row) => sum + row.amount, 0))
+    const expensesPaid = round2(rows.reduce((sum, row) => sum + Math.min(row.paidAmount, row.amount), 0))
+    res.json({
+      bookingId,
+      currency: (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase(),
+      expenses: rows,
+      expensesTotal,
+      expensesPaid,
+      expensesUnpaid: round2(Math.max(0, expensesTotal - expensesPaid)),
+      approvedChargesTotal: round2(Number((chargeRows as Array<{ total: number }>)[0]?.total || 0)),
+    } satisfies bookcarsTypes.ContractCostsResponse)
+  } catch (err) {
+    logger.error(`[rentalPayment.contractCosts] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

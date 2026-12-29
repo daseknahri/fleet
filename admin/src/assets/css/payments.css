@@ -60,3 +60,19 @@
   .agency-payments__summary-icon { display: none; }
   .agency-payments__heading .MuiButton-root { width: 100%; }
 }
+
+/* Car-Pro R2 28 Dec 2026 — cautions ledger + contract-cost lines.
+   Logical layout only (grid), so Arabic RTL mirrors without rules. */
+.agency-payments__cautions-head,.agency-payments__cautions-row { grid-template-columns:1.1fr 1.2fr 1.1fr .9fr .8fr .8fr .9fr .8fr .8fr 1.2fr; }
+.agency-payments__cautions-row strong { color:inherit; }
+.agency-payments__cautions-totals { background:#f8faf9; }
+.agency-payments__cost-line { display:flex; justify-content:space-between; gap:16px; padding:8px 0; border-bottom:1px solid #edf1f0; font-variant-numeric:tabular-nums; }
+.agency-payments__cost-line > * { min-width:0; overflow-wrap:anywhere; }
+.agency-payments__tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+.agency-payments__tabs .MuiButton-root { min-height:44px; }
+@media (max-width:1100px) {
+  .agency-payments__cautions-head { display:none; }
+  .agency-payments__cautions-row { grid-template-columns:1fr 1fr; gap:8px 12px; padding:14px 16px; }
+  .agency-payments__cautions-row > * { min-width:0; }
+  .agency-payments__cautions-row > *::before { content:attr(data-label); display:block; margin-bottom:3px; color:#5a6d71; font-size:11px; font-weight:700; }
+}
