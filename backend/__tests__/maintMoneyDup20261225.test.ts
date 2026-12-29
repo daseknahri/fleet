@@ -27,6 +27,10 @@ describe('maint money/dup pure rules', () => {
       bookcarsTypes.MaintenanceExpenseType.Rent,
       bookcarsTypes.MaintenanceExpenseType.Salaries,
       bookcarsTypes.MaintenanceExpenseType.Vignette,
+      bookcarsTypes.MaintenanceExpenseType.Agents,
+      bookcarsTypes.MaintenanceExpenseType.Accounting,
+      bookcarsTypes.MaintenanceExpenseType.BankFees,
+      bookcarsTypes.MaintenanceExpenseType.Gps,
     ].sort())
     expect(SCHEDULE_MONEY_TYPES).not.toContain(bookcarsTypes.MaintenanceExpenseType.VisiteTechnique)
     expect(SCHEDULE_MONEY_TYPES).not.toContain(bookcarsTypes.MaintenanceExpenseType.Oil)
