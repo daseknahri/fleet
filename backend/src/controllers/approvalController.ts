@@ -17,6 +17,7 @@ import { APPROVAL_SUBJECT_TYPES, isSelfApproval, selfDecisionAllowed, stampSelfA
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
 import { notifyApprovalCreated } from '../utils/approvalProducer'
+import { approvalDecidedNotification, escapeApprovalNotificationHtml } from '../utils/approvalNotification'
 import { resolveRequestLanguage } from '../utils/apiError'
 import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { createInAppNotification } from '../utils/reminderNotify'
@@ -365,28 +366,30 @@ res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner 
       }
     }
     // R13-ADM-04 — notify the requester of the decision (in-app + email,
-    // best-effort like the create fanout). The requester is never the
-    // decider (self-approval is refused above), so this is always
-    // somebody else.
+    // best-effort like the create fanout). R23: rendered in the
+    // requester's language from decisionReasonCode/params, with the
+    // stored prose as the manual/legacy fallback (approvalNotification);
+    // the audit prose itself is unchanged.
     if (approval.requestedBy) {
       try {
-        const amount = approval.amount ?? 0
-        const currency = approval.currency || env.BASE_CURRENCY
-        const decisionLabel = approval.status === bookcarsTypes.ApprovalDecision.Approved ? 'approved' : 'rejected'
-        const subject = `Approval ${decisionLabel}: ${approval.subjectType} ${amount} ${currency}`
-        const body = `Your ${approval.subjectType} approval request for ${amount} ${currency} was ${decisionLabel}${approval.decisionReason ? ` — decider's note: ${approval.decisionReason}` : ''}.`
+        const requester = await User.findById(approval.requestedBy).select('email language').lean()
+        const { subject, body, openLabel } = approvalDecidedNotification(
+          approval,
+          approval.status === bookcarsTypes.ApprovalDecision.Approved,
+          requester?.language,
+          env.BASE_CURRENCY,
+        )
         await createInAppNotification(new mongoose.Types.ObjectId(approval.requestedBy), `${subject} — ${body}`, {
           subjectType: 'approval',
           subjectId: approval._id.toString(),
         })
-        const requester = await User.findById(approval.requestedBy).select('email').lean()
         if (requester?.email) {
           try {
             await mailHelper.sendMail({
               from: env.SMTP_FROM,
               to: requester.email,
               subject,
-              html: `<p>${body}</p><p><a href="${env.ADMIN_HOST}/approbations">Open /approbations</a></p>`,
+              html: `<p>${escapeApprovalNotificationHtml(body)}</p><p><a href="${env.ADMIN_HOST}/approbations">${openLabel}</a></p>`,
             })
           } catch (mailErr) {
             logger.error('[approval.decide] Requester email failed', mailErr)

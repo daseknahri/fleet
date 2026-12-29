@@ -6,6 +6,7 @@ import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { createInAppNotification, resolveReminderRecipients } from './reminderNotify'
 import { ApprovalReasonCode, ApprovalReasonParams, isApprovalReasonCode, sanitizeApprovalReasonParams } from './approvalPolicy'
+import { approvalCreatedNotification, escapeApprovalNotificationHtml } from './approvalNotification'
 
 /**
  * Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02).
@@ -46,7 +47,10 @@ export interface ProduceApprovalInput {
  * for dispute staff notifications). Best-effort: a notify failure must
  * never fail the producer. Called only on CREATE — an idempotent return
  * of an existing pending request notifies nobody, or the deciders would
- * be spammed on every retry.
+ * be spammed on every retry. R23: subject/body render per recipient
+ * from reasonCode + recipient.language (approvalNotification); the
+ * stored English audit prose is unchanged and remains the fallback
+ * for manual/legacy rows.
  */
 export const notifyApprovalCreated = async (approval: {
   _id: mongoose.Types.ObjectId | string
@@ -55,14 +59,16 @@ export const notifyApprovalCreated = async (approval: {
   amount?: number | null
   currency?: string | null
   reason?: string | null
+  // R23 - structured reason so each recipient is notified in their
+  // own language (see approvalNotification); absent on manual rows,
+  // whose prose is quoted as-is.
+  reasonCode?: string | null
+  reasonParams?: ApprovalReasonParams | Record<string, unknown> | null
 }): Promise<void> => {
   try {
-    const amount = approval.amount ?? 0
-    const currency = approval.currency || env.BASE_CURRENCY
-    const subject = `Approval requested: ${approval.subjectType} ${amount} ${currency}`
-    const body = `A ${approval.subjectType} approval request for ${amount} ${currency} is waiting in /approbations${approval.reason ? ` — request reason: ${approval.reason}` : ''}.`
     const recipients = await resolveReminderRecipients(approval.supplier.toString())
     for (const recipient of recipients) {
+      const { subject, body, openLabel } = approvalCreatedNotification(approval, recipient.language, env.BASE_CURRENCY)
       try {
         await createInAppNotification(recipient._id, `${subject} — ${body}`, {
           subjectType: 'approval',
@@ -77,7 +83,7 @@ export const notifyApprovalCreated = async (approval: {
             from: env.SMTP_FROM,
             to: recipient.email,
             subject,
-            html: `<p>${body}</p><p><a href="${env.ADMIN_HOST}/approbations">Open /approbations</a></p>`,
+            html: `<p>${escapeApprovalNotificationHtml(body)}</p><p><a href="${env.ADMIN_HOST}/approbations">${openLabel}</a></p>`,
           })
         } catch (err) {
           logger.error('[approvalProducer] Approval request email failed', err)
