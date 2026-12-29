@@ -1,4 +1,5 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument } from 'pdf-lib'
+import { PdfTextLine, drawPdfLines, resolvePdfLocale } from './pdfText'
 
 /**
  * One-PDF-door period summary (28 Dec 2026). Pure renderer: the
@@ -6,7 +7,13 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
  * result as the JSON/CSV, so the document can never disagree with
  * the screen. Each KPI prints its formula underneath (the Car-Pro
  * legibility steal). Deposits are labelled held money, never revenue.
+ *
+ * R27 P0 (gap-hunt #2): lines draw through pdfText, so Arabic
+ * best-client names render (embedded Amiri) instead of being
+ * stripped by the old Helvetica sanitize, and long client lists
+ * wrap/paginate. KPI labels keep their established French wording.
  */
+
 export interface ReportSummaryPdfInput {
   metricDictionaryVersion: string
   currency: string
@@ -15,32 +22,23 @@ export interface ReportSummaryPdfInput {
   to: Date
   metrics: Record<string, number | null>
   bestClients: Array<{ name: string, collected: number, contracts: number }>
+  /** Agency language, when the caller has it — label locale. */
+  language?: string
 }
 
-const sanitize = (value: unknown): string => String(value ?? '')
-  .replace(/—/g, '-').replace(/–/g, '-').replace(/’/g, "'")
-  .replace(/[^\x20-\x7E\xA0-\xFF]/g, '')
 const money = (n: number | null | undefined, c: string) => `${Number(n || 0).toFixed(2)} ${c}`
 const day = (d: Date) => new Date(d).toISOString().slice(0, 10)
 
 export const renderReportSummaryPdf = async (input: ReportSummaryPdfInput): Promise<Buffer> => {
   const m = input.metrics
   const cur = (input.currency || 'MAD').toUpperCase()
-  const doc = await PDFDocument.create()
-  const font = await doc.embedFont(StandardFonts.Helvetica)
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
-  let page = doc.addPage([595, 842])
-  let y = 800
-  const line = (text: string, size = 11, isBold = false, gap = 16) => {
-    if (y < 60) { page = doc.addPage([595, 842]); y = 800 }
-    page.drawText(sanitize(text), { x: 48, y, size, font: isBold ? bold : font, color: rgb(0.1, 0.1, 0.1) })
-    y -= gap
-  }
-  line('Rapport de periode / Period report', 16, true, 24)
-  line(`${day(input.from)} -> ${day(input.to)} · ${input.timezone} · dictionnaire v${input.metricDictionaryVersion}`, 10, false, 26)
-  const kpi = (label: string, value: string, formula: string) => {
-    line(`${label}: ${value}`, 12, true, 15)
-    line(`  ${formula}`, 9, false, 22)
+  const lines: PdfTextLine[] = [
+    { text: 'Rapport de periode / Period report', bold: true, size: 16, gapAfter: 8 },
+    { text: `${day(input.from)} -> ${day(input.to)} · ${input.timezone} · dictionnaire v${input.metricDictionaryVersion}`, size: 10, gapAfter: 10 },
+  ]
+  const kpi = (label: string, value: string, formula: string): void => {
+    lines.push({ text: `${label}: ${value}`, bold: true, size: 12 })
+    lines.push({ text: `  ${formula}`, size: 9, gapAfter: 6 })
   }
   kpi('Recettes encaissees', money(m.revenueCollectedTrue ?? m.revenueCollected, cur), 'Loyer encaisse + frais encaisses (argent nouveau; credits client et cautions exclus).')
   kpi('Cautions encaissees (a rendre)', money(m.depositsCollected, cur), 'Argent detenu pour les clients: jamais un revenu, jamais deduit du loyer.')
@@ -51,11 +49,22 @@ export const renderReportSummaryPdf = async (input: ReportSummaryPdfInput): Prom
   kpi('Moyenne par contrat', money(m.avgPerContract, cur), `Recettes encaissees (vraies) / ${m.contracts || 0} contrats.`)
   kpi('Tarif journalier moyen', money(m.avgDailyRate, cur), `Recettes encaissees (vraies) / ${m.bookedVehicleDays || 0} jours-voiture loues.`)
   kpi('Utilisation de la flotte', `${Number(m.utilizationPercent || 0).toFixed(2)}%`, `Jours-voiture loues (${m.bookedVehicleDays || 0}) / jours-voiture du parc actif (${m.fleetCapacityDays || 0}).`)
-  y -= 8
-  line('Meilleurs clients (par encaisse)', 13, true, 20)
-  if (input.bestClients.length === 0) line('Aucun encaissement sur la periode.', 11)
+  lines.push({ text: 'Meilleurs clients (par encaisse)', bold: true, size: 13, gapAfter: 4 })
+  if (input.bestClients.length === 0) {
+    lines.push({ text: 'Aucun encaissement sur la periode.', size: 11 })
+  }
   input.bestClients.forEach((c, i) => {
-    line(`${i + 1}. ${c.name || '-'} — ${money(c.collected, cur)} · ${c.contracts} contrat(s)`, 11, false, 18)
+    lines.push({ text: `${i + 1}. ${c.name || '-'} — ${money(c.collected, cur)} · ${c.contracts} contrat(s)`, size: 11, gapAfter: 2 })
+  })
+  const doc = await PDFDocument.create()
+  await drawPdfLines(doc, lines, {
+    pageSize: [595, 842],
+    margin: 48,
+    top: 800,
+    bottom: 60,
+    size: 11,
+    lineHeight: 16,
+    locale: resolvePdfLocale(input.language),
   })
   return Buffer.from(await doc.save())
 }

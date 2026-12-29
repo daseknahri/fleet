@@ -79,11 +79,11 @@ describe('P1.6 client ICE wiring', () => {
     expect(src).toContain('clientCompanyIce: invoiceObj.clientSnapshot?.companyIce')
   })
 
-  it('PDF prints Societe + ICE client and the recap; copies duplicate the page', () => {
+  it('PDF prints Societe + ICE client and the recap; copies duplicate every page (R27)', () => {
     const src = read('src/utils/invoicePdf.ts')
-    expect(src).toContain('ICE client:')
-    expect(src).toContain('documentRecapLines(recap, currency)')
-    expect(src).toContain('pdf.copyPages(pdf, [0])')
+    expect(src).toContain("companyIce: 'ICE client'")
+    expect(src).toContain('documentRecapLines(recap, currency, locale)')
+    expect(src).toContain('pdf.copyPages(pdf, indices)')
   })
 
   it('admin company block carries the ICE field in create + update', () => {

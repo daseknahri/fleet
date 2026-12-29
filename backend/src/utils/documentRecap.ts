@@ -62,10 +62,43 @@ export const buildDocumentRecap = (input: DocumentRecapInput): DocumentRecap => 
 const money = (amount: number, currency: string): string => `${Number(amount || 0).toFixed(2)} ${currency}`
 
 /**
- * Recap lines for the printed document (FR, like the rest of the
- * invoice/devis PDF). Amounts are the stored figures, byte-identical.
+ * Recap lines for the printed document. Amounts are the stored
+ * figures, byte-identical. R27: labels localized fr (default, the
+ * historical wording byte-identical) / ar / en by agency language.
+ * The ar/en lines are plain translations of the fr statements only —
+ * no new fiscal claim; Arabic wording joins the native check owed.
  */
-export const documentRecapLines = (recap: DocumentRecap, currency: string): string[] => {
+export const documentRecapLines = (recap: DocumentRecap, currency: string, locale: 'fr' | 'ar' | 'en' = 'fr'): string[] => {
+  if (locale === 'ar') {
+    const lines: string[] = ['الملخص:']
+    if (recap.daysLine) {
+      lines.push(`الكراء: ${recap.daysLine.days} يوم x ${money(recap.daysLine.dailyRate, currency)} = ${money(recap.daysLine.amount, currency)}`)
+    }
+    lines.push(`المجموع دون ضريبة (HT): ${money(recap.ht, currency)}`)
+    if (recap.tvaPresentation === 'added') {
+      lines.push(`الضريبة على القيمة المضافة (TVA)${recap.taxRate !== null ? ` (${recap.taxRate}%)` : ''}: ${money(recap.tva, currency)}`)
+      lines.push('الضريبة غير مشمولة في المجموع دون ضريبة - أضيفت إلى المجموع شامل الضريبة أسفله.')
+    } else {
+      lines.push(`الضريبة على القيمة المضافة (TVA): ${money(0, currency)} - لم تضف أي ضريبة في هذه الوثيقة، المجموع هو الثمن الواجب أداؤه.`)
+    }
+    lines.push(`المجموع شامل الضريبة (TTC): ${money(recap.ttc, currency)}`)
+    return lines
+  }
+  if (locale === 'en') {
+    const lines: string[] = ['Summary:']
+    if (recap.daysLine) {
+      lines.push(`Rental: ${recap.daysLine.days} day(s) x ${money(recap.daysLine.dailyRate, currency)} = ${money(recap.daysLine.amount, currency)}`)
+    }
+    lines.push(`Subtotal (HT): ${money(recap.ht, currency)}`)
+    if (recap.tvaPresentation === 'added') {
+      lines.push(`VAT (TVA)${recap.taxRate !== null ? ` (${recap.taxRate}%)` : ''}: ${money(recap.tva, currency)}`)
+      lines.push('VAT excluded from the subtotal - added to the total below.')
+    } else {
+      lines.push(`VAT (TVA): ${money(0, currency)} - no VAT added on this document, the total is the price to pay.`)
+    }
+    lines.push(`Total incl. VAT (TTC): ${money(recap.ttc, currency)}`)
+    return lines
+  }
   const lines: string[] = ['Recapitulatif:']
   if (recap.daysLine) {
     lines.push(`Location: ${recap.daysLine.days} jour(s) x ${money(recap.daysLine.dailyRate, currency)} = ${money(recap.daysLine.amount, currency)}`)

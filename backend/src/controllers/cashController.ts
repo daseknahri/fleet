@@ -1550,7 +1550,7 @@ export const zReport = async (req: Request, res: Response) => {
     const movements = await CashMovement.find({ session: session._id }).sort({ date: 1, createdAt: 1 })
       .populate({ path: 'rentalPayment', select: 'booking', populate: { path: 'booking', select: 'reference deletedAt' } })
       .lean()
-    const supplierDoc = await User.findById(supplierId).select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city').lean()
+    const supplierDoc = await User.findById(supplierId).select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city language').lean()
     const personIds = [session.openedBy, session.closedBy].filter((id): id is mongoose.Types.ObjectId => !!id)
     const people = await User.find({ _id: { $in: personIds } }).select('fullName').lean()
     const nameOf = (id: unknown) => {

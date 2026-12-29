@@ -47,12 +47,20 @@ import bidiFactory from 'bidi-js'
 const { ArabicShaper } = ArabicReshaper
 const bidi = bidiFactory()
 
-/** Logical Arabic text -> shaped, bidi-reordered visual string. */
-export const shapeArabicLine = (logical: string): string => {
+/**
+ * Logical mixed text -> shaped, bidi-reordered visual string with an
+ * explicit paragraph base direction. 'rtl' for Arabic paragraphs,
+ * 'ltr' for a Latin label line carrying an Arabic name (the label
+ * stays on the left, the Arabic run reads right-to-left inside it).
+ */
+export const shapeBidiLine = (logical: string, baseDirection: 'rtl' | 'ltr'): string => {
   const shaped = ArabicShaper.convertArabic(logical)
-  const levels = bidi.getEmbeddingLevels(shaped, 'rtl')
+  const levels = bidi.getEmbeddingLevels(shaped, baseDirection)
   return bidi.getReorderedString(shaped, levels)
 }
+
+/** Logical Arabic text -> shaped, bidi-reordered visual string. */
+export const shapeArabicLine = (logical: string): string => shapeBidiLine(logical, 'rtl')
 
 /**
  * Is this character part of the Arabic script (for run-splitting)?

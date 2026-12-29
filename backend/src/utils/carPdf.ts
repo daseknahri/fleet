@@ -1,5 +1,6 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument } from 'pdf-lib'
 import * as env from '../config/env.config'
+import { PdfLocale, PdfTextLine, drawPdfLines, resolvePdfLocale } from './pdfText'
 
 /**
  * GA-PAR-17 — per-car report PDF renderer (generate-on-demand).
@@ -22,6 +23,8 @@ export interface CarPdfSupplier {
   rib?: string
   fiscalAddress?: string
   city?: string
+  /** Agency language (User.language) — drives label locale. */
+  language?: string
 }
 
 export interface CarPdfFigures {
@@ -61,34 +64,35 @@ export interface CarPdfInput {
   expenses: CarPdfExpenseLine[]
 }
 
-// Same WinAnsi discipline as invoicePdf.ts: fold typographic characters
-// and drop anything outside Latin-1 so names survive pdf-lib Helvetica.
-const sanitize = (value: unknown): string => String(value ?? '')
-  .replace(/—/g, '-')
-  .replace(/–/g, '-')
-  .replace(/’/g, "'")
-  .replace(/‘/g, "'")
-  .replace(/“/g, '"')
-  .replace(/”/g, '"')
-  .replace(/[^\x20-\x7E\xA0-\xFF]/g, '')
 
 const money = (amount: number, currency: string): string => `${Number(amount || 0).toFixed(2)} ${currency}`
 const day = (d: Date): string => new Date(d).toISOString().slice(0, 10)
 
+// R27: section/agency labels localized fr/ar/en by agency language;
+// figure labels keep their established English wording. Arabic
+// wording joins the native-Arabic check already owed.
+const HEADINGS: Record<PdfLocale, Record<string, string>> = {
+  fr: { title: 'Rapport par vehicule', agency: 'Agence', address: 'Adresse', city: 'Ville', phone: 'Telephone', vehicle: 'Vehicule', plate: 'Immatriculation', bookings: 'Reservations', expenses: 'Depenses' },
+  en: { title: 'Per-car report', agency: 'Agency', address: 'Address', city: 'City', phone: 'Phone', vehicle: 'Vehicle', plate: 'Plate', bookings: 'Bookings', expenses: 'Expenses' },
+  ar: { title: 'تقرير السيارة', agency: 'الوكالة', address: 'العنوان', city: 'المدينة', phone: 'الهاتف', vehicle: 'السيارة', plate: 'رقم التسجيل', bookings: 'الحجوزات', expenses: 'المصاريف' },
+}
+
 export const renderCarPdf = async (input: CarPdfInput): Promise<Buffer> => {
   const { supplier, car, figures } = input
   const currency = (input.currency || 'MAD').toUpperCase()
-  const lines: string[] = [
-    `${env.WEBSITE_NAME} - Per-car report`,
+  const locale = resolvePdfLocale(supplier?.language)
+  const h = HEADINGS[locale]
+  const lines: Array<string | PdfTextLine> = [
+    { text: `${env.WEBSITE_NAME} - ${h.title}`, bold: true, size: 13 },
     `Period: ${day(input.from)} to ${day(input.to)}`,
     `Metric dictionary: v${input.metricDictionaryVersion}`,
     '',
-    'Agency:',
+    { text: `${h.agency}:`, bold: true },
     supplier?.fullName || '-',
   ]
-  if (supplier?.fiscalAddress) lines.push(`Address: ${supplier.fiscalAddress}`)
-  if (supplier?.city) lines.push(`City: ${supplier.city}`)
-  if (supplier?.phone) lines.push(`Phone: ${supplier.phone}`)
+  if (supplier?.fiscalAddress) lines.push(`${h.address}: ${supplier.fiscalAddress}`)
+  if (supplier?.city) lines.push(`${h.city}: ${supplier.city}`)
+  if (supplier?.phone) lines.push(`${h.phone}: ${supplier.phone}`)
   if (supplier?.email) lines.push(`Email: ${supplier.email}`)
   // Fiscal identity (PAR-01) — values printed byte-identical to the record.
   if (supplier?.ice) lines.push(`ICE: ${supplier.ice}`)
@@ -97,9 +101,9 @@ export const renderCarPdf = async (input: CarPdfInput): Promise<Buffer> => {
   if (supplier?.patente) lines.push(`Patente: ${supplier.patente}`)
   if (supplier?.rib) lines.push(`RIB: ${supplier.rib}`)
 
-  lines.push('', 'Vehicle:')
+  lines.push('', { text: `${h.vehicle}:`, bold: true })
   lines.push(car.name || '-')
-  if (car.licensePlate) lines.push(`Plate: ${car.licensePlate}`)
+  if (car.licensePlate) lines.push(`${h.plate}: ${car.licensePlate}`)
 
   lines.push(
     '',
@@ -112,7 +116,7 @@ export const renderCarPdf = async (input: CarPdfInput): Promise<Buffer> => {
     `Bookings: ${figures.bookingsCount}`,
     `Occupancy: ${Number(figures.occupancyPct || 0).toFixed(2)}%`,
     '',
-    'Bookings:',
+    { text: `${h.bookings}:`, bold: true },
   )
   if (input.bookings.length === 0) {
     lines.push('(none)')
@@ -120,7 +124,7 @@ export const renderCarPdf = async (input: CarPdfInput): Promise<Buffer> => {
   for (const b of input.bookings) {
     lines.push(`${b.reference || '-'} | ${b.client || '-'} | ${day(b.from)} to ${day(b.to)} | Amount: ${money(b.contractAmount, currency)} | Collected: ${money(b.collected, currency)}`)
   }
-  lines.push('', 'Expenses:')
+  lines.push('', { text: `${h.expenses}:`, bold: true })
   if (input.expenses.length === 0) {
     lines.push('(none)')
   }
@@ -129,16 +133,18 @@ export const renderCarPdf = async (input: CarPdfInput): Promise<Buffer> => {
   }
 
   const pdf = await PDFDocument.create()
-  const font = await pdf.embedFont(StandardFonts.Helvetica)
-  const fontSize = 10
-  const lineHeight = 14
-  const perPage = 52
-  for (let i = 0; i < lines.length; i += perPage) {
-    const page = pdf.addPage([612, 792])
-    page.drawText(sanitize(lines.slice(i, i + perPage).join('\n')), {
-      x: 36, y: 756, size: fontSize, font, color: rgb(0.1, 0.1, 0.1), maxWidth: 540, lineHeight,
-    })
-  }
+  // R27: mixed Latin/Arabic drawing + wrapping/pagination via pdfText
+  // (Arabic names/notes render instead of being stripped; long lists
+  // wrap and paginate instead of clipping).
+  await drawPdfLines(pdf, lines, {
+    pageSize: [612, 792],
+    margin: 36,
+    top: 756,
+    bottom: 48,
+    size: 10,
+    lineHeight: 14,
+    locale,
+  })
   const bytes = await pdf.save()
   return Buffer.from(bytes)
 }

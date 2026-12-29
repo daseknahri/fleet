@@ -1,15 +1,15 @@
-﻿import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument } from 'pdf-lib'
 import * as env from '../config/env.config'
 import { buildDocumentRecap, documentRecapLines } from './documentRecap'
+import { PdfLocale, PdfTextLine, drawPdfLines, resolvePdfLocale } from './pdfText'
 import type { ResolvedPrintSettings } from './printSettings'
 
 /**
- * GA-PAR-03 â€” invoice PDF renderer (generate-on-demand).
+ * GA-PAR-03 — invoice PDF renderer (generate-on-demand).
  *
  * Pure renderer: invoice record (+ populated supplier / booking) -> PDF
  * Buffer. No file is stored and no collection is written; the route streams
- * the buffer. Mirrors the contract-snapshot PDF discipline in
- * contractOperationController (pdf-lib, Helvetica, single text block).
+ * the buffer.
  *
  * Money discipline: HT / TVA / TTC and the amount received are displayed
  * exactly as stored on the invoice record (PAR-01 computed them at create
@@ -19,6 +19,16 @@ import type { ResolvedPrintSettings } from './printSettings'
  * (PNG/JPG). No stamp field or upload exists in the product today, so no
  * caller passes one in this item; when none is given the document is
  * generated cleanly with no placeholder artefact.
+ *
+ * R27 P0 (gap-hunt #2): Arabic identity no longer deletes. Lines are
+ * drawn through pdfText (embedded Amiri + reshaper/bidi for Arabic
+ * runs, Helvetica for Latin runs — the contract PDF solution), long
+ * invoices paginate instead of clipping off one page, 2-copy mode
+ * duplicates every page, and labels localize fr/ar/en by agency
+ * language (default fr). Arabic label wording is a plain translation
+ * of the fr labels and joins the native-Arabic check already owed;
+ * no fiscal wording is invented (ICE/RC/IF/Patente/RIB and the stored
+ * figures print byte-identical).
  */
 
 export interface InvoicePdfSupplier {
@@ -32,6 +42,8 @@ export interface InvoicePdfSupplier {
   rib?: string
   fiscalAddress?: string
   city?: string
+  /** Agency language (User.language) — drives label locale. */
+  language?: string
 }
 
 export interface InvoicePdfDriver {
@@ -107,19 +119,99 @@ export interface InvoicePdfInput {
    * but never as a clean live invoice.
    */
   trashedNotice?: string | null
+  /** R27: explicit label locale; defaults to the agency language. */
+  locale?: PdfLocale
 }
 
-// pdf-lib's standard Helvetica encodes WinAnsi only: fold common typographic
-// characters and drop anything outside Latin-1 so agency/client names with
-// accents survive while exotic glyphs degrade instead of throwing.
-const sanitize = (value: unknown): string => String(value ?? '')
-  .replace(/â€”/g, '-')
-  .replace(/â€“/g, '-')
-  .replace(/â€™/g, "'")
-  .replace(/â€˜/g, "'")
-  .replace(/â€œ/g, '"')
-  .replace(/â€/g, '"')
-  .replace(/[^\x20-\x7E\xA0-\xFF]/g, '')
+const LABELS: Record<PdfLocale, Record<string, string>> = {
+  fr: {
+    invoice: 'Facture',
+    quote: 'DEVIS',
+    invoiceNumber: 'Numero de facture',
+    quoteNumber: 'Numero de devis',
+    issued: 'Emise le',
+    date: 'Date',
+    status: 'Statut',
+    agency: 'Agence',
+    address: 'Adresse',
+    city: 'Ville',
+    phone: 'Telephone',
+    email: 'Email',
+    patente: 'Patente',
+    client: 'Client',
+    company: 'Societe',
+    companyIce: 'ICE client',
+    cin: 'CIN',
+    vehicle: 'Vehicule',
+    plate: 'Immatriculation',
+    contract: 'Contrat',
+    rentalPeriod: 'Periode de location',
+    to: 'au',
+    lines: 'Lignes',
+    rental: 'Location',
+    amountReceived: 'Montant recu',
+    remaining: 'Reste a payer',
+    review: 'Avis / Review',
+  },
+  en: {
+    invoice: 'Invoice',
+    quote: 'DEVIS',
+    invoiceNumber: 'Invoice number',
+    quoteNumber: 'Quote number',
+    issued: 'Issued',
+    date: 'Date',
+    status: 'Status',
+    agency: 'Agency',
+    address: 'Address',
+    city: 'City',
+    phone: 'Phone',
+    email: 'Email',
+    patente: 'Patente',
+    client: 'Client',
+    company: 'Company',
+    companyIce: 'Client ICE',
+    cin: 'CIN',
+    vehicle: 'Vehicle',
+    plate: 'Plate',
+    contract: 'Contract',
+    rentalPeriod: 'Rental period',
+    to: 'to',
+    lines: 'Lines',
+    rental: 'Rental',
+    amountReceived: 'Amount received',
+    remaining: 'Remaining',
+    review: 'Avis / Review',
+  },
+  ar: {
+    invoice: 'فاتورة',
+    quote: 'عرض سعر',
+    invoiceNumber: 'رقم الفاتورة',
+    quoteNumber: 'رقم عرض السعر',
+    issued: 'تاريخ الإصدار',
+    date: 'التاريخ',
+    status: 'الحالة',
+    agency: 'الوكالة',
+    address: 'العنوان',
+    city: 'المدينة',
+    phone: 'الهاتف',
+    email: 'البريد الإلكتروني',
+    patente: 'Patente',
+    client: 'الزبون',
+    company: 'الشركة',
+    companyIce: 'ICE الزبون',
+    cin: 'رقم البطاقة الوطنية',
+    vehicle: 'السيارة',
+    plate: 'رقم التسجيل',
+    contract: 'العقد',
+    rentalPeriod: 'مدة الكراء',
+    to: 'إلى',
+    lines: 'التفاصيل',
+    rental: 'الكراء',
+    amountReceived: 'المبلغ المستلم',
+    remaining: 'الباقي',
+    review: 'رابط التقييم',
+  },
+}
 
 const money = (amount: number, currency: string): string => `${Number(amount || 0).toFixed(2)} ${currency}`
 
@@ -127,59 +219,85 @@ const asObject = <T,>(value: T | string | undefined | null): T | undefined => (
   value && typeof value === 'object' ? value as T : undefined
 )
 
-export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage, kind, clientName, clientPhone, clientCin, clientCompanyName, clientCompanyIce, days, dailyRate, printSettings, carLabel, trashedNotice }: InvoicePdfInput): Promise<Buffer> => {
+export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage, kind, clientName, clientPhone, clientCin, clientCompanyName, clientCompanyIce, days, dailyRate, printSettings, carLabel, trashedNotice, locale: localeInput }: InvoicePdfInput): Promise<Buffer> => {
   const isQuote = kind === 'quote'
+  const locale = localeInput ?? resolvePdfLocale(supplier?.language)
+  const t = LABELS[locale]
   const currency = (invoice.currency || 'MAD').toUpperCase()
   const driver = asObject<InvoicePdfDriver>(booking?.driver)
   const car = asObject<InvoicePdfCar>(booking?.car)
   const paidAmount = Number(invoice.paidAmount || 0)
   const remaining = Number((invoice.total - paidAmount).toFixed(2))
 
-  const lines: string[] = isQuote
-    ? [
-      `${env.WEBSITE_NAME} - DEVIS`,
-      `Quote number: ${invoice.number || '-'}`,
-      `Date: ${invoice.issuedAt ? new Date(invoice.issuedAt).toISOString() : '-'}`,
-      `Status: ${invoice.status || ''}`,
-      '',
-      'Agency:',
-      supplier?.fullName || '-',
-    ]
-    : [
-      `${env.WEBSITE_NAME} - Invoice`,
-      `Invoice number: ${invoice.number || '-'}`,
-      `Issued: ${invoice.issuedAt ? new Date(invoice.issuedAt).toISOString() : '-'}`,
-      `Status: ${invoice.status || ''}`,
-      '',
-      'Agency:',
-      supplier?.fullName || '-',
-    ]
-  if (trashedNotice) lines.push('', `*** ${trashedNotice} ***`)
-  if (supplier?.fiscalAddress) lines.push(`Address: ${supplier.fiscalAddress}`)
-  if (supplier?.city) lines.push(`City: ${supplier.city}`)
-  if (supplier?.phone) lines.push(`Phone: ${supplier.phone}`)
-  if (supplier?.email) lines.push(`Email: ${supplier.email}`)
-  // Fiscal identity (PAR-01) â€” values printed byte-identical to the record.
-  if (supplier?.ice) lines.push(`ICE: ${supplier.ice}`)
-  if (supplier?.registreCommerce) lines.push(`RC: ${supplier.registreCommerce}`)
-  if (supplier?.identifiantFiscal) lines.push(`IF: ${supplier.identifiantFiscal}`)
-  if (supplier?.patente) lines.push(`Patente: ${supplier.patente}`)
-  if (supplier?.rib) lines.push(`RIB: ${supplier.rib}`)
+  const lines: Array<string | PdfTextLine> = [
+    { text: `${env.WEBSITE_NAME} - ${isQuote ? t.quote : t.invoice}`, bold: true, size: 13 },
+    `${isQuote ? t.quoteNumber : t.invoiceNumber}: ${invoice.number || '-'}`,
+    `${isQuote ? t.date : t.issued}: ${invoice.issuedAt ? new Date(invoice.issuedAt).toISOString() : '-'}`,
+    `${t.status}: ${invoice.status || ''}`,
+    '',
+    { text: `${t.agency}:`, bold: true },
+    supplier?.fullName || '-',
+  ]
+  if (trashedNotice) {
+    lines.push('', `*** ${trashedNotice} ***`)
+  }
+  if (supplier?.fiscalAddress) {
+    lines.push(`${t.address}: ${supplier.fiscalAddress}`)
+  }
+  if (supplier?.city) {
+    lines.push(`${t.city}: ${supplier.city}`)
+  }
+  if (supplier?.phone) {
+    lines.push(`${t.phone}: ${supplier.phone}`)
+  }
+  if (supplier?.email) {
+    lines.push(`${t.email}: ${supplier.email}`)
+  }
+  // Fiscal identity (PAR-01) — values printed byte-identical to the record.
+  if (supplier?.ice) {
+    lines.push(`ICE: ${supplier.ice}`)
+  }
+  if (supplier?.registreCommerce) {
+    lines.push(`RC: ${supplier.registreCommerce}`)
+  }
+  if (supplier?.identifiantFiscal) {
+    lines.push(`IF: ${supplier.identifiantFiscal}`)
+  }
+  if (supplier?.patente) {
+    lines.push(`${t.patente}: ${supplier.patente}`)
+  }
+  if (supplier?.rib) {
+    lines.push(`RIB: ${supplier.rib}`)
+  }
 
-  lines.push('', 'Client:')
+  lines.push('', { text: `${t.client}:`, bold: true })
   lines.push(driver?.fullName || clientName || '-')
   const companyName = clientCompanyName || driver?.companyName
   const companyIce = clientCompanyIce || driver?.companyIce
-  if (companyName) lines.push(`Societe: ${companyName}`)
-  if (companyIce) lines.push(`ICE client: ${companyIce}`)
-  if (driver?.email) lines.push(`Email: ${driver.email}`)
-  if (driver?.phone || clientPhone) lines.push(`Phone: ${driver?.phone || clientPhone}`)
-  if (driver?.cinNumber || clientCin) lines.push(`CIN: ${driver?.cinNumber || clientCin}`)
+  if (companyName) {
+    lines.push(`${t.company}: ${companyName}`)
+  }
+  if (companyIce) {
+    lines.push(`${t.companyIce}: ${companyIce}`)
+  }
+  if (driver?.email) {
+    lines.push(`${t.email}: ${driver.email}`)
+  }
+  if (driver?.phone || clientPhone) {
+    lines.push(`${t.phone}: ${driver?.phone || clientPhone}`)
+  }
+  if (driver?.cinNumber || clientCin) {
+    lines.push(`${t.cin}: ${driver?.cinNumber || clientCin}`)
+  }
 
-  lines.push('', 'Vehicle:')
+  lines.push('', { text: `${t.vehicle}:`, bold: true })
   lines.push(car?.name || carLabel || '-')
-  if (car?.licensePlate) lines.push(`Plate: ${car.licensePlate}`)
-  if (booking) lines.push(`Contract: ${booking.reference || booking._id || '-'}`)
+  if (car?.licensePlate) {
+    lines.push(`${t.plate}: ${car.licensePlate}`)
+  }
+  if (booking) {
+    lines.push(`${t.contract}: ${booking.reference || booking._id || '-'}`)
+  }
 
   const recap = buildDocumentRecap({
     subtotal: invoice.subtotal,
@@ -192,10 +310,10 @@ export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage,
   if (isQuote) {
     lines.push(
       '',
-      'Lines:',
-      `Rental: ${money(invoice.subtotal, currency)}`,
+      { text: `${t.lines}:`, bold: true },
+      `${t.rental}: ${money(invoice.subtotal, currency)}`,
       '',
-      ...documentRecapLines(recap, currency),
+      ...documentRecapLines(recap, currency, locale),
     )
   } else {
     // Full-SAAS 2026-12-24 (Track A): stored issue-time lines (rent,
@@ -203,29 +321,37 @@ export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage,
     const stored = (invoice as { lines?: Array<{ kind: string, label: string, amount: number }>, rentalPeriod?: { from?: Date | string, to?: Date | string } }).lines
     const period = (invoice as { rentalPeriod?: { from?: Date | string, to?: Date | string } }).rentalPeriod
     if (period?.from || period?.to) {
-      lines.push(`Rental period: ${period.from ? new Date(period.from).toISOString().slice(0, 10) : '-'} to ${period.to ? new Date(period.to).toISOString().slice(0, 10) : '-'}`)
+      lines.push(`${t.rentalPeriod}: ${period.from ? new Date(period.from).toISOString().slice(0, 10) : '-'} ${t.to} ${period.to ? new Date(period.to).toISOString().slice(0, 10) : '-'}`)
     }
     lines.push(
       '',
-      'Lines:',
+      { text: `${t.lines}:`, bold: true },
       ...(stored && stored.length > 0
         ? stored.map((l) => `${l.label}: ${money(l.amount, currency)}`)
-        : [`Rental: ${money(invoice.subtotal, currency)}`]),
+        : [`${t.rental}: ${money(invoice.subtotal, currency)}`]),
       '',
-      ...documentRecapLines(recap, currency),
-      `Amount received: ${money(paidAmount, currency)}`,
-      `Remaining: ${money(remaining, currency)}`,
+      ...documentRecapLines(recap, currency, locale),
+      `${t.amountReceived}: ${money(paidAmount, currency)}`,
+      `${t.remaining}: ${money(remaining, currency)}`,
     )
   }
 
-  if (printSettings?.reviewLink) { lines.push('', `Avis / Review: ${printSettings.reviewLink}`) }
-  if (printSettings?.footerCode) { lines.push('', printSettings.footerCode) }
+  if (printSettings?.reviewLink) {
+    lines.push('', `${t.review}: ${printSettings.reviewLink}`)
+  }
+  if (printSettings?.footerCode) {
+    lines.push('', printSettings.footerCode)
+  }
 
   const pdf = await PDFDocument.create()
-  const page = pdf.addPage([612, 792])
-  const font = await pdf.embedFont(StandardFonts.Helvetica)
-  page.drawText(sanitize(lines.join('\n')), {
-    x: 36, y: 756, size: 10, font, color: rgb(0.1, 0.1, 0.1), maxWidth: 540, lineHeight: 14,
+  const { pageCount, lastPage } = await drawPdfLines(pdf, lines, {
+    pageSize: [612, 792],
+    margin: 36,
+    top: 756,
+    bottom: 48,
+    size: 10,
+    lineHeight: 14,
+    locale,
   })
 
   if (stampImage && stampImage.length > 0) {
@@ -238,7 +364,7 @@ export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage,
       }
       const width = 120
       const height = (image.height / image.width) * width
-      page.drawImage(image, { x: 612 - 36 - width, y: 36, width, height })
+      lastPage.drawImage(image, { x: 612 - 36 - width, y: 36, width, height })
     } catch {
       // A corrupt stamp buffer must never break invoice generation.
     }
@@ -246,9 +372,14 @@ export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage,
 
   // Car-Pro R2 (P1.12): 2 copies = the same document twice in one PDF
   // (agency copy + client copy), never a second fiscal number.
+  // R27: duplicate EVERY page — a multi-page invoice copy that only
+  // repeated page 1 silently dropped the remaining lines.
   if (printSettings?.copies === 2) {
-    const [copy] = await pdf.copyPages(pdf, [0])
-    pdf.addPage(copy)
+    const indices = Array.from({ length: pageCount }, (_, i) => i)
+    const copies = await pdf.copyPages(pdf, indices)
+    for (const copy of copies) {
+      pdf.addPage(copy)
+    }
   }
   const bytes = await pdf.save()
   return Buffer.from(bytes)
