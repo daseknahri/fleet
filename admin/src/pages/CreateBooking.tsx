@@ -434,7 +434,10 @@ const CreateBooking = () => {
       const _booking = await BookingService.create(payload)
 
       if (_booking && _booking._id) {
-        navigate('/')
+        // Autopilot R1 Lane A: land on the new booking (confirm /
+        // record payment / print are the next operator steps),
+        // not the dashboard dead end.
+        navigate(`/update-booking?b=${_booking._id}`)
       } else {
         helper.error()
       }

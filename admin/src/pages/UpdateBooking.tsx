@@ -219,6 +219,7 @@ const UpdateBooking = () => {
   const [moneyRow, setMoneyRow] = useState<{ outstanding: number, paidRent: number, depositHeld: number, depositKept: number, depositDue: number, cashToCollect: number, contractTotal: number, currency: string, chargeCash: number, overpaidAmount: number } | null>(null)
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null)
+  const [confirmSuccessMessage, setConfirmSuccessMessage] = useState('')
   const [actionSuccess, setActionSuccess] = useState('')
   const [visible, setVisible] = useState(false)
   const [carObj, setCarObj] = useState<bookcarsTypes.Car>()
@@ -380,7 +381,7 @@ const UpdateBooking = () => {
         const _status = await BookingService.deleteBookings([booking._id], deleteReason.trim())
 
         if (_status === 200) {
-          navigate('/')
+          navigate('/bookings')
         } else {
           toastErr(true)
         }
@@ -523,6 +524,7 @@ const UpdateBooking = () => {
     const paidText = moneyRow
       ? bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language)
       : '—'
+    setConfirmSuccessMessage(strings.CONFIRM_DONE)
     setConfirmRequest({
       title: strings.CONFIRM_RESERVATION,
       body: `${strings.CONFIRM_CONTEXT
@@ -559,6 +561,7 @@ const UpdateBooking = () => {
     } catch {
       amounts = ` ${helpStrings.LOAD_FAILED_RETRY} ${helpStrings.HELP_NO_SHOW_MONEY}`
     }
+    setConfirmSuccessMessage(strings.NO_SHOW_DONE)
     setConfirmRequest({
       title: strings.NO_SHOW,
       body: `${strings.NO_SHOW_BODY}${amounts}`,
@@ -610,7 +613,7 @@ const UpdateBooking = () => {
     }
   }
 
-  const handleIssueSigningLink = async () => {
+  const issueSigningLinkNow = async () => {
     if (!booking?._id) {
       return
     }
@@ -621,9 +624,28 @@ const UpdateBooking = () => {
       setSigningExpiresAt(link.expiresAt ? String(link.expiresAt) : '')
     } catch (err) {
       helper.error(err, helper.getErrorMessage(err))
+      throw err
     } finally {
       setSigningBusy(false)
     }
+  }
+
+  // Autopilot R1 Lane A: re-issuing rotates the nonce server-side, so
+  // every previously shared link dies at once. Warn before doing it;
+  // the first issue (no link on screen) stays one tap.
+  const handleIssueSigningLink = () => {
+    if (!signingLink) {
+      void issueSigningLinkNow().catch(() => undefined)
+      return
+    }
+    setConfirmSuccessMessage(strings.SIGNING_ISSUE)
+    setConfirmRequest({
+      title: strings.SIGNING_ISSUE,
+      body: strings.SIGNING_REISSUE_BODY,
+      confirmLabel: strings.SIGNING_ISSUE,
+      danger: true,
+      onConfirm: issueSigningLinkNow,
+    })
   }
 
   const handleCopySigningLink = async () => {
@@ -655,25 +677,33 @@ const UpdateBooking = () => {
     }
   }
 
-  const handleRevokeSigningLink = async () => {
+  // Autopilot R1 Lane A: revoke kills every outstanding link at once
+  // and sat next to Copy/WhatsApp with no confirmation. Confirm first.
+  const handleRevokeSigningLink = () => {
     if (!booking?._id) {
       return
     }
-    setSigningBusy(true)
-    try {
-      const status = await BookingService.revokeSigningLink(booking._id)
-      if (status === 200) {
-        setSigningLink('')
-        setSigningExpiresAt('')
-        helper.info(strings.SIGNING_REVOKED)
-      } else {
-        helper.error()
-      }
-    } catch (err) {
-      helper.error(err, helper.getErrorMessage(err))
-    } finally {
-      setSigningBusy(false)
-    }
+    setConfirmSuccessMessage(strings.SIGNING_REVOKED)
+    setConfirmRequest({
+      title: strings.SIGNING_REVOKE,
+      body: strings.SIGNING_REVOKE_BODY,
+      confirmLabel: strings.SIGNING_REVOKE,
+      danger: true,
+      onConfirm: async () => {
+        setSigningBusy(true)
+        try {
+          const status = await BookingService.revokeSigningLink(booking._id as string)
+          if (status === 200) {
+            setSigningLink('')
+            setSigningExpiresAt('')
+          } else {
+            throw new globalThis.Error(strings.SIGNING_REVOKE)
+          }
+        } finally {
+          setSigningBusy(false)
+        }
+      },
+    })
   }
 
   const onSubmit = async (data: FormFields) => {
@@ -1243,7 +1273,7 @@ const UpdateBooking = () => {
                   )}
                   {/* R15/19 Dec — Confirm lives once, in the sticky bar. */}
                   {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation}>
+                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation} disabled={resendBusy}>
                       {strings.RESEND_CONFIRMATION}
                     </Button>
                   )}
@@ -2165,7 +2195,7 @@ const UpdateBooking = () => {
         request={confirmRequest}
         onClose={() => setConfirmRequest(null)}
         onSuccess={(message) => setActionSuccess(message)}
-        successMessage={confirmRequest?.title === strings.NO_SHOW ? strings.NO_SHOW_DONE : strings.CONFIRM_DONE}
+        successMessage={confirmSuccessMessage || strings.CONFIRM_DONE}
       />
       {loading && !visible && <Backdrop text={commonStrings.PLEASE_WAIT} />}
       {noMatch && <NoMatch hideHeader />}
