@@ -14,6 +14,7 @@ import { parseDateRange } from '../utils/casablancaDate'
 import { notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
 import { resolveScheduleDue } from '../utils/maintenanceSchedule'
 import { attachActualTimes } from './bookingController'
+import { maskMoneyForRole } from '../utils/moneyMasking'
 import {
   CALENDAR_BOOKING_LIMIT,
   CALENDAR_MAINTENANCE_LIMIT,
@@ -106,6 +107,14 @@ export const getCalendarBookings = async (req: Request, res: Response) => {
     const bookings = (data[0]?.rows || []) as bookcarsTypes.CalendarBooking[]
     // Opfix25 B - planning shows the real sortie time, not planned 00:00.
     await attachActualTimes(bookings as unknown as Record<string, unknown>[])
+    // R27 (gap-hunt #1 sibling) - the projected delivery /
+    // returnCollection legs carry their fee; the Mechanic planning
+    // surface keeps the legs (address/phone) without the money.
+    const visibleBookings = req.agency?.role === bookcarsTypes.AgencyRole.Mechanic
+      ? bookings.map((booking) => maskMoneyForRole(
+        booking as unknown as Record<string, unknown>, bookcarsTypes.AgencyRole.Mechanic,
+      )) as unknown as bookcarsTypes.CalendarBooking[]
+      : bookings
     const totalBookings = (data[0]?.pageInfo?.[0]?.totalRecords || 0) as number
 
     let maintenance: bookcarsTypes.CalendarMaintenance[] = []
@@ -148,7 +157,7 @@ export const getCalendarBookings = async (req: Request, res: Response) => {
     }
 
     const result: bookcarsTypes.CalendarBookingsResult = {
-      bookings,
+      bookings: visibleBookings,
       totalBookings,
       truncated: calendarTruncation(totalBookings, bookings.length),
       limit: CALENDAR_BOOKING_LIMIT,

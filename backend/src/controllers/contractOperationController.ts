@@ -39,6 +39,7 @@ import { emailCustomer } from '../utils/autoReminders'
 import { CHARGE_AUTO_APPROVAL_STAMP, CHARGE_RECOVERY_STAMP, chargeAutoApprovalAllowed, chargeAutoApprovalAllowedForAmount, decisionReasonCodeForNote, isSelfApproval, selfDecisionAllowed, stampSelfApprovalNote } from '../utils/approvalPolicy'
 import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
+import { maskMoneyForRole } from '../utils/moneyMasking'
 import { trashedMessage } from '../utils/trash'
 import { contractSnapshotQrPayload, generateContractQrPng, renderContractSnapshotPdf } from '../utils/contractSnapshotPdf'
 import { renderPrintContractPdf } from '../utils/printContractPdf'
@@ -937,12 +938,12 @@ export const listCharges = async (req: Request, res: Response) => {
 }
     const charges = await ContractCharge.find({ booking: booking._id, supplier: booking.supplier }).sort({ createdAt: -1 }).populate('requestedBy decidedBy', 'fullName')
     if (req.agency?.role === bookcarsTypes.AgencyRole.Mechanic) {
-      res.json(charges.map((charge) => {
-        const row = charge.toObject() as unknown as Record<string, unknown>
-        delete row.amount
-        row.moneyMasked = true
-        return row
-      }))
+      // R27: same deep mask as the booking surfaces, so a future
+      // money field on the charge cannot leak by nesting either.
+      res.json(charges.map((charge) => maskMoneyForRole(
+        charge.toObject() as unknown as Record<string, unknown>,
+        bookcarsTypes.AgencyRole.Mechanic,
+      )))
       return
     }
     res.json(charges)

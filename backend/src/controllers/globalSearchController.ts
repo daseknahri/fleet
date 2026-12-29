@@ -102,6 +102,13 @@ export const globalSearch = async (req: Request, res: Response) => {
 
     // Bookings: reference, or client (driver) name.
     if (hasAgencyPermission(req.agency, AgencyPermission.ReadBookings)) {
+      // R27 (gap-hunt #7) - phone/WhatsApp fragment matching is a
+      // client-identity lookup: only callers who may list clients
+      // (ReadClients) get it. A ReadBookings-only role (Mechanic)
+      // still finds bookings by reference / driver name / plate /
+      // car name, but cannot type a phone fragment and learn whose
+      // number it is - the lookup ReadClients was withheld to prevent.
+      const canMatchClientPhone = hasAgencyPermission(req.agency, AgencyPermission.ReadClients)
       const drivers = await User
         .find({
           type: bookcarsTypes.UserType.User,
@@ -112,8 +119,12 @@ export const globalSearch = async (req: Request, res: Response) => {
           // have from WhatsApp, not only the client name.
           $or: [
             { fullName: { $regex: pattern, $options: options } },
-            { phone: { $regex: flexPattern, $options: options } },
-            { whatsappNumber: { $regex: flexPattern, $options: options } },
+            ...(canMatchClientPhone
+              ? [
+                { phone: { $regex: flexPattern, $options: options } },
+                { whatsappNumber: { $regex: flexPattern, $options: options } },
+              ]
+              : []),
           ],
         })
         .select('_id')
