@@ -16,3 +16,8 @@ if ((process.env.BC_PAYPAL_CLIENT_SECRET || '').length < 40
   process.env.BC_PAYPAL_CLIENT_SECRET = 'E'.repeat(80)
 }
 process.env.BC_PAYPAL_ENABLED = 'true'
+// Founding subscription setup is waived (19 Dec ruling, default 0 in
+// commercialConfigFromEnv). A runner env copied from .env.example
+// carries the proposed 1000 setup fee, which would silently charge
+// it in every commercial test; pin the ruled founding terms here.
+process.env.BC_SUBSCRIPTION_SETUP_MAD = '0'

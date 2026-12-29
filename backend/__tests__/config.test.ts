@@ -64,6 +64,10 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         BC_CONTACT_EMAIL: 'contact@test.local',
         BC_COOKIE_SECRET: 'test-cookie-secret-r13-0123456789abc',
         BC_ADMIN_EMAIL: 'admin@test.local',
+        // Pin the webhook secret too: an unpinned runner value (e.g.
+        // a harness dummy) leaks into every controlled re-import and
+        // fails the production whsec_ guard for unrelated cases.
+        BC_STRIPE_WEBHOOK_SECRET: 'whsec_test_r13_dummy_secret',
     }
 
     type LoadResult = { loaded?: Record<string, unknown>, failure?: unknown }

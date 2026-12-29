@@ -89,7 +89,7 @@ const expectNot500 = (label: string, res: any) => {
 }
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create()
+  mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 120000 } })
   await mongoose.connect(mongo.getUri('trash500_test'))
   app = (await import('../src/app')).default
   for (const dir of [env.CDN_USERS, env.CDN_TEMP_USERS, env.CDN_CARS, env.CDN_TEMP_CARS,

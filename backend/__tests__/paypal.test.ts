@@ -59,7 +59,10 @@ describe('POST /api/create-paypal-order', () => {
       'US'
     )
 
-    // Create a real booking record to verify server-side price lookup
+    // Create a real booking record to verify server-side price lookup.
+    // It must be a live (unexpired) Void checkout carrying the server
+    // financial snapshot - without expireAt/snapshot the endpoint
+    // truthfully answers 204/400 before ever calling PayPal.
     const booking = new Booking({
       supplier: testHelper.GetRandromObjectId(),
       car: testHelper.GetRandromObjectId(),
@@ -69,8 +72,16 @@ describe('POST /api/create-paypal-order', () => {
       from: new Date(),
       to: new Date(),
       status: bookcarsTypes.BookingStatus.Void,
+      expireAt: new Date(Date.now() + 60 * 60 * 1000),
       price: 234,
-    })
+      financialSnapshot: {
+        rentalTotal: 234,
+        amountDueNow: 234,
+        amountDueNowInPaymentCurrency: 234,
+        paymentCurrency: 'USD',
+        mode: bookcarsTypes.CheckoutPaymentMode.Full,
+      },
+    } as any)
     await booking.save()
 
     // test success (create paypal order)

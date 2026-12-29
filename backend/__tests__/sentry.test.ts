@@ -184,26 +184,14 @@ describe('Sentry initialization in app.ts', () => {
   it('should initialize Sentry in app.ts', async () => {
     jest.resetModules()
     jest.clearAllMocks()
+    // Spread the real env and override only the Sentry knobs: a
+    // hand-listed subset rots every time app.ts reads a new var
+    // (CDN_CAR_DOCUMENTS etc. made helper.mkdir(undefined) throw).
     jest.unstable_mockModule('../src/config/env.config.js', () => ({
+      ...env,
       ENABLE_SENTRY: true,
       SENTRY_DSN_BACKEND: 'https://example@dsn.io/123',
       SENTRY_TRACES_SAMPLE_RATE: 0,
-      DB_URI,
-      ADMIN_HOST,
-      FRONTEND_HOST,
-      STRIPE_SECRET_KEY,
-      CDN_ROOT,
-      CDN_USERS,
-      CDN_TEMP_USERS,
-      CDN_CARS,
-      CDN_TEMP_CARS,
-      CDN_LOCATIONS,
-      CDN_TEMP_LOCATIONS,
-      CDN_CONTRACTS,
-      CDN_TEMP_CONTRACTS,
-      CDN_LICENSES,
-      CDN_TEMP_LICENSES,
-      DEFAULT_LANGUAGE,
     }))
 
     const logger = {

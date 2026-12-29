@@ -2,11 +2,32 @@ import 'dotenv/config'
 import { jest } from '@jest/globals'
 import request from 'supertest'
 import * as env from '../src/config/env.config'
-import app from '../src/app'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import * as testHelper from './testHelper'
 
 const ip = '51.91.60.241' // OVH France (Roubaix Data Center)
+
+// No live ipinfo.io call: with a dummy/absent API key the real lookup
+// answers the US default, so FR expectations were env-dependent.
+// Mock the one outbound client: the French IP resolves FR, a bad
+// token (wrong-api-key case below) fails, anything else is empty
+// (helper falls back to the US default).
+await jest.unstable_mockModule('../src/utils/httpClient.js', () => ({
+  http: {
+    get: jest.fn(async (url: string) => {
+      if (url.includes('token=xxxxxxxxxxxxxxxxxxxxx')) {
+        throw new Error('ipinfo unauthorized')
+      }
+      if (url.includes(ip)) {
+        return { data: { country: 'FR' } }
+      }
+      return { data: {} }
+    }),
+  },
+  providerHttp: { get: jest.fn(async () => ({ data: {} })) },
+}))
+
+const { default: app } = await import('../src/app')
 
 //
 // Connecting and initializing the database before running the test suite

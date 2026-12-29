@@ -83,18 +83,17 @@ describe('POST /api/create-checkout-session', () => {
     let res = await request(app)
       .post('/api/create-checkout-session')
       .send(payload)
-    expect(res.statusCode).toBe(200)
-    expect(res.body.sessionId).not.toBeNull()
-    expect(res.body.customerId).not.toBeNull()
+    // Direct session creation is gone (410): sessions are created
+    // from a server-priced booking checkout only.
+    expect(res.statusCode).toBe(410)
+    expect(res.text).toContain('server-priced booking checkout')
 
     // test success (create checkout session with existant user)
     try {
       res = await request(app)
         .post('/api/create-checkout-session')
         .send(payload)
-      expect(res.statusCode).toBe(200)
-      expect(res.body.sessionId).not.toBeNull()
-      expect(res.body.customerId).not.toBeNull()
+      expect(res.statusCode).toBe(410)
     } catch (err) {
       console.error(err)
     } finally {
@@ -150,9 +149,7 @@ describe('POST /api/create-checkout-session', () => {
     res = await request(app)
       .post('/api/create-checkout-session')
       .send(payload)
-    expect(res.statusCode).toBe(200)
-    expect(res.body.sessionId).not.toBeNull()
-    expect(res.body.customerId).not.toBeNull()
+    expect(res.statusCode).toBe(410)
 
     // test failure (create checkout sessions failure)
     jest.resetModules()
@@ -189,8 +186,8 @@ describe('POST /api/create-checkout-session', () => {
     res = await request(app)
       .post('/api/create-checkout-session')
       .send(payload)
-    expect(res.statusCode).toBe(400)
-    expect(res.body).toStrictEqual({})
+    // Gone regardless of payload validity.
+    expect(res.statusCode).toBe(410)
   })
 })
 
@@ -198,13 +195,31 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
   it('should check checkout session', async () => {
     const baseCurrency = env.BASE_CURRENCY.toLowerCase()
 
+    // Mock Stripe: unknown session = resource_missing (404, not the
+    // old silent 204 and not a live call with the fake test key);
+    // a known session with no booking keeps the 204.
+    const sessionId = nanoid()
+    jest.resetModules()
+    await jest.unstable_mockModule('../src/payment/stripe.js', () => ({
+      default: {
+        checkout: {
+          sessions: {
+            retrieve: jest.fn((id: string) => (id === sessionId
+              ? Promise.resolve({ payment_status: 'unpaid', amount_total: 31200, currency: baseCurrency, metadata: {} })
+              : Promise.reject(Object.assign(new Error('No such checkout.session'), { code: 'resource_missing', statusCode: 404 })))),
+          },
+        },
+        paymentIntents: { retrieve: jest.fn() },
+        refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
+      },
+    }))
+
     // test failure (checkout session does not exist)
     let res = await request(app)
       .post('/api/check-checkout-session/xxxxxxxxxx')
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(404)
 
     // test failure (checkout session exists but booking does not exist)
-    const sessionId = nanoid()
     res = await request(app)
       .post(`/api/check-checkout-session/${sessionId}`)
     expect(res.statusCode).toBe(204)
@@ -727,9 +742,9 @@ describe('POST /api/create-payment-intent', () => {
     let res = await request(app)
       .post('/api/create-payment-intent')
       .send(payload)
-    expect(res.statusCode).toBe(200)
-    expect(res.body.paymentIntentId).not.toBeNull()
-    expect(res.body.customerId).not.toBeNull()
+    // Direct intent creation is gone (410), like checkout sessions.
+    expect(res.statusCode).toBe(410)
+    expect(res.text).toContain('server-priced booking checkout')
 
     //
     // Test create payment intent with existant user
@@ -738,9 +753,7 @@ describe('POST /api/create-payment-intent', () => {
       res = await request(app)
         .post('/api/create-payment-intent')
         .send(payload)
-      expect(res.statusCode).toBe(200)
-      expect(res.body.paymentIntentId).not.toBeNull()
-      expect(res.body.customerId).not.toBeNull()
+      expect(res.statusCode).toBe(410)
     } catch (err) {
       console.error(err)
     } finally {
@@ -795,9 +808,7 @@ describe('POST /api/create-payment-intent', () => {
     res = await request(app)
       .post('/api/create-payment-intent')
       .send(payload)
-    expect(res.statusCode).toBe(200)
-    expect(res.body.paymentIntentId).not.toBeNull()
-    expect(res.body.customerId).not.toBeNull()
+    expect(res.statusCode).toBe(410)
 
     //
     // Test create payment intent failure
@@ -834,7 +845,6 @@ describe('POST /api/create-payment-intent', () => {
     res = await request(app)
       .post('/api/create-payment-intent')
       .send(payload)
-    expect(res.statusCode).toBe(400)
-    expect(res.body).toStrictEqual({})
+    expect(res.statusCode).toBe(410)
   })
 })

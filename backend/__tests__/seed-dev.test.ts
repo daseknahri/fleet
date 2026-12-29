@@ -56,6 +56,12 @@ const runScript = (script: 'seed-dev' | 'clean-dev', nodeEnv = 'development'): P
       BC_STRIPE_SECRET_KEY: 'sk_test_r13wc_dummy',
       BC_PAYPAL_CLIENT_ID: 'r13wc-dummy-paypal-client-id-0123456789abcdef',
       BC_PAYPAL_CLIENT_SECRET: 'r13wc-dummy-paypal-client-secret-fedcba9876543210',
+      // The production placeholder/shared-secret validator runs at
+      // import, before the script's NODE_ENV guard: give the child
+      // wellformed distinct dummies so the guard under test fires.
+      BC_STRIPE_WEBHOOK_SECRET: 'whsec_seed_dev_dummy_secret',
+      BC_JWT_SECRET: 'seed-dev-dummy-jwt-secret-0123456789',
+      BC_COOKIE_SECRET: 'seed-dev-dummy-cookie-secret-012345',
     },
   })
   let output = ''
@@ -165,10 +171,10 @@ describe('development seed command', () => {
     const cars = await Car.find({ _id: { $in: manifest?.carIds } })
 
     expect(cars).toHaveLength(5)
-    expect(new Set(cars.map((car) => car._id.toString())).size).toBe(3)
-    expect(cars.map((car) => car.supplier.toString())).toEqual([supplier._id.toString(), supplier._id.toString(), supplier._id.toString()])
+    expect(new Set(cars.map((car) => car._id.toString())).size).toBe(5)
+    expect(cars.every((car) => car.supplier.toString() === supplier._id.toString())).toBe(true)
     expect(cars.every((car) => car.locations[0].toString() === location._id.toString())).toBe(true)
-    expect(cars.map((car) => car.dailyPrice).sort((a, b) => a - b)).toEqual([35, 55, 65])
+    expect(cars.map((car) => car.dailyPrice).sort((a, b) => a - b)).toEqual([35, 55, 65, 85, 95])
     expect(cars.every((car) => !!car.image)).toBe(true)
     for (const car of cars) {
       expect(await helper.pathExists(path.join(env.CDN_CARS, car.image!))).toBe(true)
