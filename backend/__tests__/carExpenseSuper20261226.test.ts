@@ -124,13 +124,20 @@ describe('expiry rules', () => {
 })
 
 describe('car detail + compact RTL UI', () => {
-  test('car detail edits expenses grouped Paper/Credit/Others, oil links Maintenance', () => {
+  test('expenses page edits grouped Paper/Credit/Others; car form links there, no embedded section', () => {
     const section = read('admin/src/components/CarExpensesSection.tsx')
     expect(section).toContain('SUPER_PAPER')
     expect(section).toContain('SUPER_CREDIT')
     expect(section).toContain('SUPER_OTHERS')
     expect(section).toContain('/maintenance')
-    expect(read('admin/src/pages/UpdateCar.tsx')).toContain('CarExpensesSection')
+    // 27 Dec expense-simple dedup: car form is identity only; the grouped
+    // section lives on the Expenses (Maintenance) page, car form links to it.
+    const maintenance = read('admin/src/pages/Maintenance.tsx')
+    expect((maintenance.match(/<CarExpensesSection/g) || []).length).toBe(2)
+    const updateCar = read('admin/src/pages/UpdateCar.tsx')
+    expect(updateCar).not.toContain('CarExpensesSection')
+    expect(updateCar).toContain('PAPERS_AND_EXPENSES')
+    expect(updateCar).toContain('/maintenance?tab=cars&car=${car._id}')
   })
 
   test('subcategory picker groups by supercategory; add-type asks supercategory', () => {
