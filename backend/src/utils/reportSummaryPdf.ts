@@ -13,14 +13,14 @@ export interface ReportSummaryPdfInput {
   timezone: string
   from: Date
   to: Date
-  metrics: Record<string, number>
+  metrics: Record<string, number | null>
   bestClients: Array<{ name: string, collected: number, contracts: number }>
 }
 
 const sanitize = (value: unknown): string => String(value ?? '')
   .replace(/—/g, '-').replace(/–/g, '-').replace(/’/g, "'")
   .replace(/[^\x20-\x7E\xA0-\xFF]/g, '')
-const money = (n: number, c: string) => `${Number(n || 0).toFixed(2)} ${c}`
+const money = (n: number | null | undefined, c: string) => `${Number(n || 0).toFixed(2)} ${c}`
 const day = (d: Date) => new Date(d).toISOString().slice(0, 10)
 
 export const renderReportSummaryPdf = async (input: ReportSummaryPdfInput): Promise<Buffer> => {
