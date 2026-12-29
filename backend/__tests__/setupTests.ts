@@ -28,16 +28,19 @@ afterAll(async () => {
     // otherwise-finished suite; the socket is closed by process exit
     // (--forceExit in the gate) in that case.
   }
-  // R21 reproducibility - close the pooled SMTP transporter too.
-  // Every suite file gets a fresh module registry in this worker, so
-  // an unclosed mail pool leaks sockets suite after suite inside a
-  // shard (ENOBUFS harness family). Lazy + guarded like Redis above:
-  // suites that mock mailHelper export only sendMail, and a suite
-  // that never sent mail has no transporter to close.
+  // R21 reproducibility + R22 integrator - close the pooled SMTP
+  // transporter too (closeMailTransporter), but NEVER by importing
+  // mailHelper here: that dynamic import loads nodemailer ESM in
+  // the main registry and crashes the shard worker ("Module cache
+  // already has entry ...nodemailer...url.js", uncaught) after
+  // suites that resetModules/isolateModules (sentry.test). The
+  // real mailHelper registers its closer on globalThis at module
+  // load; suites that mock mailHelper or never load it register
+  // nothing (or leave a stale no-op closer), so this stays safe.
   try {
-    const mailHelper = await import('../src/utils/mailHelper.js')
-    if (typeof mailHelper.closeMailTransporter === 'function') {
-      await mailHelper.closeMailTransporter()
+    const close = (globalThis as { __gaCloseMailTransporter?: () => Promise<void> }).__gaCloseMailTransporter
+    if (typeof close === 'function') {
+      await close()
     }
   } catch {
     // Best-effort teardown only, same reasoning as Redis above.

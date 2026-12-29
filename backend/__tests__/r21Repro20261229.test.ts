@@ -49,9 +49,15 @@ describe('R21 reproducibility', () => {
   it('test teardown closes the mail pool, mailHelper prefers loopback under CI', () => {
     const setup = read('backend/__tests__/setupTests.ts')
     expect(setup).toContain('closeMailTransporter')
+    // R22: teardown must never import mailHelper (nodemailer ESM
+    // module-cache crash after resetModules suites, sentry.test);
+    // it calls the closer mailHelper registers on globalThis.
+    expect(setup).not.toContain("import('../src/utils/mailHelper.js')")
+    expect(setup).toContain('__gaCloseMailTransporter')
     const mail = read('backend/src/utils/mailHelper.ts')
     expect(mail).toContain('shouldUseEthereal(env.CI, env.SMTP_HOST)')
     expect(mail).toContain('export const closeMailTransporter')
+    expect(mail).toContain('__gaCloseMailTransporter = closeMailTransporter')
     expect(mail).toContain('maxConnections: env.CI ? 2 : 5')
   })
 

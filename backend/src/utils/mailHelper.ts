@@ -155,3 +155,17 @@ export const closeMailTransporter = async (): Promise<void> => {
 }
 
 
+/**
+ * R22 integrator - register the closer on globalThis at module load.
+ * The Jest teardown (setupTests) must NOT dynamic-import this module:
+ * suites that resetModules/isolateModules (sentry.test) load
+ * nodemailer ESM inside an isolated registry, and a teardown import
+ * in the main registry then crashes the whole shard worker with
+ * Jest's "Module cache already has entry ...nodemailer...url.js"
+ * bug (uncaught, try/catch cannot save it; R22 shard 8 + isolated
+ * sentry both died this way). The teardown instead calls this
+ * global, which the most recently loaded real mailHelper registered;
+ * suites that mock mailHelper never register, and a stale closer
+ * from an earlier suite is a harmless no-op (cache already null).
+ */
+(globalThis as { __gaCloseMailTransporter?: () => Promise<void> }).__gaCloseMailTransporter = closeMailTransporter
