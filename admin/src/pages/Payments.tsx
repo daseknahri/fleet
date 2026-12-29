@@ -28,6 +28,7 @@ import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, MAX_MONEY_AMOUNT } from '@/utils/format'
 import { buildWhatsAppUrl, formatTemplate } from '@/utils/whatsapp'
+import { fetchAllPages } from '@/utils/fetchAllPages'
 
 import '@/assets/css/payments.css'
 
@@ -285,7 +286,8 @@ const Payments = () => {
         ? bookcarsHelper.flattenSuppliers(await SupplierService.getAllSuppliers())
         : [user._id || '']
       const [bookingResult, paymentPage] = await Promise.all([
-        BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, 1, 1000),
+        // R14: every server page, not just the first 1,000 bookings.
+        fetchAllPages((page, size) => BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, page, size)).then((r) => r.rows),
         RentalPaymentService.list({
           page: Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1),
           size: PAGE_SIZE,
@@ -294,7 +296,7 @@ const Payments = () => {
             : 'exclude',
         }),
       ])
-      setBookings(bookingResult?.[0]?.resultData || [])
+      setBookings(bookingResult || [])
       // F6 / W3 X-1 — the table is server-paginated; the service returns
       // the envelope when page/size are given (a bare array only for the
       // legacy no-params call, which this page no longer makes).

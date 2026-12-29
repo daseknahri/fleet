@@ -774,6 +774,11 @@ bookingSchema.index({ 'supplier._id': 1, status: 1, expireAt: 1 })
 // GA-PAR-22: serves both the live lists (`deletedAt: null`) and the
 // trash view (`deletedAt: { $ne: null }`) per agency.
 bookingSchema.index({ supplier: 1, deletedAt: 1 })
+// R14 perf/list: the bookings list pre-match + sort (supplier scope,
+// status set, live rows, newest first) in one index. NOTE prod runs
+// with autoIndex off (databaseHelper), so this must be created
+// explicitly at deploy time - see the R14 perf record.
+bookingSchema.index({ supplier: 1, status: 1, deletedAt: 1, createdAt: -1, _id: 1 })
 
 // Optional filters (can combine with the above depending on frequency)
 bookingSchema.index({ 'driver._id': 1 })

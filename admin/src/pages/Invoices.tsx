@@ -30,6 +30,7 @@ import HelpIcon from '@/components/HelpIcon'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/invoices'
 import { invoiceWhatsAppUrl } from '@/utils/whatsapp'
+import { fetchAllPages } from '@/utils/fetchAllPages'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { strings as blStrings } from '@/lang/booking-list'
 import SupplierSelectList from '@/components/SupplierSelectList'
@@ -268,7 +269,8 @@ const Invoices = () => {
         : [agencyPermissions?.supplier || user._id || '']
       const [invoiceRows, bookingResult, paymentRows, approvalRows, quoteRows, carResult, driverResult] = await Promise.all([
         InvoiceService.list(),
-        BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, 1, 1000),
+        // R14: every server page, not just the first 1,000 bookings.
+        fetchAllPages((page, size) => BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, page, size)).then((r) => r.rows),
         canReadPayments ? RentalPaymentService.list() : Promise.resolve([] as bookcarsTypes.RentalPayment[]),
         ApprovalService.list().catch(() => [] as ApprovalService.Approval[]),
         QuoteService.list().catch(() => [] as Quote[]),
@@ -276,7 +278,7 @@ const Invoices = () => {
         UserService.getDrivers('', 1, 1000).catch(() => null),
       ])
       setInvoices(invoiceRows || [])
-      setBookings(bookingResult?.[0]?.resultData || [])
+      setBookings(bookingResult || [])
       setPayments(Array.isArray(paymentRows) ? paymentRows : paymentRows?.rows || [])
       setApprovals(approvalRows || [])
       setQuotes(quoteRows || [])

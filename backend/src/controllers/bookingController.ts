@@ -5525,7 +5525,53 @@ export const getBookings = async (req: Request, res: Response) => {
 
     const { language } = req.params
 
+    // R14 perf/list (29 Dec 2026, R12 gap-hunt #10): pre-match on the
+    // RAW booking fields before the five $lookups. The pipeline used
+    // to join supplier/car/driver/locations for EVERY booking in the
+    // database (all agencies) and only then $match - so one dashboard
+    // page cost a full-collection join, and walking all pages (the
+    // queue fix) would have multiplied that. Every clause below is
+    // implied by the post-join $match above (raw ObjectId fields vs
+    // their joined `._id`), so the result set is identical; the full
+    // $match still runs after the joins for the joined-field clauses
+    // (keyword on supplier/driver/car names). Keyword text therefore
+    // has no pre-clause, except an ObjectId keyword, which is _id.
+    const preMatchClauses: Record<string, unknown>[] = [
+      ...(adminAggregate ? [] : [{ supplier: { $in: suppliers } }]),
+      { status: { $in: statuses } },
+      notTemporaryBookingFilter(),
+      { deletedAt: null },
+    ]
+    if (sessionUser.type === bookcarsTypes.UserType.User) {
+      preMatchClauses.push({ driver: { $eq: new mongoose.Types.ObjectId(sessionUser._id) } })
+    }
+    if (user) {
+      preMatchClauses.push({ driver: { $eq: new mongoose.Types.ObjectId(user) } })
+    }
+    if (car) {
+      preMatchClauses.push({ car: { $eq: new mongoose.Types.ObjectId(car) } })
+    }
+    if (body.filter?.channel) {
+      preMatchClauses.push({ channel: body.filter.channel })
+    }
+    if (dateBetween) {
+      const [dateBetweenStart, dateBetweenEnd] = casablancaDayBounds(dateBetween)
+      preMatchClauses.push({ from: { $lt: dateBetweenEnd } }, { to: { $gte: dateBetweenStart } })
+    } else {
+      preMatchClauses.push(...bookingDateOverlapClauses(from, to))
+    }
+    if (pickupLocation) {
+      preMatchClauses.push({ pickupLocation: { $eq: new mongoose.Types.ObjectId(pickupLocation) } })
+    }
+    if (dropOffLocation) {
+      preMatchClauses.push({ dropOffLocation: { $eq: new mongoose.Types.ObjectId(dropOffLocation) } })
+    }
+    if (keyword && helper.isValidObjectId(keyword)) {
+      preMatchClauses.push({ _id: { $eq: new mongoose.Types.ObjectId(keyword) } })
+    }
+
     const data = await Booking.aggregate([
+      { $match: { $and: preMatchClauses } },
       {
         $lookup: {
           from: 'User',

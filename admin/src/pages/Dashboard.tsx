@@ -52,6 +52,7 @@ import { strings as deliveryStrings } from '@/lang/delivery'
 import HelpIcon from '@/components/HelpIcon'
 import SetupBanner from '@/components/SetupBanner'
 import { awaitingConfirmation, buildTodayQueue, closingChecklist } from '@/utils/todayQueue'
+import { fetchAllPages } from '@/utils/fetchAllPages'
 
 import '@/assets/css/dashboard.css'
 
@@ -307,9 +308,13 @@ const Dashboard = () => {
   const loadBookings = useCallback(async (supplierIds: string[]) => {
     setBookingsBlock((b) => ({ ...b, status: 'loading' }))
     try {
-      const result = await BookingService.getBookings({ suppliers: supplierIds, statuses }, 1, PAGE_SIZE)
-      const rows = result?.[0]?.resultData || []
-      setBookingsBlock({ status: 'ready', data: rows, partial: rows.length >= PAGE_SIZE })
+      // R14: walk every server page (1,000/page) until totalRecords
+      // is exhausted - queues must not truncate at 1,000 bookings.
+      const { rows, partial } = await fetchAllPages(
+        (page, size) => BookingService.getBookings({ suppliers: supplierIds, statuses }, page, size),
+        PAGE_SIZE,
+      )
+      setBookingsBlock({ status: 'ready', data: rows, partial })
     } catch (error) {
       setBookingsBlock((b) => ({ ...b, status: 'error' }))
       helper.error(error)
@@ -319,13 +324,15 @@ const Dashboard = () => {
   const loadCars = useCallback(async (supplierIds: string[]) => {
     setCarsBlock((b) => ({ ...b, status: 'loading' }))
     try {
-      const result = await CarService.getCars('', {
-        suppliers: supplierIds,
-        includeAlreadyBookedCars: true,
-        includeComingSoonCars: true,
-      }, 1, PAGE_SIZE)
-      const rows = result?.[0]?.resultData || []
-      setCarsBlock({ status: 'ready', data: rows, partial: rows.length >= PAGE_SIZE })
+      const { rows, partial } = await fetchAllPages(
+        (page, size) => CarService.getCars('', {
+          suppliers: supplierIds,
+          includeAlreadyBookedCars: true,
+          includeComingSoonCars: true,
+        }, page, size),
+        PAGE_SIZE,
+      )
+      setCarsBlock({ status: 'ready', data: rows, partial })
     } catch (error) {
       setCarsBlock((b) => ({ ...b, status: 'error' }))
       helper.error(error)
