@@ -162,9 +162,14 @@ export const create = async (req: Request, res: Response) => {
     if (paymentDeadline && Number.isNaN(paymentDeadline.getTime())) {
       res.status(400).send('Invalid payment deadline'); return
     }
-    const adminFee = body.adminFee === undefined || body.adminFee === null || body.adminFee === ''
+    // R5 roles: the counter records the avis as printed; the admin
+    // fee is a money decision, forced to 0 for counter-created
+    // fines (manager/accountant set it at recharge time).
+    const adminFee = req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent
       ? 0
-      : (typeof body.adminFee === 'number' ? Number(body.adminFee.toFixed(exponent)) : NaN)
+      : body.adminFee === undefined || body.adminFee === null || body.adminFee === ''
+        ? 0
+        : (typeof body.adminFee === 'number' ? Number(body.adminFee.toFixed(exponent)) : NaN)
     if (!Number.isFinite(adminFee) || adminFee < 0 || exceedsMoneyCeiling(amount + adminFee, currency)) {
       res.status(400).send('Invalid admin fee'); return
     }

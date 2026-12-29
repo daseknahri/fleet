@@ -166,6 +166,12 @@ const Invoices = () => {
   const agencyPermissions = useAgencyPermissions()
   const invoicesDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadInvoices)
   const canManage = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageInvoices)
+  // R5 roles: counter records/attaches fines (RecordFines); money
+  // actions on a fine stay canManage (ManageInvoices).
+  const canRecordFines = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.RecordFines)
+  // R5 roles: ReadOnly reads invoices/fines without the payment
+  // ledger; only fetch payments for roles that may read them.
+  const canReadPayments = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ReadPayments)
 
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [bookings, setBookings] = useState<bookcarsTypes.Booking[]>([])
@@ -263,7 +269,7 @@ const Invoices = () => {
       const [invoiceRows, bookingResult, paymentRows, approvalRows, quoteRows, carResult, driverResult] = await Promise.all([
         InvoiceService.list(),
         BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, 1, 1000),
-        RentalPaymentService.list(),
+        canReadPayments ? RentalPaymentService.list() : Promise.resolve([] as bookcarsTypes.RentalPayment[]),
         ApprovalService.list().catch(() => [] as ApprovalService.Approval[]),
         QuoteService.list().catch(() => [] as Quote[]),
         CarService.getCars('', { suppliers: supplierIds }, 1, 1000).catch(() => null),
@@ -282,7 +288,7 @@ const Invoices = () => {
     } finally {
       setLoading(false)
     }
-  }, [agencyPermissions?.supplier, agencyPermissions?.loaded, invoicesDenied])
+  }, [agencyPermissions?.supplier, agencyPermissions?.loaded, invoicesDenied, canReadPayments])
 
   React.useEffect(() => {
     if (agencyPermissions?.loaded && userRef.current) {
@@ -825,7 +831,7 @@ const Invoices = () => {
             )}
           </>)}
 
-          {tab === 'fines' && <FinesPanel cars={cars} canManage={canManage} />}
+          {tab === 'fines' && <FinesPanel cars={cars} canManage={canManage} canRecord={canRecordFines} />}
 
           <Dialog open={quoteDialogOpen} onClose={() => setQuoteDialogOpen(false)} fullWidth maxWidth="md">
             <DialogTitle>{quoteEditId ? strings.Q_EDIT_TITLE : strings.Q_CREATE_TITLE}</DialogTitle>

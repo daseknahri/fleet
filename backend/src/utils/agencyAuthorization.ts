@@ -147,6 +147,11 @@ export enum AgencyPermission {
   // aggregate stays ReadPayments (daily takings the counter already sees
   // in the cash journal).
   ReadReports = 'readReports',
+  // R5 roles (gap-hunt #7): recording a paper fine avis at the desk
+  // (create + attach to its contract) is counter work; the money
+  // decisions on it (designate / recharge / mark paid / dismiss)
+  // stay ManageInvoices (Owner/Manager/Accountant).
+  RecordFines = 'recordFines',
 }
 
 export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPermission[]> = {
@@ -186,6 +191,7 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadReminders,
     AgencyPermission.ManageReminders,
     AgencyPermission.ReadReports,
+    AgencyPermission.RecordFines,
   ],
   [bookcarsTypes.AgencyRole.CounterAgent]: [
     // QA 12 Dec — the counter reads the agency profile (phone, WhatsApp,
@@ -229,6 +235,10 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadReminders,
     // F8 / W5 A3: counter agents see their own approval requests.
     AgencyPermission.ReadApprovals,
+    // R5 roles: the counter records the paper avis and attaches it
+    // to its contract; designate/recharge/paid/dismiss stay
+    // ManageInvoices, and the admin fee is forced to 0 server-side.
+    AgencyPermission.RecordFines,
   ],
   [bookcarsTypes.AgencyRole.Accountant]: [
     AgencyPermission.ReadAgencyProfile,
@@ -253,6 +263,7 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     // F8 / W5 A3: accountants see their own approval requests.
     AgencyPermission.ReadApprovals,
     AgencyPermission.ReadReports,
+    AgencyPermission.RecordFines,
   ],
   [bookcarsTypes.AgencyRole.Mechanic]: [
     AgencyPermission.ReadAgencyProfile,
@@ -273,10 +284,15 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadFleet,
     AgencyPermission.ReadClients,
     AgencyPermission.ReadLocations,
-    AgencyPermission.ReadPayments,
-    AgencyPermission.ReadCash,
+    // R5 roles (gap-hunt #7) - safest money scope: the partner /
+    // auditor read keeps aggregate reports + money DOCUMENTS
+    // (invoices, expenses, fines below) but loses the granular
+    // money trail: payment ledger + its CSV export, cash journal
+    // + CSV, cautions/overdue detail and agent balances
+    // (ReadPayments / ReadCash / ReadAgents removed). The
+    // dashboard KPI aggregate rides ReadPayments, so those
+    // widgets hide instead of 403ing (widgetDenied gates).
     AgencyPermission.ReadInvoices,
-    AgencyPermission.ReadAgents,
     // R10-C19 — the ReadOnly role could not see expenses or the
     // approvals queue it is meant to audit-read.
     AgencyPermission.ReadExpenses,
@@ -291,6 +307,26 @@ export const hasAgencyPermission = (
   context: AgencyContext | null | undefined,
   permission: AgencyPermission,
 ) => !!context && rolePermissions[context.role]?.includes(permission) === true
+
+/**
+ * R5 roles (gap-hunt #7) - Mechanic expense cap. The mechanic
+ * records workshop bills (oil, parts, small repairs) but a single
+ * expense or expense payment above this ceiling is a manager /
+ * accountant act. Base-currency units (MAD for the pilot fleet);
+ * the owner can raise it here in one place.
+ */
+export const MECHANIC_EXPENSE_CAP = 2000
+
+export const mechanicExpenseCapExceeded = (
+  context: AgencyContext | null | undefined,
+  amount: number,
+) => context?.role === bookcarsTypes.AgencyRole.Mechanic
+  && Number.isFinite(amount)
+  && amount > MECHANIC_EXPENSE_CAP
+
+export const isMechanicContext = (context: AgencyContext | null | undefined) => (
+  context?.role === bookcarsTypes.AgencyRole.Mechanic
+)
 
 export const agencySupplierId = (req: Pick<Request, 'user' | 'agency'>) => (
   req.agency?.supplierId

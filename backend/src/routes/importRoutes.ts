@@ -47,6 +47,13 @@ const perEntity = (handler: (req: express.Request, res: express.Response) => Pro
       permission,
       withUpload ? undefined : { allowPlatformAdminAll: true },
     )
+    // R5 roles: bulk expense import would bypass the mechanic
+    // expense cap row by row, so importing expenses also needs
+    // ReadReports (manager/accountant), like recurrent setups.
+    // The template download stays ManageExpenses (blank workbook).
+    const extraMiddleware = withUpload && req.params.entity === 'expenses'
+      ? agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports)
+      : null
     if (withUpload) {
       upload(req, res, (uploadErr) => {
         if (uploadErr) {
@@ -57,7 +64,17 @@ const perEntity = (handler: (req: express.Request, res: express.Response) => Pro
           res.status(400).send({ message: 'Upload could not be read' })
           return
         }
-        void middleware(req, res, next)
+        void middleware(req, res, (err?: unknown) => {
+          if (err) {
+            next(err as Error)
+            return
+          }
+          if (extraMiddleware) {
+            void extraMiddleware(req, res, next)
+            return
+          }
+          next()
+        })
       })
       return
     }

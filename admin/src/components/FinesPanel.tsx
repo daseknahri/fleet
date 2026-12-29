@@ -20,6 +20,9 @@ import * as helper from '@/utils/helper'
  * (canManage), enforced again by the API.
  */
 interface FinesPanelProps {
+  // R5 roles: canRecord = record avis + attach (counter included);
+  // canManage = designate/recharge/paid/dismiss + admin fee.
+  canRecord?: boolean
   cars: bookcarsTypes.Car[]
   canManage: boolean
 }
@@ -55,7 +58,7 @@ const contractLabelOf = (fine: bookcarsTypes.Fine): string => {
   return booking?.reference || (typeof fine.booking === 'string' ? fine.booking.slice(-8).toUpperCase() : '—')
 }
 
-const FinesPanel = ({ cars, canManage }: FinesPanelProps) => {
+const FinesPanel = ({ cars, canManage, canRecord }: FinesPanelProps) => {
   const [fines, setFines] = useState<bookcarsTypes.Fine[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -157,7 +160,7 @@ return
       <Typography className="agency-invoices__subtitle" sx={{ mb: 2 }}>{strings.F_SUBTITLE}</Typography>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
-      {canManage && (
+      {canRecord && (
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
           <Button variant="contained" startIcon={<AddRoundedIcon />} disabled={busy} onClick={() => setCreateOpen(true)}>
             {strings.F_CREATE}
@@ -190,7 +193,7 @@ return
               <span data-label={strings.F_STATUS}><Chip size="small" color={statusColor(fine.status)} label={statusLabel(fine.status)} /></span>
               <span data-label={strings.F_AMOUNT}>{formatAmount(fine.amount, fine.currency)}</span>
               <span className="agency-invoices__actions">
-                {canManage && (fine.status === bookcarsTypes.FineStatus.Recorded || fine.status === bookcarsTypes.FineStatus.Matched) && (
+                {canRecord && (fine.status === bookcarsTypes.FineStatus.Recorded || fine.status === bookcarsTypes.FineStatus.Matched) && (
                   <Button size="small" variant="outlined" disabled={busy} onClick={() => openSuggestions(fine)}>{strings.F_SUGGEST}</Button>
                 )}
                 {canManage && fine.status === bookcarsTypes.FineStatus.Matched && (
@@ -251,7 +254,9 @@ return
           <TextField fullWidth size="small" type="date" label={strings.F_NOTIFICATION} value={notificationDate} onChange={(e) => setNotificationDate(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField fullWidth size="small" type="date" label={strings.F_DEADLINE} value={deadline} onChange={(e) => setDeadline(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField fullWidth size="small" label={strings.F_PLACE} value={place} onChange={(e) => setPlace(e.target.value)} />
+          {canManage && (
           <TextField fullWidth size="small" type="number" label={strings.F_ADMIN_FEE} value={adminFee} onChange={(e) => setAdminFee(e.target.value)} inputProps={{ min: 0 }} />
+          )}
           <TextField fullWidth size="small" label={strings.F_NOTE} value={note} onChange={(e) => setNote(e.target.value)} />
         </DialogContent>
         <DialogActions>

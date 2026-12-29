@@ -16,7 +16,10 @@ routes.route(routeNames.rejectWhatsApp).post(authJwt.verifyToken, agencyAuth.req
 routes.route(routeNames.collectionsSummary).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadPayments, { allowPlatformAdminAll: true }), rentalPaymentController.collectionsSummary)
 routes.route(routeNames.purposeRemaining).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadPayments, { allowPlatformAdminAll: true }), rentalPaymentController.purposeRemaining)
 // QA 12 Dec — ledger export is a report, not daily balance reading.
-routes.route(routeNames.exportCsv).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports, { allowPlatformAdminAll: true }), rentalPaymentController.exportPaymentsCsv)
+// R5 roles: BOTH gates — ReadReports alone let ReadOnly export the
+// granular ledger after losing ReadPayments; ReadPayments alone
+// would let the counter export. Owner/Manager/Accountant hold both.
+routes.route(routeNames.exportCsv).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports, { allowPlatformAdminAll: true }), agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadPayments, { allowPlatformAdminAll: true }), rentalPaymentController.exportPaymentsCsv)
 routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), rentalPaymentController.create)
 routes.route(routeNames.reverse).post(authJwt.verifyToken, agencyAuth.requirePaymentAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), rentalPaymentController.reverse)
 routes.route(routeNames.confirm).post(authJwt.verifyToken, agencyAuth.requirePaymentAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), rentalPaymentController.confirm)

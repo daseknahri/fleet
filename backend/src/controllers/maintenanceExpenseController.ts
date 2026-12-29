@@ -22,7 +22,7 @@ import CashSession from '../models/CashSession'
 import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid, reverseExpensePaymentMovement } from '../utils/expensePayment'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, MECHANIC_EXPENSE_CAP, agencySupplierId, hasAgencyPermission, isMechanicContext, logAdminCrossAgencyAccess, mechanicExpenseCapExceeded } from '../utils/agencyAuthorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
@@ -481,6 +481,12 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+    // R5 roles: mechanic expense cap (create).
+    if (mechanicExpenseCapExceeded(req.agency, payload.amount)) {
+      res.status(403).send(`EXPENSE_MECHANIC_CAP: A mechanic can record an expense up to ${MECHANIC_EXPENSE_CAP} ${env.BASE_CURRENCY.toUpperCase()}. Ask the manager or accountant to record a larger expense.`)
+      return
+    }
+
     const isAdmin = user.type === bookcarsTypes.UserType.Admin
     // GA-PAR-16: with a car, the expense's supplier is the car's agency
     // (unchanged); without a car (general expense) it is the caller's
@@ -762,6 +768,14 @@ export const update = async (req: Request, res: Response) => {
       return
     }
 
+    // R5 roles: mechanic expense cap (update) - neither the new
+    // amount nor an existing above-cap expense is mechanic-editable.
+    if (mechanicExpenseCapExceeded(req.agency, payload.amount)
+      || mechanicExpenseCapExceeded(req.agency, Number(expense.amount || 0))) {
+      res.status(403).send(`EXPENSE_MECHANIC_CAP: A mechanic can edit an expense up to ${MECHANIC_EXPENSE_CAP} ${env.BASE_CURRENCY.toUpperCase()}. Ask the manager or accountant for a larger expense.`)
+      return
+    }
+
     // F7 / W3 M-7 — an update may carry a reason (recorded on the
     // audit row); when present it must be at least 3 characters.
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
@@ -960,6 +974,12 @@ await removePrivateReceipt(previousReceipt)
 
 export const remove = async (req: Request, res: Response) => {
   try {
+    // R5 roles: deleting an expense is never mechanic work (the
+    // audit trail anchor); manager/accountant delete with a reason.
+    if (isMechanicContext(req.agency)) {
+      res.status(403).send('EXPENSE_DELETE_FORBIDDEN: Only the owner, manager or accountant can delete an expense.')
+      return
+    }
     if (!mongoose.isValidObjectId(req.params.id)) {
       res.status(400).send('Invalid maintenance expense')
       return
@@ -1023,6 +1043,13 @@ const recordPaymentLocked = async (req: Request, res: Response) => {
     }
     const date = new Date(req.body?.date)
     const amount = typeof req.body?.amount === 'number' && Number.isFinite(req.body.amount) ? Math.round(req.body.amount * 100) / 100 : NaN
+    // R5 roles: mechanic expense cap (payment) - the payment and
+    // the expense it pays must both sit under the ceiling.
+    if (mechanicExpenseCapExceeded(req.agency, amount)
+      || mechanicExpenseCapExceeded(req.agency, Number(expense.amount || 0))) {
+      res.status(403).send(`EXPENSE_MECHANIC_CAP: A mechanic can pay an expense up to ${MECHANIC_EXPENSE_CAP} ${env.BASE_CURRENCY.toUpperCase()}. Ask the manager or accountant for a larger payment.`)
+      return
+    }
     const method = req.body?.method as bookcarsTypes.RentalPaymentMethod
     const reference = String(req.body?.reference || '').trim()
     const note = String(req.body?.note || '').trim()
@@ -1224,6 +1251,12 @@ const isDuplicateKeyError = (err: unknown): boolean => {
 // session that was validated — never the latest open one.
 export const linkExpenseBankSession = async (req: Request, res: Response) => {
   try {
+    // R5 roles: linking a payment into a cash/bank session is a
+    // cash-authority act, never mechanic work.
+    if (isMechanicContext(req.agency)) {
+      res.status(403).send('EXPENSE_LINK_FORBIDDEN: Only the owner, manager or accountant can link an expense payment to a session.')
+      return
+    }
     const user = req.user
     const sessionId = typeof req.body?.bankSessionId === 'string' ? req.body.bankSessionId : ''
     if (!user || !mongoose.isValidObjectId(req.params.paymentId) || !mongoose.isValidObjectId(sessionId)) {
@@ -1294,6 +1327,12 @@ export const linkExpenseBankSession = async (req: Request, res: Response) => {
 
 export const linkExpenseCashSession = async (req: Request, res: Response) => {
   try {
+    // R5 roles: linking a payment into a cash/bank session is a
+    // cash-authority act, never mechanic work.
+    if (isMechanicContext(req.agency)) {
+      res.status(403).send('EXPENSE_LINK_FORBIDDEN: Only the owner, manager or accountant can link an expense payment to a session.')
+      return
+    }
     const user = req.user
     const sessionId = typeof req.body?.cashSessionId === 'string' ? req.body.cashSessionId : ''
     if (!user || !mongoose.isValidObjectId(req.params.paymentId) || !mongoose.isValidObjectId(sessionId)) {
