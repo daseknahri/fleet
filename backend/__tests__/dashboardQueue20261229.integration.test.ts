@@ -266,9 +266,11 @@ beforeAll(async () => {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Active, reference: 'R16RET-FAR',
     }),
-    // ReturnReview counts active, never a returns row.
+    // ReturnReview counts active, never a returns row. Anchored to
+    // dayStart-3h (earliest active return at any hour): t-day flips
+    // behind R16RET-OVER1 (dayStart-2h) after 22:00 UTC.
     crafted({
-      from: new Date(t - 3 * day), to: new Date(t - day),
+      from: new Date(t - 3 * day), to: new Date(dayStart.getTime() - 3 * hour),
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.ReturnReview, reference: 'R16REVIEW',
     }),
