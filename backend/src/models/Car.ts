@@ -177,6 +177,17 @@ const carSchema = new Schema<env.Car>(
       type: [String],
       default: [],
     },
+    // 29 Dec 2026 (Car-Pro parity #5): labelled front/rear/left/right
+    // photo slots. Additive optional metadata only — each value is a
+    // filename that also lives in `images[]` above (same public cars
+    // store, same cleanup paths), so legacy cars without it read
+    // exactly as before. Written only by the gallery endpoints.
+    imageSlots: {
+      front: { type: String },
+      rear: { type: String },
+      left: { type: String },
+      right: { type: String },
+    },
     seats: {
       type: Number,
       required: [true, "can't be blank"],

@@ -14,6 +14,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/create-car'
 import * as CarService from '@/services/CarService'
+import CarPhotoSlots, { CAR_PHOTO_SLOTS } from '@/components/CarPhotoSlots'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 
@@ -404,6 +405,10 @@ export const CarPaperRows = ({
  */
 const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpiryChange, amounts, onAmountChange, gpsNextDue, onGpsNextDueChange, paperRows, filesOnly }: CarMediaProps) => {
   const [images, setImages] = useState<string[]>(car.images || [])
+  // 29 Dec 2026 (Car-Pro parity #5): labelled front/rear/left/right
+  // slots. Their files also live in `images` (existing gallery
+  // storage); the unlabelled remainder renders as extra photos.
+  const [imageSlots, setImageSlots] = useState<bookcarsTypes.CarImageSlots>(car.imageSlots || {})
   const [documents, setDocuments] = useState<bookcarsTypes.CarDocument[]>(car.documents || [])
   const [uploading, setUploading] = useState(false)
   // Fallback when the form does not own the dates: seed from the car
@@ -417,6 +422,19 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
 
   const galleryInputId = `upload-car-image-${car._id}`
   const galleryFull = images.length >= CAR_GALLERY_MAX_IMAGES
+  const slotFiles = CAR_PHOTO_SLOTS.map((slot) => imageSlots[slot]).filter(Boolean) as string[]
+  const extraImages = images.filter((image) => !slotFiles.includes(image))
+  const slotValues: Partial<Record<bookcarsTypes.CarPhotoSlot, string>> = {}
+  for (const slot of CAR_PHOTO_SLOTS) {
+    if (imageSlots[slot]) {
+      slotValues[slot] = bookcarsHelper.joinURL(env.CDN_CARS, imageSlots[slot] as string)
+    }
+  }
+  // A full gallery can still replace a filled slot (net count same);
+  // only empty slots are blocked then.
+  const pickDisabledSlots = galleryFull
+    ? CAR_PHOTO_SLOTS.filter((slot) => !imageSlots[slot])
+    : []
 
   const handleExpiryChange = (kind: bookcarsTypes.CarDocumentKind, date: Date | null) => {
     if (onExpiryChange) {
@@ -482,15 +500,52 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
       const status = await CarService.deleteCarImage(car._id!, file)
       if (status === 200) {
         const _images = images.filter((image) => image !== file)
+        const _slots = { ...imageSlots }
+        for (const slot of CAR_PHOTO_SLOTS) {
+          if (_slots[slot] === file) {
+            delete _slots[slot]
+          }
+        }
         setImages(_images)
+        setImageSlots(_slots)
         if (onChange) {
-          onChange({ ...car, images: _images })
+          onChange({ ...car, images: _images, imageSlots: _slots })
         }
       } else {
         helper.error()
       }
     } catch (err) {
       helper.error(err)
+    }
+  }
+
+  const handleSlotPick = async (slot: bookcarsTypes.CarPhotoSlot, file: File) => {
+    try {
+      setUploading(true)
+      const filename = await CarService.uploadCarImage(car._id!, file, slot)
+      if (filename) {
+        const previous = imageSlots[slot]
+        const _images = [...images.filter((image) => image !== previous), filename]
+        const _slots = { ...imageSlots, [slot]: filename }
+        setImages(_images)
+        setImageSlots(_slots)
+        if (onChange) {
+          onChange({ ...car, images: _images, imageSlots: _slots })
+        }
+      } else {
+        helper.error()
+      }
+    } catch (err) {
+      helper.error(err)
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const handleSlotRemove = async (slot: bookcarsTypes.CarPhotoSlot) => {
+    const file = imageSlots[slot]
+    if (file) {
+      await handleGalleryDelete(file)
     }
   }
 
@@ -545,12 +600,21 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
   return (
     <div className={`car-media ${className || ''}`}>
       {section !== 'documents' && (<>
+      <Typography variant="subtitle2" className="car-media-title">{strings.PHOTO_SLOTS_HEADING}</Typography>
+      <Typography variant="body2" className="car-media-empty">{strings.PHOTO_SLOTS_HELP}</Typography>
+      <CarPhotoSlots
+        values={slotValues}
+        disabled={uploading}
+        pickDisabledSlots={pickDisabledSlots}
+        onPick={(slot, file) => void handleSlotPick(slot, file)}
+        onRemove={(slot) => void handleSlotRemove(slot)}
+      />
       <Typography variant="subtitle2" className="car-media-title">{strings.GALLERY_HEADING}</Typography>
-      {images.length === 0 && (
+      {extraImages.length === 0 && (
         <Typography variant="body2" className="car-media-empty">—</Typography>
       )}
       <div className="car-media-gallery">
-        {images.map((image) => (
+        {extraImages.map((image) => (
           <div key={image} className="car-media-thumb">
             <img src={bookcarsHelper.joinURL(env.CDN_CARS, image)} alt={car.name} />
             <IconButton size="small" onClick={() => handleGalleryDelete(image)} className="car-media-thumb-delete">

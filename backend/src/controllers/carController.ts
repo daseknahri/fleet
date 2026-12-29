@@ -46,6 +46,7 @@ import Quote from '../models/Quote'
 import RecurringObligation from '../models/RecurringObligation'
 import { resolveStoredFilePath } from '../utils/storedFile'
 import { syncCarPaperObligations } from '../utils/carPaperObligations'
+import { applyCarPhotoSlotUpload, isCarPhotoSlot, removeCarPhotoSlotFile } from '../utils/carPhotoSlots'
 
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
   !!user && (user.type === bookcarsTypes.UserType.Admin || (user.type === bookcarsTypes.UserType.Supplier && user._id.toString() === supplierId))
@@ -2328,16 +2329,42 @@ export const uploadCarImage = async (req: Request, res: Response) => {
       return
     }
 
+    // 29 Dec 2026 (Car-Pro parity #5): optional labelled slot
+    // (front/rear/left/right). No slot = plain gallery photo, exactly
+    // as before. A slot upload replaces that slot's previous photo
+    // (record + file), so re-shooting the front never grows the
+    // gallery or leaves an orphan file.
+    const slotRaw = (req.body as { slot?: unknown } | undefined)?.slot
+    if (slotRaw !== undefined && slotRaw !== '' && !isCarPhotoSlot(slotRaw)) {
+      res.status(400).send('Invalid car photo slot')
+      return
+    }
+    const slot = isCarPhotoSlot(slotRaw) ? slotRaw : undefined
+
     const images = car.images || []
-    if (images.length >= CAR_GALLERY_MAX_IMAGES) {
+    const replacedFile = slot ? car.imageSlots?.[slot] : undefined
+    const replacingStored = !!replacedFile && images.includes(replacedFile)
+    if (images.length >= CAR_GALLERY_MAX_IMAGES && !replacingStored) {
       res.status(400).send(`Maximum ${CAR_GALLERY_MAX_IMAGES} gallery images`)
       return
     }
 
     const filename = `${car._id}_gallery_${Date.now()}_${nanoid(8)}${ext}`
     await asyncFs.writeFile(path.join(env.CDN_CARS, filename), req.file.buffer)
-    car.images = [...images, filename]
+    if (slot) {
+      const applied = applyCarPhotoSlotUpload(images, car.imageSlots || {}, slot, filename)
+      car.images = applied.images
+      car.imageSlots = applied.imageSlots
+    } else {
+      car.images = [...images, filename]
+    }
     await car.save()
+    if (replacedFile && replacedFile !== filename) {
+      const replacedPath = path.join(env.CDN_CARS, replacedFile)
+      if (await helper.pathExists(replacedPath)) {
+        await asyncFs.unlink(replacedPath)
+      }
+    }
     res.json(filename)
   } catch (err) {
     logger.error(`[car.uploadCarImage] ${i18n.t('ERROR')} ${id}`, err)
@@ -2393,7 +2420,18 @@ export const deleteCarImage = async (req: Request, res: Response) => {
       return
     }
 
-    await Car.updateOne({ _id: car._id }, { $pull: { images: file } })
+    // Deleting a labelled slot photo clears its label too, so a slot
+    // never points at a deleted file.
+    const slotRemoval = removeCarPhotoSlotFile(car.imageSlots || {}, file)
+    await Car.updateOne(
+      { _id: car._id },
+      {
+        $pull: { images: file },
+        ...(slotRemoval.removedSlot
+          ? { $unset: { [`imageSlots.${slotRemoval.removedSlot}`]: '' } }
+          : {}),
+      },
+    )
 
     const filepath = path.join(env.CDN_CARS, file)
     if (await helper.pathExists(filepath)) {

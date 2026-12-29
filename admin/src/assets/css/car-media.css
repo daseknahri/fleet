@@ -244,3 +244,76 @@ div.car-media .car-media-upload-label {
     flex-basis: 126px;
   }
 }
+
+/* 29 Dec 2026 (Car-Pro parity #5): four labelled photo slots
+   (Avant/Arriere/Gauche/Droite), 2x2 even at 390px so each side is
+   one big tap target. Logical properties keep Arabic RTL clean. */
+.car-photo-slots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+  margin-bottom: 10px;
+}
+
+.car-photo-slot-label {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #444;
+  margin-bottom: 4px;
+  text-align: start;
+}
+
+.car-photo-slot-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 88px;
+  border: 1.5px dashed #b6beb9;
+  border-radius: 8px;
+  background: #fafafa;
+  color: #5f6b68;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.car-photo-slot-empty:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.car-photo-slot-thumb {
+  position: relative;
+}
+
+.car-photo-slot-replace {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  background: none;
+}
+
+.car-photo-slot-replace img {
+  display: block;
+  width: 100%;
+  height: 88px;
+  object-fit: cover;
+}
+
+.car-photo-slot-delete {
+  position: absolute;
+  top: 2px;
+  inset-inline-end: 2px;
+  background: rgba(255, 255, 255, 0.85);
+  padding: 2px;
+  min-width: 36px;
+  min-height: 36px;
+}

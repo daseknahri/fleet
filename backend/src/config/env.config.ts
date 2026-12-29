@@ -2431,6 +2431,8 @@ export interface Car extends Omit<Document, 'model'> {
   image: string | null
   // F5b (W2-14): additional gallery photos beyond the cover `image`.
   images?: string[]
+  // 29 Dec 2026: labelled photo slots (metadata over `images[]`).
+  imageSlots?: bookcarsTypes.CarImageSlots
   // F5b (W2-14): privately stored car documents.
   documents?: bookcarsTypes.CarDocument[]
   seats: number

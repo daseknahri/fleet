@@ -167,6 +167,17 @@ const UpdateCar = () => {
   const supplier = useWatch({ control, name: 'supplier' })
   const locations = useWatch({ control, name: 'locations' })
   const isDateBasedPrice = useWatch({ control, name: 'isDateBasedPrice' })
+  // 29 Dec 2026 simplify: daily price + deposit are the daily work;
+  // discounted/hourly/3-day/weekly/monthly/date-based prices collapse
+  // into one optional disclosure. It opens itself when a value or a
+  // validation error lives inside, so nothing set is ever hidden.
+  const otherPriceValues = useWatch({
+    control,
+    name: ['discountedDailyPrice', 'hourlyPrice', 'discountedHourlyPrice', 'biWeeklyPrice', 'discountedBiWeeklyPrice', 'weeklyPrice', 'discountedWeeklyPrice', 'monthlyPrice', 'discountedMonthlyPrice'],
+  })
+  const otherPricesOpen = isDateBasedPrice
+    || otherPriceValues.some((value) => !!value)
+    || !!(errors.discountedDailyPrice || errors.hourlyPrice || errors.discountedHourlyPrice || errors.biWeeklyPrice || errors.discountedBiWeeklyPrice || errors.weeklyPrice || errors.discountedWeeklyPrice || errors.monthlyPrice || errors.discountedMonthlyPrice)
   const dateBasedPrices = useWatch({ control, name: 'dateBasedPrices' })
   const range = useWatch({ control, name: 'range' })
   const multimedia = useWatch({ control, name: 'multimedia' })
@@ -780,6 +791,9 @@ const UpdateCar = () => {
                 />
               </FormControl>
 
+              {/* 29 Dec 2026 simplify: rare prices collapsed; daily + deposit stay visible. */}
+              <details className="car-help-details" open={otherPricesOpen || undefined}>
+                <summary>{strings.OTHER_PRICES_OPTIONAL}</summary>
               <FormControl fullWidth margin="dense">
                 <TextField
                   label={`${strings.DISCOUNTED_DAILY_PRICE} (${commonStrings.CURRENCY})`}
@@ -962,6 +976,8 @@ const UpdateCar = () => {
                   </FormControl>
                 </>
               )}
+
+              </details>
 
               <FormControl fullWidth margin="dense">
                 <TextField

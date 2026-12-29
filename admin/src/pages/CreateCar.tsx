@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Input,
@@ -17,6 +17,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Typography,
 } from '@mui/material'
 import { Info as InfoIcon } from '@mui/icons-material'
 import { useForm, useWatch } from 'react-hook-form'
@@ -37,6 +38,7 @@ import * as helper from '@/utils/helper'
 import Error from '@/components/Error'
 import Backdrop from '@/components/SimpleBackdrop'
 import Avatar from '@/components/Avatar'
+import CarPhotoSlots, { CAR_PHOTO_SLOTS } from '@/components/CarPhotoSlots'
 import SupplierSelectList from '@/components/SupplierSelectList'
 import LocationSelectList from '@/components/LocationSelectList'
 import CarTypeList from '@/components/CarTypeList'
@@ -71,6 +73,26 @@ const CreateCar = () => {
   const [imageSizeError, setImageSizeError] = useState(false)
   const [image, setImage] = useState('')
   const [createdCarId, setCreatedCarId] = useState('')
+  // 29 Dec 2026 (Car-Pro parity #5): labelled side photos staged on
+  // the create form (the car does not exist yet), uploaded to their
+  // slots right after save — same pattern as staged papers before.
+  const [stagedSlots, setStagedSlots] = useState<Partial<Record<bookcarsTypes.CarPhotoSlot, File>>>({})
+  const stagedSlotValues = useMemo(() => {
+    const values: Partial<Record<bookcarsTypes.CarPhotoSlot, string>> = {}
+    for (const slot of CAR_PHOTO_SLOTS) {
+      if (stagedSlots[slot]) {
+        values[slot] = URL.createObjectURL(stagedSlots[slot] as File)
+      }
+    }
+    return values
+  }, [stagedSlots])
+  useEffect(() => () => {
+    for (const url of Object.values(stagedSlotValues)) {
+      if (url) {
+        URL.revokeObjectURL(url)
+      }
+    }
+  }, [stagedSlotValues])
   // R6 truth (gap-hunt #10): the 1,500 deposit is a SUGGESTION
   // prefill, not an owner decision. It stays unconfirmed until the
   // operator edits the field or explicitly confirms it; submit is
@@ -179,6 +201,17 @@ const CreateCar = () => {
   // Use watch to track form values
   useDirtyFormWarning(isDirty)
   const isDateBasedPrice = useWatch({ control, name: 'isDateBasedPrice' })
+  // 29 Dec 2026 simplify: daily price + deposit are the daily work;
+  // discounted/hourly/3-day/weekly/monthly/date-based prices collapse
+  // into one optional disclosure. It opens itself when a value or a
+  // validation error lives inside, so nothing set is ever hidden.
+  const otherPriceValues = useWatch({
+    control,
+    name: ['discountedDailyPrice', 'hourlyPrice', 'discountedHourlyPrice', 'biWeeklyPrice', 'discountedBiWeeklyPrice', 'weeklyPrice', 'discountedWeeklyPrice', 'monthlyPrice', 'discountedMonthlyPrice'],
+  })
+  const otherPricesOpen = isDateBasedPrice
+    || otherPriceValues.some((value) => !!value)
+    || !!(errors.discountedDailyPrice || errors.hourlyPrice || errors.discountedHourlyPrice || errors.biWeeklyPrice || errors.discountedBiWeeklyPrice || errors.weeklyPrice || errors.discountedWeeklyPrice || errors.monthlyPrice || errors.discountedMonthlyPrice)
   const dateBasedPrices = useWatch({ control, name: 'dateBasedPrices' })
   const range = useWatch({ control, name: 'range' })
   const multimedia = useWatch({ control, name: 'multimedia' })
@@ -380,6 +413,23 @@ const CreateCar = () => {
       const car = await CarService.create(payload)
 
       if (car && car._id) {
+        // Upload the staged labelled side photos into their slots.
+        // The car is already saved: a failed photo never blocks the
+        // create, it is reported and retryable from UpdateCar.
+        let slotUploadFailed = false
+        for (const slot of CAR_PHOTO_SLOTS) {
+          const file = stagedSlots[slot]
+          if (file) {
+            try {
+              await CarService.uploadCarImage(car._id, file, slot)
+            } catch {
+              slotUploadFailed = true
+            }
+          }
+        }
+        if (slotUploadFailed) {
+          helper.error(null, strings.PHOTO_SLOTS_UPLOAD_FAILED)
+        }
         // ONE next step (27 Dec dedup): papers & expenses live in
         // Expenses > Cars. Dialog offers that single door, or Later.
         setCreatedCarId(car._id)
@@ -458,6 +508,18 @@ const CreateCar = () => {
               <span>{strings.RECOMMENDED_IMAGE_SIZE}</span>
               <span>{helpStrings.CAR_C1}</span>
             </div>
+
+            <Typography variant="subtitle2" className="car-media-title">{strings.PHOTO_SLOTS_HEADING}</Typography>
+            <p className="form-help">{strings.PHOTO_SLOTS_HELP}</p>
+            <CarPhotoSlots
+              values={stagedSlotValues}
+              onPick={(slot, file) => setStagedSlots((prev) => ({ ...prev, [slot]: file }))}
+              onRemove={(slot) => setStagedSlots((prev) => {
+                const next = { ...prev }
+                delete next[slot]
+                return next
+              })}
+            />
 
             <FormControl fullWidth margin="dense">
               <InputLabel className="required" htmlFor="cc-name">{strings.NAME}</InputLabel>
@@ -588,6 +650,9 @@ const CreateCar = () => {
               />
             </FormControl>
 
+            {/* 29 Dec 2026 simplify: rare prices collapsed; daily + deposit stay visible. */}
+            <details className="car-help-details" open={otherPricesOpen || undefined}>
+              <summary>{strings.OTHER_PRICES_OPTIONAL}</summary>
             <FormControl fullWidth margin="dense">
               <TextField
                 label={`${strings.DISCOUNTED_DAILY_PRICE} (${commonStrings.CURRENCY})`}
@@ -770,6 +835,8 @@ const CreateCar = () => {
                 </FormControl>
               </>
             )}
+
+            </details>
 
             <FormControl fullWidth margin="dense">
               <TextField

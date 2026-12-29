@@ -72,6 +72,19 @@ export interface ClientDocument {
  * may store the file without re-typing the date, or the other way
  * round. The file itself lives in the private car-documents store;
  * only the owning agency / admin can download it. */
+/** 29 Dec 2026 (Car-Pro parity #5): the four labelled vehicle photo
+ * slots. The file itself stays in the existing gallery (`images[]`,
+ * public cars store); `imageSlots` is label metadata only, so older
+ * clients keep reading the same gallery and no migration is needed. */
+export enum CarPhotoSlot {
+  Front = 'front',
+  Rear = 'rear',
+  Left = 'left',
+  Right = 'right',
+}
+
+export type CarImageSlots = Partial<Record<CarPhotoSlot, string>>
+
 export interface CarDocument {
   kind: CarDocumentKind | string
   file: string
@@ -2340,6 +2353,9 @@ export interface Car {
   // (the cover stays `image` for backwards compatibility) and the
   // privately stored car documents.
   images?: string[]
+  /** Labelled front/rear/left/right photos; values are filenames
+   * that also live in `images[]` above. */
+  imageSlots?: CarImageSlots
   documents?: CarDocument[]
 
   // price fields
