@@ -2,10 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Autocomplete, TextField, Typography } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings as commonStrings } from '@/lang/common'
+import * as helper from '@/utils/helper'
+import { formatDate } from '@/utils/format'
 import {
   BOOKING_PICKER_DEBOUNCE_MS,
   BOOKING_PICKER_PAGE_SIZE,
-  pickerQueryForInput,
+  bookingPickerLabel as buildBookingPickerLabel,
+  pickerSearchActionForInputChange,
+  refreshPickerRows,
   withSelectedOption,
   type BookingPickerSearchResult,
 } from './bookingPickerSearch'
@@ -21,18 +25,28 @@ import {
  * (fallback=true from BookingService) shows a visible notice under
  * the field - never a silent slow dialog. Without onSearch the
  * component keeps the old client-side filter over `bookings`.
+ *
+ * R26 (R25 residual #2): the label appends the slim row's
+ * from -> to dates + localized status (same-driver/same-car
+ * contracts were indistinguishable in the money dialog), clear /
+ * reset re-search the recent page instead of leaving stale
+ * filtered rows, searched rows refresh when the page reloads its
+ * bookings, and the preselected-id lookup runs on its OWN
+ * sequence - typing during the lookup no longer cancels it, and a
+ * failed lookup clears its guard so a later render can retry.
  */
 
-const bookingPickerLabel = (booking: bookcarsTypes.Booking): string => {
-  const driver = booking.driver && typeof booking.driver !== 'string'
-    ? booking.driver.fullName || booking.driver.email || ''
-    : ''
-  const car = booking.car && typeof booking.car !== 'string'
-    ? `${booking.car.name}${booking.car.licensePlate ? ` · ${booking.car.licensePlate}` : ''}`
-    : ''
-  const ref = booking.reference || (booking._id || '').slice(-8).toUpperCase()
-  return [ref, car, driver].filter(Boolean).join(' — ')
+// Invalid/missing slim dates render as no date segment, never a
+// RangeError from Intl inside the dialog.
+const pickerDateLabel = (value: string | Date): string => {
+  const time = new Date(value).getTime()
+  return Number.isFinite(time) ? formatDate(value) : ''
 }
+
+const bookingPickerLabel = (booking: bookcarsTypes.Booking): string => buildBookingPickerLabel(booking, {
+  statusLabel: helper.getBookingStatus(booking.status),
+  formatDate: pickerDateLabel,
+})
 
 export type BookingPickerSearch = (
   query: string,
@@ -63,8 +77,18 @@ const BookingPickerAutocomplete = ({
   // its label) survives results that do not contain it.
   const [selectedSnapshot, setSelectedSnapshot] = useState<bookcarsTypes.Booking | null>(null)
   const searchSeq = useRef(0)
+  const lookupSeq = useRef(0)
   const lookupFor = useRef('')
+  const lastQuery = useRef<string | null>(null)
   const lastValue = useRef<string | null>(null)
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Pages pass inline onSearch arrows (new identity per render);
+  // the ref keeps search/lookup callbacks stable so a re-render
+  // never re-fires the preselected lookup or drops a debounce.
+  const onSearchRef = useRef(onSearch)
+  onSearchRef.current = onSearch
+  const valueRef = useRef(value)
+  valueRef.current = value
 
   const selected = bookings.find((booking) => booking._id === value)
     || serverRows?.find((booking) => booking._id === value)
@@ -86,26 +110,33 @@ const BookingPickerAutocomplete = ({
     }
   }, [value, selected])
 
-  const runSearch = useCallback(async (query: string, keepRows = false) => {
-    if (!onSearch) {
+  // Page reloads its bookings (balances/status moved): refresh the
+  // searched rows in place, same set and order, instead of showing
+  // the stale figures until the next keystroke.
+  const bookingsRef = useRef(bookings)
+  useEffect(() => {
+    if (bookingsRef.current === bookings) {
       return
     }
+    bookingsRef.current = bookings
+    setServerRows((prev) => (prev ? refreshPickerRows(prev, bookings) : prev))
+  }, [bookings])
+
+  const runSearch = useCallback(async (query: string) => {
+    const search = onSearchRef.current
+    if (!search) {
+      return
+    }
+    lastQuery.current = query
     const seq = searchSeq.current + 1
     searchSeq.current = seq
     setSearching(true)
     try {
-      const result = await onSearch(query)
+      const result = await search(query)
       if (searchSeq.current !== seq) {
         return
       }
-      if (!keepRows) {
-        setServerRows(result.rows)
-      } else {
-        const found = result.rows.find((booking) => booking._id === query)
-        if (found) {
-          setSelectedSnapshot(found)
-        }
-      }
+      setServerRows(result.rows)
       setFallback(Boolean(result.fallback))
     } catch {
       // BookingService already fell back loudly inside search; a
@@ -120,35 +151,95 @@ const BookingPickerAutocomplete = ({
         setSearching(false)
       }
     }
-  }, [onSearch])
+  }, [])
 
-  // Preselected by the page (take payment / edit / refund / quote)
-  // but not in the initial page: resolve it by exact-id server
-  // search once per id instead of rendering a blank selection.
-  useEffect(() => {
-    if (!value || selected || !onSearch || lookupFor.current === value) {
-      return
-    }
-    lookupFor.current = value
-    void runSearch(value, true)
-  }, [value, selected, onSearch, runSearch])
-
-  const handleInputChange = (_event: React.SyntheticEvent, next: string, reason: string) => {
-    setInputValue(next)
-    if (!onSearch || reason !== 'input') {
-      return
-    }
-    const query = pickerQueryForInput(next, selected ? bookingPickerLabel(selected) : '')
-    if (query === null) {
-      return
-    }
+  const scheduleSearch = useCallback((query: string, immediate = false) => {
+    // Record intent now: clear/reset arriving during the debounce
+    // must see the typed query as the last search, not the page
+    // before it.
+    lastQuery.current = query
     const seq = searchSeq.current + 1
     searchSeq.current = seq
-    globalThis.setTimeout(() => {
+    if (debounceTimer.current) {
+      clearTimeout(debounceTimer.current)
+      debounceTimer.current = null
+    }
+    if (immediate) {
+      void runSearch(query)
+      return
+    }
+    debounceTimer.current = setTimeout(() => {
+      debounceTimer.current = null
       if (searchSeq.current === seq) {
         void runSearch(query)
       }
     }, BOOKING_PICKER_DEBOUNCE_MS)
+  }, [runSearch])
+
+  useEffect(() => () => {
+    if (debounceTimer.current) {
+      clearTimeout(debounceTimer.current)
+    }
+  }, [])
+
+  // Preselected by the page (take payment / edit / refund / quote)
+  // but not in the initial page: resolve it by exact-id server
+  // search once per id instead of rendering a blank selection.
+  // Own sequence: typing (searchSeq) never cancels this lookup,
+  // and only a value change supersedes it.
+  const runLookup = useCallback(async (id: string) => {
+    const search = onSearchRef.current
+    if (!search) {
+      return
+    }
+    lookupFor.current = id
+    const seq = lookupSeq.current + 1
+    lookupSeq.current = seq
+    try {
+      const result = await search(id)
+      if (lookupSeq.current !== seq || valueRef.current !== id) {
+        return
+      }
+      const found = result.rows.find((booking) => booking._id === id)
+      if (found) {
+        setSelectedSnapshot(found)
+      }
+      setFallback(Boolean(result.fallback))
+    } catch {
+      if (lookupSeq.current === seq && valueRef.current === id) {
+        // Clear the guard so a later render (page reload, value
+        // re-select) retries instead of a permanently blank label.
+        lookupFor.current = ''
+        setFallback(true)
+        console.warn('[booking-picker] preselected lookup and fallback both failed; will retry on next render')
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!value || selected || !onSearch || lookupFor.current === value) {
+      return
+    }
+    void runLookup(value)
+  }, [value, selected, onSearch, runLookup])
+
+  const handleInputChange = (_event: React.SyntheticEvent, next: string, reason: string) => {
+    setInputValue(next)
+    if (!onSearchRef.current) {
+      return
+    }
+    const query = pickerSearchActionForInputChange(
+      reason,
+      next,
+      selected ? bookingPickerLabel(selected) : '',
+      lastQuery.current,
+    )
+    if (query === null) {
+      return
+    }
+    // Clear/reset are explicit "back to the recent page" actions:
+    // run now, not after the typing debounce.
+    scheduleSearch(query, reason !== 'input')
   }
 
   // Before the server answers, filter the rows already loaded so

@@ -1031,7 +1031,7 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
     expect(createdNotes.length).toBe(2)
     expect(createdNotes.map((n) => n.user.toString())).toContain(supplierA._id.toString())
     expect(createdNotes[0].message).toContain('Approval requested')
-    expect(createdNotes[0].message).toContain('12000 MAD')
+    expect(createdNotes[0].message).toContain('12,000.00 MAD')
 
     const again = await produceApprovalRequest({
       supplier: supplierA._id,

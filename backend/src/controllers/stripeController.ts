@@ -14,6 +14,7 @@ import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { LedgerError, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
 import { createInAppNotification, resolveOwnerManagerRecipients } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
+import { notifyRecipients } from '../utils/notifyPool'
 import { reconcileStripeIntent, reconcileStripeSession } from '../utils/checkoutReconciliation'
 import { claimProcessedWebhookEvent, releaseProcessedWebhookEvent } from '../utils/webhookEventDedupe'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
@@ -109,7 +110,9 @@ const findBookingForCharge = async (charge: Stripe.Charge): Promise<{ booking: e
 const notifyDisputeStaff = async (booking: env.Booking, subject: string, body: string): Promise<void> => {
   try {
     const recipients = await resolveOwnerManagerRecipients(booking.supplier.toString())
-    for (const recipient of recipients) {
+    // R26: bounded-concurrency pool (see notifyPool) - the webhook
+    // ack no longer waits 30s x recipients on dead SMTP.
+    await notifyRecipients(recipients, async (recipient) => {
       try {
         await createInAppNotification(recipient._id, `${subject} — ${body}`, {
           subjectType: 'booking',
@@ -131,7 +134,7 @@ const notifyDisputeStaff = async (booking: env.Booking, subject: string, body: s
           logger.error('[stripe.webhook] Dispute staff email failed', err)
         }
       }
-    }
+    })
   } catch (err) {
     logger.error('[stripe.webhook] Could not resolve dispute staff recipients', err)
   }

@@ -108,18 +108,18 @@ describe('R23 #3 approval notification localization', () => {
 
   it('renders the create notification in fr/ar/en from the reason code', () => {
     const en = approvalCreatedNotification(coded, 'en', 'MAD')
-    expect(en.subject).toBe('Approval requested: Booking cancellation 12000 MAD')
-    expect(en.body).toContain('Staff cancellation of booking GA-1: refund 12000 MAD.')
+    expect(en.subject).toBe('Approval requested: Booking cancellation 12,000.00 MAD')
+    expect(en.body).toContain('Staff cancellation of booking GA-1: refund 12,000.00 MAD.')
     expect(en.body).not.toContain('Staff cancel of booking')
 
     const fr = approvalCreatedNotification(coded, 'fr', 'MAD')
-    expect(fr.subject).toBe('Approbation demandée : Annulation de réservation 12000 MAD')
+    expect(fr.subject).toBe('Approbation demandée : Annulation de réservation 12.000,00 MAD')
     expect(fr.body).toContain('Annulation par l’équipe de la réservation GA-1')
     expect(fr.body).not.toContain('Staff cancel')
 
     const ar = approvalCreatedNotification(coded, 'ar', 'MAD')
     expect(ar.subject).toContain('طلب موافقة')
-    expect(ar.body).toContain('إلغاء الحجز GA-1 من طرف الفريق')
+    expect(ar.body).toContain('إلغاء الحجز \u2068GA-1\u2069 من طرف الفريق')
     expect(ar.body).not.toContain('Staff cancel')
 
     const es = approvalCreatedNotification(coded, 'es', 'MAD')
@@ -142,11 +142,11 @@ describe('R23 #3 approval notification localization', () => {
       },
     }
     expect(approvalCreatedNotification(charge, 'fr', 'MAD').body)
-      .toContain('Frais de contrat (dommages) de 15000 MAD.')
+      .toContain('Frais de contrat (dommages) de 15.000,00 MAD.')
     expect(approvalCreatedNotification(charge, 'fr', 'MAD').body)
-      .toContain('Complément : déjà approuvé 10000 MAD')
+      .toContain('Complément : déjà approuvé 10.000,00 MAD')
     expect(approvalCreatedNotification(charge, 'ar', 'MAD').body)
-      .toContain('رسوم عقد (أضرار) بقيمة 15000 MAD.')
+      .toContain('رسوم عقد (أضرار) بقيمة \u206615.000,00 MAD\u2069.')
     expect(approvalCreatedNotification(charge, 'en', 'MAD').body)
       .toContain('The approved amount could not be converted')
   })
@@ -161,7 +161,7 @@ describe('R23 #3 approval notification localization', () => {
       decisionReasonParams: { note: 'devis checked' },
     }
     const fr = approvalDecidedNotification(decided, true, 'fr', 'MAD')
-    expect(fr.subject).toBe('Approbation approuvée : Facture 12000 MAD')
+    expect(fr.subject).toBe('Approbation approuvée : Facture 12.000,00 MAD')
     expect(fr.body).toContain('Auto-approbation du propriétaire.')
     expect(fr.body).toContain('devis checked')
     expect(fr.body).not.toContain('[Owner self-approval]')
@@ -176,7 +176,7 @@ describe('R23 #3 approval notification localization', () => {
       'en',
       'MAD',
     )
-    expect(en.subject).toBe('Approval approved: Invoice 12000 MAD')
+    expect(en.subject).toBe('Approval approved: Invoice 12,000.00 MAD')
     expect(en.body).toContain("decider's note: manager reviewed")
   })
 

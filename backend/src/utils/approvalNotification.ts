@@ -35,10 +35,13 @@ export interface ApprovalNotificationText {
 }
 
 interface LocaleStrings {
-  createdSubject: (type: string, amount: number, currency: string) => string
-  createdBody: (type: string, amount: number, currency: string, reason: string) => string
-  decidedSubject: (approved: boolean, type: string, amount: number, currency: string) => string
-  decidedBody: (approved: boolean, type: string, amount: number, currency: string, note: string) => string
+  // `money` is the pre-formatted, locale-grouped amount+currency
+  // (R26: Intl.NumberFormat per recipient locale, bidi-isolated in
+  // Arabic) - templates never interpolate a raw number again.
+  createdSubject: (type: string, money: string) => string
+  createdBody: (type: string, money: string, reason: string) => string
+  decidedSubject: (approved: boolean, type: string, money: string) => string
+  decidedBody: (approved: boolean, type: string, money: string, note: string) => string
   openLabel: string
   selfApprovedLabel: string
   topUp: string
@@ -51,10 +54,10 @@ interface LocaleStrings {
 
 const STRINGS: Record<ApprovalNotificationLocale, LocaleStrings> = {
   en: {
-    createdSubject: (type, amount, currency) => `Approval requested: ${type} ${amount} ${currency}`,
-    createdBody: (type, amount, currency, reason) => `An approval request (${type}) for ${amount} ${currency} is waiting in /approbations${reason ? ` — request reason: ${reason}` : ''}.`,
-    decidedSubject: (approved, type, amount, currency) => `Approval ${approved ? 'approved' : 'rejected'}: ${type} ${amount} ${currency}`,
-    decidedBody: (approved, type, amount, currency, note) => `Your approval request (${type}) for ${amount} ${currency} was ${approved ? 'approved' : 'rejected'}${note ? ` — decider's note: ${note}` : ''}.`,
+    createdSubject: (type, money) => `Approval requested: ${type} ${money}`,
+    createdBody: (type, money, reason) => `An approval request (${type}) for ${money} is waiting in /approbations${reason ? ` — request reason: ${reason}` : ''}.`,
+    decidedSubject: (approved, type, money) => `Approval ${approved ? 'approved' : 'rejected'}: ${type} ${money}`,
+    decidedBody: (approved, type, money, note) => `Your approval request (${type}) for ${money} was ${approved ? 'approved' : 'rejected'}${note ? ` — decider's note: ${note}` : ''}.`,
     openLabel: 'Open /approbations',
     selfApprovedLabel: 'Self-approved by owner',
     topUp: 'Top-up: already approved {topUpApprovedAmount} {topUpApprovedCurrency}, shortfall {topUpShortfallAmount} {topUpShortfallCurrency}.',
@@ -104,10 +107,10 @@ const STRINGS: Record<ApprovalNotificationLocale, LocaleStrings> = {
     },
   },
   fr: {
-    createdSubject: (type, amount, currency) => `Approbation demandée : ${type} ${amount} ${currency}`,
-    createdBody: (type, amount, currency, reason) => `Une demande d’approbation (${type}) de ${amount} ${currency} est en attente dans /approbations${reason ? ` — motif de la demande : ${reason}` : ''}.`,
-    decidedSubject: (approved, type, amount, currency) => `Approbation ${approved ? 'approuvée' : 'rejetée'} : ${type} ${amount} ${currency}`,
-    decidedBody: (approved, type, amount, currency, note) => `Votre demande d’approbation (${type}) de ${amount} ${currency} a été ${approved ? 'approuvée' : 'rejetée'}${note ? ` — note du décideur : ${note}` : ''}.`,
+    createdSubject: (type, money) => `Approbation demandée : ${type} ${money}`,
+    createdBody: (type, money, reason) => `Une demande d’approbation (${type}) de ${money} est en attente dans /approbations${reason ? ` — motif de la demande : ${reason}` : ''}.`,
+    decidedSubject: (approved, type, money) => `Approbation ${approved ? 'approuvée' : 'rejetée'} : ${type} ${money}`,
+    decidedBody: (approved, type, money, note) => `Votre demande d’approbation (${type}) de ${money} a été ${approved ? 'approuvée' : 'rejetée'}${note ? ` — note du décideur : ${note}` : ''}.`,
     openLabel: 'Ouvrir /approbations',
     selfApprovedLabel: 'Auto-approuvé par le propriétaire',
     topUp: 'Complément : déjà approuvé {topUpApprovedAmount} {topUpApprovedCurrency}, manque {topUpShortfallAmount} {topUpShortfallCurrency}.',
@@ -157,10 +160,10 @@ const STRINGS: Record<ApprovalNotificationLocale, LocaleStrings> = {
     },
   },
   ar: {
-    createdSubject: (type, amount, currency) => `طلب موافقة: ${type} ${amount} ${currency}`,
-    createdBody: (type, amount, currency, reason) => `طلب موافقة (${type}) بقيمة ${amount} ${currency} بانتظار القرار في /approbations${reason ? ` — سبب الطلب: ${reason}` : ''}.`,
-    decidedSubject: (approved, type, amount, currency) => `${approved ? 'تمت الموافقة على الطلب' : 'تم رفض طلب الموافقة'}: ${type} ${amount} ${currency}`,
-    decidedBody: (approved, type, amount, currency, note) => `${approved ? 'تمت الموافقة على' : 'تم رفض'} طلب الموافقة (${type}) بقيمة ${amount} ${currency}${note ? ` — ملاحظة صاحب القرار: ${note}` : ''}.`,
+    createdSubject: (type, money) => `طلب موافقة: ${type} ${money}`,
+    createdBody: (type, money, reason) => `طلب موافقة (${type}) بقيمة ${money} بانتظار القرار في /approbations${reason ? ` — سبب الطلب: ${reason}` : ''}.`,
+    decidedSubject: (approved, type, money) => `${approved ? 'تمت الموافقة على الطلب' : 'تم رفض طلب الموافقة'}: ${type} ${money}`,
+    decidedBody: (approved, type, money, note) => `${approved ? 'تمت الموافقة على' : 'تم رفض'} طلب الموافقة (${type}) بقيمة ${money}${note ? ` — ملاحظة صاحب القرار: ${note}` : ''}.`,
     openLabel: 'فتح /approbations',
     selfApprovedLabel: 'موافقة ذاتية من المالك',
     topUp: 'طلب تكميلي: تمت الموافقة سابقًا على {topUpApprovedAmount} {topUpApprovedCurrency}، والنقص {topUpShortfallAmount} {topUpShortfallCurrency}.',
@@ -210,10 +213,10 @@ const STRINGS: Record<ApprovalNotificationLocale, LocaleStrings> = {
     },
   },
   es: {
-    createdSubject: (type, amount, currency) => `Aprobación solicitada: ${type} ${amount} ${currency}`,
-    createdBody: (type, amount, currency, reason) => `Una solicitud de aprobación (${type}) de ${amount} ${currency} está esperando en /approbations${reason ? ` — motivo de la solicitud: ${reason}` : ''}.`,
-    decidedSubject: (approved, type, amount, currency) => `Aprobación ${approved ? 'aprobada' : 'rechazada'}: ${type} ${amount} ${currency}`,
-    decidedBody: (approved, type, amount, currency, note) => `Su solicitud de aprobación (${type}) de ${amount} ${currency} fue ${approved ? 'aprobada' : 'rechazada'}${note ? ` — nota de quien decidió: ${note}` : ''}.`,
+    createdSubject: (type, money) => `Aprobación solicitada: ${type} ${money}`,
+    createdBody: (type, money, reason) => `Una solicitud de aprobación (${type}) de ${money} está esperando en /approbations${reason ? ` — motivo de la solicitud: ${reason}` : ''}.`,
+    decidedSubject: (approved, type, money) => `Aprobación ${approved ? 'aprobada' : 'rechazada'}: ${type} ${money}`,
+    decidedBody: (approved, type, money, note) => `Su solicitud de aprobación (${type}) de ${money} fue ${approved ? 'aprobada' : 'rechazada'}${note ? ` — nota de quien decidió: ${note}` : ''}.`,
     openLabel: 'Abrir /approbations',
     selfApprovedLabel: 'Autoaprobado por el propietario',
     topUp: 'Complemento: ya aprobado {topUpApprovedAmount} {topUpApprovedCurrency}, falta {topUpShortfallAmount} {topUpShortfallCurrency}.',
@@ -275,17 +278,103 @@ export const approvalNotificationLocale = (language?: string | null): ApprovalNo
   return code === 'en' || code === 'fr' || code === 'ar' || code === 'es' ? code : 'fr'
 }
 
+// R26 (R25 residual #2) - amount grouping + bidi isolation. Locale
+// tags mirror the admin uiLocale() map (admin/src/utils/format.ts)
+// so the email/in-app text groups exactly like the queue the
+// recipient opens: fr-MA/ar-MA/es-ES 12.000,50, en-GB 12,000.50.
+// Fraction digits are currency-aware (MAD/EUR 2, JPY 0, KWD 3),
+// matching the admin 2dp money rule for the currencies GA trades in.
+// Arabic wording is unchanged; only formatting moves (native
+// Arabic wording check still owed, as before).
+const LOCALE_TAGS: Record<ApprovalNotificationLocale, string> = {
+  en: 'en-GB',
+  fr: 'fr-MA',
+  ar: 'ar-MA',
+  es: 'es-ES',
+}
+
+const LRI = '\u2066'
+const FSI = '\u2068'
+const PDI = '\u2069'
+
+// Known-LTR inserts (amount+currency, /approbations) get an LTR
+// isolate inside Arabic sentences so punctuation/amount order
+// cannot scramble; other locales stay byte-clean apart from the
+// grouped amount. First-strong isolate for operator/reference
+// text whose own direction is unknown (an Arabic note keeps its
+// order, a Latin reference keeps its).
+const isolateLtr = (locale: ApprovalNotificationLocale, text: string): string => (
+  locale === 'ar' ? `${LRI}${text}${PDI}` : text
+)
+const isolateFsi = (locale: ApprovalNotificationLocale, text: string): string => (
+  locale === 'ar' ? `${FSI}${text}${PDI}` : text
+)
+const isolateApprovalsPath = (locale: ApprovalNotificationLocale, text: string): string => (
+  locale === 'ar' ? text.split('/approbations').join(`${LRI}/approbations${PDI}`) : text
+)
+
+const currencyFractionDigits = (currency: string): number => {
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency: currency.trim().toUpperCase() })
+      .resolvedOptions().maximumFractionDigits ?? 2
+  } catch {
+    return 2
+  }
+}
+
+export const formatApprovalMoney = (
+  locale: ApprovalNotificationLocale,
+  amount: number,
+  currency: string,
+): string => {
+  const digits = currencyFractionDigits(currency)
+  const grouped = new Intl.NumberFormat(LOCALE_TAGS[locale], {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(Number.isFinite(amount) ? amount : 0)
+  return isolateLtr(locale, `${grouped} ${currency}`)
+}
+
 // Same id scrub as the admin queue: producer prose repeats the raw
 // subject ObjectId; the short id is the identifier operators use.
 const scrubIds = (text: string): string => text.replace(/\b[0-9a-f]{24}\b/g, (id) => id.slice(-8).toUpperCase())
 
+// Reason-param keys that carry money. Only these are number-
+// formatted; a reference/invoice number must never gain grouping.
+const AMOUNT_PARAM_KEYS: ReadonlySet<string> = new Set([
+  'amount', 'refundAmount', 'keepAmount', 'quoteTotal', 'bookingTotal',
+  'diff', 'cumulative', 'topUpApprovedAmount', 'topUpShortfallAmount',
+])
+// Identifier params isolated (first-strong) inside Arabic text.
+const REFERENCE_PARAM_KEYS: ReadonlySet<string> = new Set(['reference', 'number'])
+
 const fillTemplate = (
+  locale: ApprovalNotificationLocale,
   strings: LocaleStrings,
   template: string,
   params: ApprovalReasonParams,
 ): string | null => {
   let missing = false
-  const filled = template.replace(/\{(\w+)\}/g, (_match, key: string) => {
+  // "{amount} {currency}" (and the literal-MAD reversal template)
+  // fill as ONE money unit so grouping + the Arabic isolate wrap
+  // amount and currency together, never amount alone.
+  const paired = template
+    .replace(/\{(\w+)\} \{(\w*[Cc]urrency)\}/g, '{$1|$2}')
+    .replace(/\{(\w+)\} MAD\b/g, '{$1|MAD}')
+  const filled = paired.replace(/\{([\w|]+)\}/g, (_match, key: string) => {
+    if (key.includes('|')) {
+      const [amountKey, currencyKey] = key.split('|')
+      const amount = params[amountKey]
+      const currency = currencyKey === 'MAD' ? 'MAD' : params[currencyKey]
+      if (amount === undefined || amount === '' || currency === undefined || currency === '') {
+        missing = true
+        return ''
+      }
+      const numeric = Number(amount)
+      return Number.isFinite(numeric)
+        ? formatApprovalMoney(locale, numeric, String(currency))
+        : isolateLtr(locale, `${String(amount)} ${String(currency)}`)
+    }
     const value = params[key]
     if (value === undefined || value === '') {
       missing = true
@@ -297,24 +386,35 @@ const fillTemplate = (
     if (key === 'context') {
       return strings.contexts[String(value)] || String(value)
     }
+    if (AMOUNT_PARAM_KEYS.has(key) && Number.isFinite(Number(value))) {
+      const digits = 2
+      return isolateLtr(locale, new Intl.NumberFormat(LOCALE_TAGS[locale], {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      }).format(Number(value)))
+    }
+    if (REFERENCE_PARAM_KEYS.has(key) || /[Cc]urrency$/.test(key)) {
+      return isolateFsi(locale, String(value))
+    }
     return String(value)
   })
   return missing ? null : filled
 }
 
 const renderCodedReason = (
+  locale: ApprovalNotificationLocale,
   strings: LocaleStrings,
   code: ApprovalReasonCode,
   rawParams?: ApprovalReasonParams | Record<string, unknown> | null,
 ): string | null => {
   const params = sanitizeApprovalReasonParams(rawParams as ApprovalReasonParams | undefined) || {}
-  const filled = fillTemplate(strings, strings.reasons[code], params)
+  const filled = fillTemplate(locale, strings, strings.reasons[code], params)
   if (!filled) {
     return null
   }
   const parts = [filled]
   if (params.topUpApprovedAmount !== undefined) {
-    const topUp = fillTemplate(strings, strings.topUp, params)
+    const topUp = fillTemplate(locale, strings, strings.topUp, params)
     if (topUp) {
       parts.push(topUp)
     }
@@ -327,7 +427,7 @@ const renderCodedReason = (
   }
   const note = typeof params.note === 'string' ? params.note.trim() : ''
   if (note) {
-    parts.push(scrubIds(note))
+    parts.push(isolateFsi(locale, scrubIds(note)))
   }
   return parts.join(' ')
 }
@@ -345,9 +445,10 @@ export const renderApprovalReasonText = (
   params: ApprovalReasonParams | Record<string, unknown> | null | undefined,
   prose: string | null | undefined,
 ): string => {
-  const strings = STRINGS[approvalNotificationLocale(language)]
+  const locale = approvalNotificationLocale(language)
+  const strings = STRINGS[locale]
   if (isApprovalReasonCode(code)) {
-    const rendered = renderCodedReason(strings, code, params)
+    const rendered = renderCodedReason(locale, strings, code, params)
     if (rendered) {
       return rendered
     }
@@ -358,19 +459,19 @@ export const renderApprovalReasonText = (
   }
   const stamp = decisionReasonCodeForNote(text)
   if (stamp) {
-    const rendered = renderCodedReason(strings, stamp.code, stamp.params)
+    const rendered = renderCodedReason(locale, strings, stamp.code, stamp.params)
     if (rendered) {
       return rendered
     }
   }
   if (text === 'Damage hold released' || text.startsWith('Damage hold released ')) {
     const rest = text.slice('Damage hold released'.length).trim()
-    const rendered = renderCodedReason(strings, 'damage-hold-released', rest ? { note: rest } : undefined)
+    const rendered = renderCodedReason(locale, strings, 'damage-hold-released', rest ? { note: rest } : undefined)
     if (rendered) {
       return rendered
     }
   }
-  return scrubIds(text)
+  return isolateFsi(locale, scrubIds(text))
 }
 
 export interface ApprovalNotificationInput {
@@ -401,10 +502,11 @@ export const approvalCreatedNotification = (
   const currency = approval.currency || fallbackCurrency
   const type = subjectTypeLabel(strings, approval.subjectType)
   const reason = renderApprovalReasonText(language, approval.reasonCode, approval.reasonParams, approval.reason)
+  const money = formatApprovalMoney(locale, amount, currency)
   return {
-    subject: strings.createdSubject(type, amount, currency),
-    body: strings.createdBody(type, amount, currency, reason),
-    openLabel: strings.openLabel,
+    subject: strings.createdSubject(type, money),
+    body: isolateApprovalsPath(locale, strings.createdBody(type, money, reason)),
+    openLabel: isolateApprovalsPath(locale, strings.openLabel),
   }
 }
 
@@ -426,10 +528,11 @@ export const approvalDecidedNotification = (
     approval.decisionReasonParams,
     approval.decisionReason,
   )
+  const money = formatApprovalMoney(locale, amount, currency)
   return {
-    subject: strings.decidedSubject(approved, type, amount, currency),
-    body: strings.decidedBody(approved, type, amount, currency, note),
-    openLabel: strings.openLabel,
+    subject: strings.decidedSubject(approved, type, money),
+    body: isolateApprovalsPath(locale, strings.decidedBody(approved, type, money, note)),
+    openLabel: isolateApprovalsPath(locale, strings.openLabel),
   }
 }
 

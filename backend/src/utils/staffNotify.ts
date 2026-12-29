@@ -9,6 +9,7 @@ import User from '../models/User'
 import * as helper from './helper'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
+import { notifyRecipients } from './notifyPool'
 
 /**
  * R30 — staff notifications for agency events.
@@ -79,7 +80,10 @@ export const notifyAgencyStaff = async (event: StaffNotificationEvent): Promise<
   let delivered = 0
   try {
     const recipients = await agencyStaffRecipients(event.supplierId)
-    for (const recipient of recipients) {
+    // R26: bounded-concurrency pool (see notifyPool) - all agency
+    // staff is the largest fan-out; sequential mail stalled the
+    // booking/payment request 30s per recipient on dead SMTP.
+    await notifyRecipients(recipients, async (recipient) => {
       try {
         const locale = recipient.language || env.DEFAULT_LANGUAGE
         const verb = i18n.t(event.messageKey, { locale })
@@ -115,7 +119,7 @@ export const notifyAgencyStaff = async (event: StaffNotificationEvent): Promise<
       } catch (err) {
         logger.error(`[staffNotify] notification failed for recipient ${String(recipient._id)} (${event.messageKey})`, err)
       }
-    }
+    })
   } catch (err) {
     logger.error(`[staffNotify] recipient lookup failed for supplier ${event.supplierId} (${event.messageKey})`, err)
   }

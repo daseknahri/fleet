@@ -7,6 +7,7 @@ import * as mailHelper from './mailHelper'
 import { createInAppNotification, resolveOwnerManagerRecipients } from './reminderNotify'
 import { ApprovalReasonCode, ApprovalReasonParams, isApprovalReasonCode, sanitizeApprovalReasonParams } from './approvalPolicy'
 import { approvalCreatedNotification, escapeApprovalNotificationHtml } from './approvalNotification'
+import { notifyRecipients } from './notifyPool'
 
 /**
  * Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02).
@@ -69,7 +70,11 @@ export const notifyApprovalCreated = async (approval: {
 }): Promise<void> => {
   try {
     const recipients = await resolveOwnerManagerRecipients(approval.supplier.toString())
-    for (const recipient of recipients) {
+    // R26: bounded-concurrency pool - a dead SMTP server stalls the
+    // domain request ~30s x ceil(n/cap), not 30s x recipients.
+    // Recipient set (Owner+Manager) and per-recipient in-app+email
+    // pairing unchanged; failures stay per-recipient logged.
+    await notifyRecipients(recipients, async (recipient) => {
       const { subject, body, openLabel } = approvalCreatedNotification(approval, recipient.language, env.BASE_CURRENCY)
       try {
         await createInAppNotification(recipient._id, `${subject} — ${body}`, {
@@ -91,7 +96,7 @@ export const notifyApprovalCreated = async (approval: {
           logger.error('[approvalProducer] Approval request email failed', err)
         }
       }
-    }
+    })
   } catch (err) {
     logger.error('[approvalProducer] Could not resolve approval request recipients', err)
   }

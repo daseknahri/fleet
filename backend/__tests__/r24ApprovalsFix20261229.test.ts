@@ -181,7 +181,7 @@ describe('R24 #1 - approval recipients are Owner+Manager only', () => {
     for (const excluded of [mechanic, counter, accountant, readOnly, suspendedManager]) {
       expect(recipients).not.toContain(excluded._id.toString())
     }
-    expect(notes[0].message).toContain('12000 MAD')
+    expect(notes[0].message).toContain('12,000.00 MAD')
   })
 
   it('resolver split: owner/manager resolution excludes other roles; reminder fan-out keeps all active staff', async () => {
@@ -226,7 +226,7 @@ describe('R24 #6 - producer refreshes stale pending amounts; mirror is atomic', 
     expect(stored?.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     const notesAfterGrow = await approvalNotes(first._id.toString())
     expect(notesAfterGrow.length).toBe(4)
-    expect(notesAfterGrow.some((n) => n.message.includes('12000 MAD'))).toBe(true)
+    expect(notesAfterGrow.some((n) => n.message.includes('12,000.00 MAD'))).toBe(true)
 
     const again = await produceApprovalRequest({
       supplier: supplier._id,

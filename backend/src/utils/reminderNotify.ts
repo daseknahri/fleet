@@ -14,6 +14,7 @@ import User from '../models/User'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { renderNotificationTemplate } from './notificationTemplates'
+import { notifyRecipients } from './notifyPool'
 import { randomUUID } from 'node:crypto'
 
 /**
@@ -534,7 +535,11 @@ export const notifyReminderFired = async (
     const dedupeKey = `manual:${reminder._id}:${occurrenceAt.toISOString()}:${offsetHours}`
     const emailAllowed = reminder.channels?.email && reminderEmailAllowed(owner, reminder.category)
 
-    for (const recipient of recipients) {
+    // R26: bounded-concurrency pool (see notifyPool). Per-recipient
+    // channel order (in-app -> email -> push) and the delivery-log
+    // claim per (channel, recipient) are unchanged; counts are
+    // synchronous increments, safe under the pool.
+    await notifyRecipients(recipients, async (recipient) => {
       if (reminder.channels?.inApp) {
         const delivered = await deliverNotification(supplierId, {
           templateKey: 'reminder.manual',
@@ -592,7 +597,7 @@ export const notifyReminderFired = async (
         })
         if (delivered) result.pushCount += 1
       }
-    }
+    })
     logger.info(`[reminderNotify] reminder ${reminder._id} occurrence ${dueText} offset ${offsetHours}h -> inApp=${result.inAppCount} email=${result.emailCount} push=${result.pushCount} recipients=${result.recipientCount}`)
   } catch (err) {
     logger.error('[reminderNotify] fan-out failed', err)

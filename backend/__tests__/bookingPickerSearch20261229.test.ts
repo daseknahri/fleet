@@ -110,12 +110,14 @@ describe('R23 booking picker server search', () => {
   test('autocomplete debounces, caps options and shows the fallback notice', () => {
     const ui = read('admin/src/components/BookingPickerAutocomplete.tsx')
     expect(ui).toContain('BOOKING_PICKER_DEBOUNCE_MS')
-    expect(ui).toContain('pickerQueryForInput(next,')
+    expect(ui).toContain('pickerSearchActionForInputChange(')
     expect(ui).toContain('withSelectedOption(visibleRows, selected, BOOKING_PICKER_PAGE_SIZE)')
     expect(ui).toContain('data-testid="booking-picker-fallback"')
     expect(ui).toContain('commonStrings.BOOKING_PICKER_FALLBACK')
-    // Preselected-but-not-loaded booking resolves by exact-id search.
-    expect(ui).toContain('void runSearch(value, true)')
+    // Preselected-but-not-loaded booking resolves by exact-id search
+    // (R26: on its own lookup sequence, typing cannot cancel it).
+    expect(ui).toContain('void runLookup(value)')
+    expect(ui).toContain('lookupSeq')
 
     const common = read('admin/src/lang/common.ts')
     expect(common.match(/BOOKING_PICKER_FALLBACK:/g)).toHaveLength(4)
