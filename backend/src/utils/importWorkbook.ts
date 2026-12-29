@@ -671,6 +671,20 @@ const handlerErrorMessage = (result: CapturedResult, fallback: string): string =
   if (typeof result.body === 'string' && result.body.trim()) {
     return result.body.trim()
   }
+  // Structured API errors ({ message, code, field }) must reach the
+  // import report with the field named - the operator fixing the
+  // sheet needs "passportNumber", not a generic status line. The
+  // string-only shape dropped every sendApiError body to the fallback.
+  if (result.body && typeof result.body === 'object') {
+    const body = result.body as { message?: unknown, code?: unknown, field?: unknown }
+    const message = typeof body.message === 'string' && body.message.trim() ? body.message.trim() : ''
+    const field = typeof body.field === 'string' && body.field.trim() ? body.field.trim() : ''
+    const code = typeof body.code === 'string' && body.code.trim() ? body.code.trim() : ''
+    if (message || field || code) {
+      const named = [field, code].filter(Boolean).join(' / ')
+      return named ? `${message || fallback} (${named})` : message
+    }
+  }
   return fallback
 }
 
