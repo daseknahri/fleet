@@ -27,7 +27,6 @@ import Quote from '../src/models/Quote'
 import ContractSnapshot from '../src/models/ContractSnapshot'
 import ContractInspection from '../src/models/ContractInspection'
 import AgentSettlement from '../src/models/AgentSettlement'
-import stripeAPI from '../src/payment/stripe'
 import { BookingConflictError, saveBookingsWithAvailability } from '../src/utils/bookingReservationHelper'
 import { createLicenseCapabilityFilename } from '../src/utils/tempFileCapability'
 
@@ -303,7 +302,7 @@ describe('booking reservation concurrency', () => {
     }
   })
 
-  it('allows non-overlapping dates and preserves blockOnPay false behavior', async () => {
+  it('allows non-overlapping dates and blockOnPay false no longer disables the overlap check', async () => {
     const car = await Car.findById(CAR2_ID)
     const previousBlockOnPay = car!.blockOnPay
 
@@ -323,10 +322,13 @@ describe('booking reservation concurrency', () => {
     try {
       await expect(saveBookingsWithAvailability([first, second])).resolves.toBe(true)
       await expect(saveBookingsWithAvailability([third])).rejects.toBeInstanceOf(BookingConflictError)
+      // GAP-M2: the overlap check always runs - blockOnPay=false
+      // used to let the overlapping third booking through and
+      // double-book the car; it must still conflict now.
       car!.blockOnPay = false
       await car!.save()
-      await expect(saveBookingsWithAvailability([third])).resolves.toBe(true)
-      expect(await Booking.countDocuments({ _id: { $in: [first._id, second._id, third._id] } })).toBe(3)
+      await expect(saveBookingsWithAvailability([third])).rejects.toBeInstanceOf(BookingConflictError)
+      expect(await Booking.countDocuments({ _id: { $in: [first._id, second._id, third._id] } })).toBe(2)
     } finally {
       await Booking.deleteMany({ _id: { $in: [first._id, second._id, third._id] } })
       car!.blockOnPay = previousBlockOnPay
@@ -336,20 +338,32 @@ describe('booking reservation concurrency', () => {
 })
 
 describe('POST /api/checkout', () => {
+  // R7 checkout round: this suite predated the server-priced
+  // checkout contract ({booking, payLater} + client paymentIntentId
+  // + 2024 dates + an available:false car). The payload below is
+  // the current shape the frontend sends (paymentMode/currency/
+  // paymentGateway, future window clear of every fixture); a
+  // pay-later checkout is a Pending hold that reserves the car, so
+  // each success is dropped before the next sub-case reuses the
+  // window. Paid Stripe checkout is covered by the mocked-provider
+  // suites (fxCheckout, finalisationIntegrity); here the obsolete
+  // client-intent door is asserted closed (410).
   it('should checkout', async () => {
     let bookings = await Booking.find({ driver: DRIVER1_ID })
     expect(bookings.length).toBe(2)
+    await Car.updateOne({ _id: CAR1_ID }, { available: true })
 
-    // test success
-    const payload: bookcarsTypes.CheckoutPayload = {
+    const from = new Date(Date.now() + 200 * 24 * 60 * 60 * 1000)
+    const to = new Date(Date.now() + 203 * 24 * 60 * 60 * 1000)
+    const makePayload = (): bookcarsTypes.CheckoutPayload => ({
       booking: {
         supplier: SUPPLIER_ID,
         car: CAR1_ID,
         driver: DRIVER1_ID,
         pickupLocation: LOCATION_ID,
         dropOffLocation: LOCATION_ID,
-        from: new Date(2024, 3, 1),
-        to: new Date(2024, 3, 4),
+        from,
+        to,
         status: bookcarsTypes.BookingStatus.Pending,
         cancellation: true,
         amendments: true,
@@ -359,255 +373,181 @@ describe('POST /api/checkout', () => {
         price: 312,
         additionalDriver: true,
       },
-      payLater: true,
+      paymentMode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+      currency: 'MAD',
+      paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
+    })
+    const payload = makePayload()
+    const drop = async (bookingId?: string) => {
+      if (!bookingId) return
+      await Invoice.deleteMany({ booking: bookingId })
+      await Booking.deleteOne({ _id: bookingId })
     }
-    let res = await request(app)
+    const checkoutAsDriver = async (body: bookcarsTypes.CheckoutPayload) => request(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+      .send(body)
+
+    // test success (server-priced: 3 days x 78, client price ignored)
+    let res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
-    bookings = await Booking.find({ driver: DRIVER1_ID })
-    expect(bookings.length).toBeGreaterThan(1)
     expect(res.body.bookingId).toBeTruthy()
+    expect(res.body.financialSnapshot.rentalTotal).toBe(234)
+    expect(res.body.financialSnapshot.amountDueNow).toBe(0)
+    bookings = await Booking.find({ driver: DRIVER1_ID })
+    expect(bookings.length).toBe(3)
+    await drop(res.body.bookingId)
 
     // test success (driver.enableEmailNotifications disabled)
     let driver = await User.findById(DRIVER1_ID)
     driver!.enableEmailNotifications = false
     await driver!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     driver!.enableEmailNotifications = true
     await driver!.save()
     expect(res.body.bookingId).toBeTruthy()
+    await drop(res.body.bookingId)
 
     // test success (supplier.enableEmailNotifications disabled)
     let supplier = await User.findById(SUPPLIER_ID)
     supplier!.enableEmailNotifications = false
     await supplier!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     supplier!.enableEmailNotifications = true
     await supplier!.save()
+    await drop(res.body.bookingId)
 
     // test success (without contract)
     supplier = await User.findById(SUPPLIER_ID)
-    let { contracts } = (supplier!)
+    let { contracts } = supplier!
     supplier!.contracts = undefined
     await supplier!.save()
-    await driver!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     supplier!.contracts = contracts
     await supplier!.save()
     expect(res.body.bookingId).toBeTruthy()
+    await drop(res.body.bookingId)
 
     // test success (with contract file not found)
     supplier = await User.findById(SUPPLIER_ID)
     contracts = supplier!.contracts
     supplier!.contracts = [{ language: 'en', file: `${nanoid()}.pdf` }]
     await supplier!.save()
-    await driver!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     supplier!.contracts = contracts
     await supplier!.save()
     expect(res.body.bookingId).toBeTruthy()
+    await drop(res.body.bookingId)
 
     // test success (with contract file null)
     supplier = await User.findById(SUPPLIER_ID)
     contracts = supplier!.contracts
     supplier!.contracts = [{ language: 'en', file: null }]
     await supplier!.save()
-    await driver!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     supplier!.contracts = contracts
     await supplier!.save()
     expect(res.body.bookingId).toBeTruthy()
+    await drop(res.body.bookingId)
 
     // test success (with contract fr language)
     driver = await User.findById(DRIVER1_ID)
     driver!.language = 'fr'
     await driver!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     driver!.language = 'en'
     await driver!.save()
     expect(res.body.bookingId).toBeTruthy()
+    await drop(res.body.bookingId)
 
-    // test failure (stripe payment failed)
-    payload.payLater = false
-    const receiptEmail = testHelper.GetRandomEmail()
-    const paymentIntentPayload: bookcarsTypes.CreatePaymentPayload = {
-      amount: 234,
-      currency: 'usd',
-      receiptEmail,
-      customerName: 'John Doe',
-      description: 'BookCars Testing Service',
-      locale: 'en',
-      name: 'Test',
-    }
+    // test failure (client-created payment intent door is closed:
+    // payment sessions/intents are created from the server-priced
+    // checkout, never from a client-supplied amount)
     res = await request(app)
       .post('/api/create-payment-intent')
-      .send(paymentIntentPayload)
-    expect(res.statusCode).toBe(200)
-    expect(res.body.paymentIntentId).not.toBeNull()
-    expect(res.body.customerId).not.toBeNull()
-    const { paymentIntentId, customerId } = res.body
-    payload.paymentIntentId = paymentIntentId
-    payload.customerId = customerId
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+      .send({
+        amount: 234, currency: 'usd', receiptEmail: testHelper.GetRandomEmail(),
+        customerName: 'John Doe', description: 'BookCars Testing Service', locale: 'en', name: 'Test',
+      })
+    expect(res.statusCode).toBe(410)
+    expect(res.text).toContain('server-priced')
+
+    // test failure (car not found)
+    payload.booking!.car = testHelper.GetRandromObjectIdAsString()
+    res = await request(app).post('/api/checkout').send(payload)
     expect(res.statusCode).toBe(400)
-    // Regression check: verify that no booking document was saved when payment fails
-    const failedBooking = await Booking.findOne({ paymentIntentId })
-    expect(failedBooking).toBeNull()
+    payload.booking!.car = CAR1_ID
 
-    // test success (stripe payment succeeded)
-    await stripeAPI.paymentIntents.confirm(paymentIntentId, {
-      payment_method: 'pm_card_visa',
-    })
-    driver = await User.findOne({ _id: DRIVER1_ID })
-    driver!.language = 'fr'
-    await driver?.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
-    try {
-      expect(res.statusCode).toBe(200)
-      bookings = await Booking.find({ driver: DRIVER1_ID })
-      expect(bookings.length).toBeGreaterThan(2)
-      expect(res.body.bookingId).toBeTruthy()
-
-      // test failure (car not found)
-      const carId = payload.booking!.car
-      const oldPaymentIntentId = payload.paymentIntentId
-      payload.paymentIntentId = undefined // Clear existing paymentIntentId so idempotency check is bypassed
-      payload.booking!.car = testHelper.GetRandromObjectIdAsString()
-      res = await request(app)
-        .post('/api/checkout')
-        .send(payload)
-      expect(res.statusCode).toBe(400)
-      payload.booking!.car = carId
-      payload.paymentIntentId = oldPaymentIntentId
-    } catch (err) {
-      console.error(err)
-    } finally {
-      const customer = await stripeAPI.customers.retrieve(customerId)
-      if (customer) {
-        await stripeAPI.customers.del(customerId)
-      }
-    }
-    driver!.language = 'en'
-    await driver?.save()
-
-    // test failure (paymentIntendId and sessionId not found)
-    payload.paymentIntentId = undefined
-    payload.sessionId = undefined
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    // test failure (invalid checkout payment selection)
+    res = await checkoutAsDriver({ booking: payload.booking, payLater: true } as bookcarsTypes.CheckoutPayload)
     expect(res.statusCode).toBe(400)
+    expect(res.text).toContain('Invalid checkout payment selection')
 
-    // test success (checkout session)
-    // Clean up previous test bookings for CAR1_ID so date availability checks pass
-    await Booking.deleteMany({ car: CAR1_ID, _id: { $ne: BOOKING_ID } })
-    payload.paymentIntentId = undefined
-    payload.sessionId = 'xxxxxxxxxxxxxx'
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    // test success (pay-later hold carries a session id + expiry,
+    // status Pending - not the old client-session Void shape)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     const { bookingId } = res.body
     expect(bookingId).toBeTruthy()
+    expect(res.body.sessionId).toBeTruthy()
     let booking = await Booking.findById(bookingId)
-    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
-    expect(booking?.sessionId).toBe(payload.sessionId)
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Pending)
+    expect(booking?.sessionId).toBe(res.body.sessionId)
+    expect(booking?.expireAt).toBeTruthy()
+    await drop(bookingId)
 
-    // test success (checkout session driver not verified)
-    // Clean up previous test bookings for CAR1_ID so date availability checks pass
-    await Booking.deleteMany({ car: CAR1_ID, _id: { $ne: BOOKING_ID } })
+    // test success (pay-later driver not verified)
     driver = await User.findById(DRIVER1_ID)
     driver!.verified = false
     await driver!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
-    // Clean up the temporary void booking created in this step to free up the dates
-    await Booking.deleteOne({ _id: res.body.bookingId })
+    await drop(res.body.bookingId)
     driver!.verified = true
     await driver!.save()
 
-    // test success (checkout session with no additional driver)
+    // test success (pay-later with no additional driver)
     payload.booking!.additionalDriver = false
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
-    bookings = await Booking.find({ driver: DRIVER1_ID })
-    expect(bookings.length).toBeGreaterThanOrEqual(2)
-    await Booking.deleteOne({ _id: res.body.bookingId })
-
+    await drop(res.body.bookingId)
     payload.booking!.additionalDriver = true
 
-    // test failure (supplier not found)
-    const supplierId = payload.booking!.supplier
+    // test success (forged supplier is ignored: the agency is
+    // derived from the car, never from the payload)
     payload.booking!.supplier = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
-    expect(res.statusCode).toBe(400)
-    payload.booking!.supplier = supplierId
+    res = await checkoutAsDriver(payload)
+    expect(res.statusCode).toBe(200)
+    booking = await Booking.findById(res.body.bookingId)
+    expect(booking?.supplier.toString()).toBe(SUPPLIER_ID)
+    await drop(res.body.bookingId)
+    payload.booking!.supplier = SUPPLIER_ID
 
-    // test failure (user not found)
+    // test failure (driver id without proof: a signed-in session
+    // for a different driver cannot attach a booking to them)
     payload.booking!.driver = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
-    expect(res.statusCode).toBe(400)
+    res = await checkoutAsDriver(payload)
+    expect(res.statusCode).toBe(403)
+    expect(res.text).toContain('CHECKOUT_DRIVER_PROOF_REQUIRED')
     payload.booking!.driver = undefined
 
-    // test success (payLater with new driver with no license)
-    payload.payLater = true
+    // test success (payLater with new guest driver, no license)
     payload.driver = {
       fullName: 'driver2',
       email: testHelper.GetRandomEmail(),
       language: testHelper.LANGUAGE,
-    }
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+      phone: '0612345678',
+      birthDate: new Date(1990, 0, 1),
+    } as bookcarsTypes.User
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     const driver2 = await User.findOne({ email: payload.driver.email })
     expect(driver2).toBeTruthy()
@@ -617,52 +557,40 @@ describe('POST /api/checkout', () => {
     expect(token?.token.length).toBeGreaterThan(0)
     await token?.deleteOne()
     expect(res.body.bookingId).toBeTruthy()
-    await Booking.deleteOne({ _id: res.body.bookingId })
+    await drop(res.body.bookingId)
 
     // test success (payLater with existing registered driver email)
-    payload.payLater = true
     payload.driver = {
       fullName: 'driver1',
       email: driver!.email,
       language: testHelper.LANGUAGE,
-    }
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+      phone: '0612345678',
+      birthDate: new Date(1990, 0, 1),
+    } as bookcarsTypes.User
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
-    await Booking.deleteOne({ _id: res.body.bookingId })
+    await drop(res.body.bookingId)
 
     // test failure (license required)
-    supplier = await User.findById(payload.booking!.supplier)
+    supplier = await User.findById(SUPPLIER_ID)
     supplier!.licenseRequired = true
     await supplier?.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(400)
 
-    // test failure (license file not found)
-    payload.driver.license = LICENSE
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    // test failure (license file not found: a well-formed
+    // capability filename whose temp file does not exist)
+    payload.driver.license = createLicenseCapabilityFilename('.pdf')
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(400)
 
     // test success (license)
     payload.driver.email = testHelper.GetRandomEmail()
-    let license = path.join(env.CDN_TEMP_LICENSES, LICENSE)
-    if (!(await helper.pathExists(license))) {
-      await asyncFs.copyFile(LICENSE_PATH, license)
-    }
-    payload.driver.license = LICENSE
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    payload.driver.license = createLicenseCapabilityFilename('.pdf')
+    const tempLicense = path.join(env.CDN_TEMP_LICENSES, payload.driver.license)
+    await asyncFs.copyFile(LICENSE_PATH, tempLicense)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     const driver3 = await User.findOne({ email: payload.driver.email })
     expect(driver3).toBeTruthy()
@@ -674,122 +602,88 @@ describe('POST /api/checkout', () => {
     expect(booking).toBeTruthy()
     await testHelper.deleteNotifications(booking!._id.toString())
     expect(driver3?.license).toBeTruthy()
-    license = path.join(env.CDN_LICENSES, driver3!.license!)
-    expect(await helper.pathExists(license)).toBeTruthy()
-    await asyncFs.unlink(license)
-    await booking?.deleteOne()
+    const licenseFile = path.join(env.CDN_LICENSES, driver3!.license!)
+    expect(await helper.pathExists(licenseFile)).toBeTruthy()
+    await asyncFs.unlink(licenseFile)
+    await drop(res.body.bookingId)
     await token?.deleteOne()
     await driver3!.deleteOne()
     supplier!.licenseRequired = false
     await supplier?.save()
 
-    // test success (payLater without new driver)
+    // test success (payLater without new driver, with additional driver)
     payload.driver = undefined
     payload.booking!.driver = DRIVER1_ID
     payload.additionalDriver = {
       email: testHelper.GetRandomEmail(),
-      fullName: 'Addtional Driver',
+      fullName: 'Additional Driver',
       birthDate: new Date(1980, 2, 25),
       phone: '0601010101',
     }
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
     const additionalDrivers = await AdditionalDriver.find({ email: payload.additionalDriver.email })
     expect(additionalDrivers.length).toBe(1)
     expect(res.body.bookingId).toBeTruthy()
-    await Booking.deleteOne({ _id: res.body.bookingId })
+    await drop(res.body.bookingId)
 
     // test failure (car not found)
     payload.additionalDriver = undefined
     payload.booking!.car = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(400)
     payload.booking!.car = CAR1_ID
 
-    // test failure (license required)
+    // test failure (license required, signed-in driver)
     supplier!.licenseRequired = true
     await supplier?.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(400)
 
-    // test failure (license file not found)
+    // test failure (license file not found, signed-in driver)
     driver = await User.findById(DRIVER1_ID)
     driver!.license = `${nanoid()}.pdf`
     await driver!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(400)
 
     // test success (license file found)
-    license = path.join(env.CDN_LICENSES, LICENSE)
-    if (!(await helper.pathExists(license))) {
-      await asyncFs.copyFile(LICENSE_PATH, license)
+    const storedLicense = path.join(env.CDN_LICENSES, LICENSE)
+    if (!(await helper.pathExists(storedLicense))) {
+      await asyncFs.copyFile(LICENSE_PATH, storedLicense)
     }
     driver!.license = LICENSE
     await driver!.save()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(200)
-
-    supplier!.licenseRequired = true
+    await drop(res.body.bookingId)
+    supplier!.licenseRequired = false
     await supplier?.save()
 
     // test failure (wrong pickupLocation)
-    payload.booking!.car = CAR1_ID
     payload.booking!.pickupLocation = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(400)
 
     // test failure (wrong dropOffLocation)
     payload.booking!.pickupLocation = LOCATION_ID
     payload.booking!.dropOffLocation = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
-    expect(res.statusCode).toBe(400)
-
-    // test failure (wrong supplier)
-    payload.booking!.dropOffLocation = LOCATION_ID
-    payload.booking!.supplier = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(400)
 
     // test failure (wrong driver)
-    payload.booking!.supplier = SUPPLIER_ID
+    payload.booking!.dropOffLocation = LOCATION_ID
     payload.booking!.driver = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
-    expect(res.statusCode).toBe(400)
+    res = await checkoutAsDriver(payload)
+    expect(res.statusCode).toBe(403)
+    payload.booking!.driver = DRIVER1_ID
 
     // test failure (no booking)
+    const savedBooking = payload.booking
     payload.booking = undefined
-    res = await request(app)
-      .post('/api/checkout')
-      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
+    res = await checkoutAsDriver(payload)
     expect(res.statusCode).toBe(400)
+    payload.booking = savedBooking
 
     // test failure (no payload)
     res = await request(app)
@@ -800,8 +694,8 @@ describe('POST /api/checkout', () => {
 
     // cleanup notifications
     bookings = await Booking.find({ driver: { $in: [DRIVER1_ID, DRIVER2_ID] } })
-    for (const booking of bookings) {
-      await testHelper.deleteNotifications(booking._id.toString())
+    for (const row of bookings) {
+      await testHelper.deleteNotifications(row._id.toString())
     }
   })
 })
@@ -912,27 +806,41 @@ describe('R7-27 — checkout refuses a car with an expired document', () => {
 })
 
 describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () => {
-  it('should ignore client-supplied Paid status when payLater is enabled', async () => {
-    const payload: bookcarsTypes.CheckoutPayload = {
-      booking: {
-        supplier: SUPPLIER_ID,
-        car: CAR1_ID,
-        driver: DRIVER1_ID,
-        pickupLocation: LOCATION_ID,
-        dropOffLocation: LOCATION_ID,
-        from: new Date(2025, 5, 1),
-        to: new Date(2025, 5, 4),
-        status: bookcarsTypes.BookingStatus.Paid, // Client attempting to tamper with status
-        cancellation: false,
-        amendments: false,
-        theftProtection: false,
-        collisionDamageWaiver: false,
-        fullInsurance: false,
-        price: 3000,
-        additionalDriver: false,
-      },
-      payLater: true,
-    }
+  // R7 checkout round: checkout is server-priced now - the client
+  // supplies neither the amount nor a payment intent. These pin
+  // that a tampered status/price is ignored and that replaying a
+  // checkout cannot double-book the car.
+  const makePayload = (offsetDays: number, price: number): bookcarsTypes.CheckoutPayload => ({
+    booking: {
+      supplier: SUPPLIER_ID,
+      car: CAR1_ID,
+      driver: DRIVER1_ID,
+      pickupLocation: LOCATION_ID,
+      dropOffLocation: LOCATION_ID,
+      from: new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000),
+      to: new Date(Date.now() + (offsetDays + 3) * 24 * 60 * 60 * 1000),
+      status: bookcarsTypes.BookingStatus.Pending,
+      cancellation: false,
+      amendments: false,
+      theftProtection: false,
+      collisionDamageWaiver: false,
+      fullInsurance: false,
+      price,
+      additionalDriver: false,
+    },
+    paymentMode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+    currency: 'MAD',
+    paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
+  })
+  const drop = async (bookingId?: string) => {
+    if (!bookingId) return
+    await Invoice.deleteMany({ booking: bookingId })
+    await Booking.deleteOne({ _id: bookingId })
+  }
+
+  it('should ignore client-supplied Paid status and price when payLater is enabled', async () => {
+    const payload = makePayload(210, 3000)
+    payload.booking!.status = bookcarsTypes.BookingStatus.Paid // Client attempting to tamper with status
 
     const res = await request(app)
       .post('/api/checkout')
@@ -942,149 +850,59 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
     expect(res.statusCode).toBe(200)
     const booking = await Booking.findById(res.body.bookingId)
     expect(booking).not.toBeNull()
-    // Server must force status to Pending, ignoring client's requested "Paid"
+    // Server must force status to Pending, ignoring client's requested "Paid",
+    // and price from the car (3 days x 78), ignoring the client's 3000.
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Pending)
-    await Booking.deleteOne({ _id: res.body.bookingId })
+    expect(booking?.price).toBe(234)
+    expect(res.body.financialSnapshot.rentalTotal).toBe(234)
+    await drop(res.body.bookingId)
   })
 
-  it('should reject payment checkout if amount does not match expected car price', async () => {
-    // Create Payment Intent for $10.00 USD (1000 cents)
-    const receiptEmail = testHelper.GetRandomEmail()
-    const paymentIntentPayload: bookcarsTypes.CreatePaymentPayload = {
-      amount: 10,
-      currency: 'usd',
-      receiptEmail,
-      customerName: 'Underpaid Attacker',
-      description: 'Underpaid Test Intent',
-      locale: 'en',
-      name: 'Test Underpay',
-    }
+  it('should not let a client-supplied amount bind the checkout price', async () => {
+    // The old door (create a $10 intent, check out a 3000 booking
+    // against it) is closed: intents are server-created.
     const piRes = await request(app)
       .post('/api/create-payment-intent')
-      .send(paymentIntentPayload)
-    expect(piRes.statusCode).toBe(200)
-    const { paymentIntentId, customerId } = piRes.body
-
-    await stripeAPI.paymentIntents.confirm(paymentIntentId, {
-      payment_method: 'pm_card_visa',
-    })
-
-    const payload: bookcarsTypes.CheckoutPayload = {
-      booking: {
-        supplier: SUPPLIER_ID,
-        car: CAR1_ID,
-        driver: DRIVER1_ID,
-        pickupLocation: LOCATION_ID,
-        dropOffLocation: LOCATION_ID,
-        from: new Date(2025, 6, 1),
-        to: new Date(2025, 6, 4),
-        status: bookcarsTypes.BookingStatus.Pending,
-        cancellation: false,
-        amendments: false,
-        theftProtection: false,
-        collisionDamageWaiver: false,
-        fullInsurance: false,
-        price: 3000,
-        additionalDriver: false,
-      },
-      payLater: false,
-      paymentIntentId,
-      customerId,
-    }
+      .send({
+        amount: 10, currency: 'usd', receiptEmail: testHelper.GetRandomEmail(),
+        customerName: 'Underpaid Attacker', description: 'Underpaid Test Intent', locale: 'en', name: 'Test Underpay',
+      })
+    expect(piRes.statusCode).toBe(410)
 
     const res = await request(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
-      .send(payload)
-
-    expect(res.statusCode).toBe(400)
-    expect(res.text).toContain('Payment amount mismatch')
-
-    const customer = await stripeAPI.customers.retrieve(customerId)
-    if (customer) {
-      await stripeAPI.customers.del(customerId)
-    }
+      .send(makePayload(220, 10))
+    expect(res.statusCode).toBe(200)
+    const booking = await Booking.findById(res.body.bookingId)
+    expect(booking?.price).toBe(234)
+    await drop(res.body.bookingId)
   })
 
-  it('should reject payment checkout if paymentIntentId is replayed', async () => {
-    const car = await Car.findById(CAR1_ID)
-    const expectedBasePrice = bookcarsHelper.calculateTotalPrice(
-      car!.toObject() as unknown as bookcarsTypes.Car,
-      new Date(2025, 7, 1),
-      new Date(2025, 7, 4),
-      0,
-      {
-        cancellation: false,
-        amendments: false,
-        theftProtection: false,
-        collisionDamageWaiver: false,
-        fullInsurance: false,
-        additionalDriver: false,
-      }
-    )
+  it('should not double-book the car when a checkout is replayed', async () => {
+    const payload = makePayload(230, 234)
 
-    const receiptEmail = testHelper.GetRandomEmail()
-    const paymentIntentPayload: bookcarsTypes.CreatePaymentPayload = {
-      amount: expectedBasePrice,
-      currency: 'usd',
-      receiptEmail,
-      customerName: 'Replay Tester',
-      description: 'Valid Intent',
-      locale: 'en',
-      name: 'Test Replay',
-    }
-    const piRes = await request(app)
-      .post('/api/create-payment-intent')
-      .send(paymentIntentPayload)
-    const { paymentIntentId, customerId } = piRes.body
-
-    await stripeAPI.paymentIntents.confirm(paymentIntentId, {
-      payment_method: 'pm_card_visa',
-    })
-
-    const payload: bookcarsTypes.CheckoutPayload = {
-      booking: {
-        supplier: SUPPLIER_ID,
-        car: CAR1_ID,
-        driver: DRIVER1_ID,
-        pickupLocation: LOCATION_ID,
-        dropOffLocation: LOCATION_ID,
-        from: new Date(2025, 7, 1),
-        to: new Date(2025, 7, 4),
-        status: bookcarsTypes.BookingStatus.Pending,
-        cancellation: false,
-        amendments: false,
-        theftProtection: false,
-        collisionDamageWaiver: false,
-        fullInsurance: false,
-        price: expectedBasePrice,
-        additionalDriver: false,
-      },
-      payLater: false,
-      paymentIntentId,
-      customerId,
-    }
-
-    // First checkout succeeds
     const firstRes = await request(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(firstRes.statusCode).toBe(200)
+    expect(firstRes.body.bookingId).toBeTruthy()
 
-    // Replay attack attempt with same paymentIntentId fails
+    // Replay of the identical checkout: the pay-later hold already
+    // reserves the car, so the second attempt conflicts and no
+    // second booking is created.
     const secondRes = await request(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
-    expect(secondRes.statusCode).toBe(200)
-    expect(secondRes.body.bookingId).toBe(firstRes.body.bookingId)
+    expect(secondRes.statusCode).toBe(409)
+    expect(await Booking.countDocuments({
+      car: CAR1_ID,
+      from: payload.booking!.from,
+    })).toBe(1)
 
-    await Booking.deleteOne({ _id: firstRes.body.bookingId })
-    const customer = await stripeAPI.customers.retrieve(customerId)
-    if (customer) {
-      await stripeAPI.customers.del(customerId)
-    }
+    await drop(firstRes.body.bookingId)
   })
 })
 
@@ -1099,8 +917,45 @@ describe('POST /api/update-booking', () => {
     // this file depends on CAR2's flag; the cars are deleted in afterAll.
     await Car.updateOne({ _id: CAR2_ID }, { available: true })
 
-    // test success
+    // The staff-created booking carries a financial snapshot, so
+    // its car/price terms are locked in update() - they move only
+    // through a contract amendment. Pin that refusal first...
     ADDITIONAL_DRIVER.fullName = 'Additional Driver 2'
+    const lockedPayload: bookcarsTypes.UpsertBookingPayload = {
+      booking: {
+        _id: BOOKING_ID,
+        supplier: SUPPLIER_ID,
+        car: CAR2_ID,
+        driver: DRIVER1_ID,
+        pickupLocation: LOCATION_ID,
+        dropOffLocation: LOCATION_ID,
+        from: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+        to: new Date(Date.now() + 368 * 24 * 60 * 60 * 1000),
+        status: bookcarsTypes.BookingStatus.Pending,
+        cancellation: true,
+        amendments: true,
+        theftProtection: false,
+        collisionDamageWaiver: false,
+        fullInsurance: false,
+        price: 3520,
+        additionalDriver: true,
+      },
+      additionalDriver: ADDITIONAL_DRIVER,
+    }
+    let lockedRes = await request(app)
+      .put('/api/update-booking')
+      .set(env.X_ACCESS_TOKEN, token)
+      .send(lockedPayload)
+    expect(lockedRes.statusCode).toBe(409)
+    expect(lockedRes.text).toContain('Checkout terms are locked')
+    const lockedBooking = await Booking.findById(BOOKING_ID)
+    expect(lockedBooking?.car.toString()).toBe(CAR1_ID)
+    // ...then strip the snapshot to exercise the legacy
+    // snapshot-less update mechanics below (the shape this test
+    // was written for; snapshot bookings are amendment-only).
+    await Booking.updateOne({ _id: BOOKING_ID }, { $unset: { financialSnapshot: 1 } })
+
+    // test success
     const payload: bookcarsTypes.UpsertBookingPayload = {
       booking: {
         _id: BOOKING_ID,
@@ -1210,6 +1065,8 @@ describe('POST /api/update-booking', () => {
     // cannot be used here: it is only assigned if the checkout test
     // above gets far enough, and that test fails at baseline. So the
     // second driver is created on the spot, like the cancel test does.
+    payload.reason = 'test cancel via booking edit'
+    payload.refundDecision = 'none'
     const notifyDriver = new User({
       fullName: 'Notify Driver',
       email: testHelper.GetRandomEmail(),
@@ -1462,11 +1319,12 @@ describe('GET /api/booking/:id/:language', () => {
     expect(res.statusCode).toBe(403)
     await unrelatedDriver.deleteOne()
 
-    // test success (booking not found)
+    // test failure (booking not found: R-2 - a nonexistent booking
+    // is a 404, not a 204 empty success)
     res = await request(app)
       .get(`/api/booking/${testHelper.GetRandromObjectIdAsString()}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(404)
 
     // test failure (wrong booking id)
     res = await request(app)
@@ -1614,8 +1472,8 @@ describe('POST /api/bookings/:page/:size/:language', () => {
       filter: {
         pickupLocation: LOCATION_ID,
         dropOffLocation: LOCATION_ID,
-        from: new Date(2024, 2, 1),
-        to: new Date(2024, 2, 4),
+        from: new Date(Date.now() + 360 * 24 * 60 * 60 * 1000),
+        to: new Date(Date.now() + 370 * 24 * 60 * 60 * 1000),
         keyword: DRIVER1_NAME,
       },
       user: DRIVER1_ID,
@@ -1632,7 +1490,7 @@ describe('POST /api/bookings/:page/:size/:language', () => {
     // test success (dateBetween)
     payload.filter!.from = undefined
     payload.filter!.to = undefined
-    payload.filter!.dateBetween = new Date(2024, 2, 1)
+    payload.filter!.dateBetween = new Date(Date.now() + 366 * 24 * 60 * 60 * 1000)
     res = await request(app)
       .post(`/api/bookings/${testHelper.PAGE}/${testHelper.SIZE}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, token)
@@ -1728,7 +1586,22 @@ describe('POST /api/cancel-booking/:id', () => {
     expect(booking?.cancelRequest).toBeFalsy()
     await unrelatedDriver.deleteOne()
 
-    // test success (authorized owner)
+    // test failure (already cancelled: the update test left this
+    // booking Cancelled, and R8-42 refuses a cancel request on a
+    // dead booking instead of filing junk into the queue)
+    res = await request(app)
+      .post(`/api/cancel-booking/${BOOKING_ID}`)
+      .set(env.X_ACCESS_TOKEN, driverToken)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('ALREADY_CANCELLED')
+    booking = await Booking.findById(BOOKING_ID)
+    expect(booking?.cancelRequest).toBeFalsy()
+
+    // test success (authorized owner on a live booking)
+    await Booking.updateOne({ _id: BOOKING_ID }, {
+      status: bookcarsTypes.BookingStatus.Pending,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+    })
     res = await request(app)
       .post(`/api/cancel-booking/${BOOKING_ID}`)
       .set(env.X_ACCESS_TOKEN, driverToken)
@@ -1868,7 +1741,10 @@ describe('DELETE /api/delete-temp-booking', () => {
       await databaseHelper.close()
       res = await request(app)
         .delete(`/api/delete-temp-booking/${booking._id.toString()}/${sessionId}`)
-      expect(res.statusCode).toBe(400)
+      // A lost DB connection is a server error (500), same as the
+      // booking-id lost-connection case above - this expectation
+      // used to sit inside the catch and fail silently in the log.
+      expect(res.statusCode).toBe(500)
     } catch (err) {
       console.error(err)
     } finally {

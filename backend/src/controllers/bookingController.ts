@@ -5275,7 +5275,10 @@ export const getRating = async (req: Request, res: Response) => {
  */
 export const getBookings = async (req: Request, res: Response) => {
   try {
-    const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
+    // R7 checkout round: a request with no body at all is the same
+    // malformed payload as a missing `statuses` (400 below), never
+    // a TypeError 500 on body.statuses.
+    const body = (req.body || {}) as bookcarsTypes.GetBookingsPayload
     const page = strictPage(req.params.page)
     const size = strictSize(req.params.size, 10000)
     // R-1: validate before the query so a bad page/size or a missing
