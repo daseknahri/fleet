@@ -34,7 +34,9 @@
     "seed:dev": "npm --prefix backend run seed:dev",
     "clean:dev": "npm --prefix backend run clean:dev",
     "test:e2e": "playwright test",
-    "check:i18n": "node scripts/check-i18n-parity.mjs"
+    "check:i18n": "node scripts/check-i18n-parity.mjs",
+    "backup": "node scripts/backup.mjs",
+    "backup:prune": "node scripts/backup.mjs --prune-only"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

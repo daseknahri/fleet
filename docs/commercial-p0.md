@@ -42,7 +42,9 @@ checkout promise.
 | `BC_PLATFORM_ACCOUNT_HOLDER` / `BC_PLATFORM_BANK_NAME` / `BC_PLATFORM_RIB` | empty | Manual payment destination (API returns masked tail only) |
 | `BC_SMTP_MODE` | inferred | `catcher` (mailpit capture) or `real` |
 | `BC_LEGAL_REVIEWED` | false | Legal review done |
-| `BC_BACKUP_LAST_AT` | empty | ISO time of last verified backup |
+| `BC_BACKUP_LAST_AT` | empty | ISO time of last verified backup (stamped by `scripts/backup.mjs` after a verified restore drill; see `docs/backup-restore-runbook.md`) |
+| `BC_BACKUP_STAMP_FILE` | empty | stamp file `/health` reads when `BC_BACKUP_LAST_AT` is empty |
+| `BC_BACKUP_MAX_AGE_HOURS` | `36` | age after which backup state is `stale` |
 
 ## API
 

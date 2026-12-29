@@ -137,6 +137,13 @@ services:
       BC_SMTP_USER: ${BC_SMTP_USER:-mailpit}
       BC_SMTP_PASS: ${BC_SMTP_PASS:-mailpit}
       BC_SMTP_FROM: ${BC_SMTP_FROM:-no-reply@fleetrent.local}
+      # Backup truth (Round 5 P0): stamped by scripts/backup.mjs only
+      # after a verified restore drill (docs/backup-restore-runbook.md).
+      # Without these lines Coolify env never reached the container and
+      # /health reported backup 'missing' forever.
+      BC_BACKUP_LAST_AT: ${BC_BACKUP_LAST_AT:-}
+      BC_BACKUP_STAMP_FILE: ${BC_BACKUP_STAMP_FILE:-}
+      BC_BACKUP_MAX_AGE_HOURS: ${BC_BACKUP_MAX_AGE_HOURS:-36}
     # R13-INF-05 — 1g / 1.0 CPU.
     mem_limit: 1g
     cpus: 1.0

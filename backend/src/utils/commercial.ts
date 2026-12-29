@@ -15,6 +15,8 @@
  * in the deployment environment.
  */
 
+import { evaluateBackupHealth } from './backupHealth'
+
 export type SubscriptionStatus = 'trial' | 'active' | 'grace' | 'paused' | 'suspended' | 'cancelled'
 export type EnforcementMode = 'off' | 'warn' | 'enforce'
 export type SmtpMode = 'real' | 'catcher' | 'ci-test' | 'unconfigured'
@@ -416,10 +418,12 @@ export { isTestValue }
  * consciously accept. Pure: the controller feeds it DB facts.
  */
 export const evaluatePreflight = (input: PreflightInput): { checks: PreflightCheck[], blockingFailures: number, warnings: number, ready: boolean } => {
-  const backupMs = input.backupLastAt ? new Date(input.backupLastAt).getTime() : NaN
-  const backupAgeHours = Number.isFinite(backupMs)
-    ? Math.max(0, Math.floor((input.now.getTime() - backupMs) / (60 * 60 * 1000)))
-    : -1
+  // One backup truth with /health (utils/backupHealth): missing,
+  // unparsable and future stamps fail; age is never clamped to a
+  // fake-fresh 0. Threshold BC_BACKUP_MAX_AGE_HOURS via input is not
+  // plumbed here, so the shared default (36h) applies.
+  const backup = evaluateBackupHealth(input.backupLastAt, input.now)
+  const backupAgeHours = backup.ageHours === null ? -1 : Math.floor(backup.ageHours)
   const checks: PreflightCheck[] = [
     {
       // An empty storefront cannot receive bookings: ready with
@@ -531,8 +535,8 @@ export const evaluatePreflight = (input: PreflightInput): { checks: PreflightChe
     {
       id: 'backup',
       severity: 'warning',
-      status: backupAgeHours >= 0 && backupAgeHours <= 48 ? 'pass' : 'fail',
-      detail: { ageHours: backupAgeHours, configured: backupAgeHours >= 0 },
+      status: backup.state === 'ok' ? 'pass' : 'fail',
+      detail: { ageHours: backupAgeHours, configured: backup.state !== 'missing', state: backup.state },
     },
   ]
   const blockingFailures = checks.filter((c) => c.severity === 'blocking' && c.status === 'fail').length

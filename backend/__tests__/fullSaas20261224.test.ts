@@ -102,6 +102,12 @@ describe('Track E robust', () => {
   it('health reports backup age, never fabricated', () => {
     const src = read('src/routes/healthRoutes.ts')
     expect(src).toContain('BC_BACKUP_LAST_AT')
-    expect(src).toContain("state: 'unknown'")
+    // R5: states live in the shared backupHealth truth (missing /
+    // unknown / stale / ok), health only wires env + stamp file in.
+    expect(src).toContain('evaluateBackupHealth')
+    const truth = read('src/utils/backupHealth.ts')
+    expect(truth).toContain("state: 'missing'")
+    expect(truth).toContain("state: 'unknown'")
+    expect(truth).toContain("'stale'")
   })
 })

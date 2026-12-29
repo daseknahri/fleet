@@ -94,8 +94,12 @@ export const PLATFORM_RIB = __env__('BC_PLATFORM_RIB', false, '')
 /** Operator declaration: 'catcher' (mailpit-style capture) or 'real'. */
 export const SMTP_MODE = __env__('BC_SMTP_MODE', false, '')
 export const LEGAL_REVIEWED = __env__('BC_LEGAL_REVIEWED', false, 'false')
-/** ISO timestamp of the last verified backup (pre-flight reminder). */
+/** ISO timestamp of the last verified backup (stamped by scripts/backup.mjs only after a verified restore drill). */
 export const BACKUP_LAST_AT = __env__('BC_BACKUP_LAST_AT', false, '')
+/** Optional stamp file written by the backup job; /health reads it when BC_BACKUP_LAST_AT is empty, so a scheduled backup needs no redeploy to become visible. */
+export const BACKUP_STAMP_FILE = __env__('BC_BACKUP_STAMP_FILE', false, '')
+/** Hours after which /health and the pre-flight call the backup stale (default 36, clamped in utils/backupHealth). */
+export const BACKUP_MAX_AGE_HOURS = __env__('BC_BACKUP_MAX_AGE_HOURS', false, '36')
 
 /**
  * Base currency. Default is USD.

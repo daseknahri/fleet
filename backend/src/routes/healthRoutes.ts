@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import * as databaseHelper from '../utils/databaseHelper'
 import * as env from '../config/env.config'
+import { evaluateBackupHealth } from '../utils/backupHealth'
 import { redis } from '../config/redis'
 
 const routes = express.Router()
@@ -111,16 +112,26 @@ routes.get('/health', async (_req, res) => {
     missingIndexes: (missing || []).map((miss) => `${miss.model}.${miss.indexName}`),
     version: await getVersion(),
     commit: getCommit(),
-    // Full-SAAS 2026-12-24 (Track E): backup age for external alerting.
-    // BC_BACKUP_LAST_AT is stamped by the backup job (ISO date); absent
-    // or unparsable reports 'unknown', never a fabricated fresh backup.
-    backup: (() => {
-      const raw = (process.env.BC_BACKUP_LAST_AT || '').trim()
-      const at = raw ? new Date(raw) : null
-      // A future stamp is a broken clock/job, never a fresh backup.
-      if (!at || Number.isNaN(at.getTime()) || at.getTime() > Date.now() + 3600000) return { lastAt: null, ageHours: null, state: 'unknown' }
-      const ageHours = Math.round(((Date.now() - at.getTime()) / 3600000) * 10) / 10
-      return { lastAt: at.toISOString(), ageHours, state: ageHours <= 36 ? 'ok' : 'stale' }
+    // Backup age for external alerting (Round 5 P0): BC_BACKUP_LAST_AT
+    // is stamped by scripts/backup.mjs ONLY after a restore drill into
+    // a throwaway Mongo verifies collection counts. States are honest:
+    // 'missing' (no stamp), 'unknown' (unparsable / future stamp),
+    // 'stale' (older than BC_BACKUP_MAX_AGE_HOURS, default 36), 'ok'.
+    // When the env stamp is empty, BC_BACKUP_STAMP_FILE (written by the
+    // backup job on a shared volume) is read so scheduled backups show
+    // up without a redeploy. Backup state does NOT flip the HTTP status:
+    // a first deploy with no backup yet must still start; alert on
+    // state !== 'ok' instead.
+    backup: await (async () => {
+      let raw = (process.env.BC_BACKUP_LAST_AT || env.BACKUP_LAST_AT || '').trim()
+      if (!raw && env.BACKUP_STAMP_FILE) {
+        try {
+          raw = (await readFile(env.BACKUP_STAMP_FILE, 'utf8')).trim()
+        } catch {
+          raw = ''
+        }
+      }
+      return evaluateBackupHealth(raw, new Date(), env.BACKUP_MAX_AGE_HOURS)
     })(),
   }
   res.status(ok ? 200 : 503).send(body)
