@@ -128,6 +128,22 @@ export const MaintenanceTypeSelect = ({
     ? current
     : undefined
 
+  // 28 Dec 2026 (jyoti console) - a value whose category is not in
+  // this door's list (Oil work type in an expense door, a deleted /
+  // other-agency id, a special this door does not offer) made MUI
+  // warn "out-of-range value" on every render. Render that one
+  // value as a disabled fallback row so the select always matches
+  // an option; picking a real type replaces it.
+  const renderedValues = new Set([
+    '',
+    ...myTypes.map((category) => `cat:${category._id}`),
+    ...usualTypes.map((category) => `cat:${category._id}`),
+    ...(currentOutsideUsual ? [`cat:${currentOutsideUsual._id}`] : []),
+    ...(specials || []).map((special) => special.value),
+    ...(canManageTypes ? ['__add_type__'] : []),
+  ])
+  const missingValue = value && !renderedValues.has(value) ? value : ''
+
   const item = (category: bookcarsTypes.MaintenanceCategory) => (
     <MenuItem
       key={category._id}
@@ -159,6 +175,11 @@ export const MaintenanceTypeSelect = ({
         <MenuItem value="" disabled className="agency-maintenance__type-menu-item">
           {strings.CHOOSE_CATEGORY}
         </MenuItem>
+        {missingValue && (
+          <MenuItem value={missingValue} disabled className="agency-maintenance__type-menu-item">
+            {current ? categoryDisplayLabel(current, systemLabel) : strings.CHOOSE_CATEGORY}
+          </MenuItem>
+        )}
         {SUPER_CATEGORIES.map((superCategory) => {
           const rows = [
             ...myTypes.filter((category) => superCategoryOfCategory(category) === superCategory),

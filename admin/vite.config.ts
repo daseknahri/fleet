@@ -53,8 +53,12 @@ export default ({ mode }: { mode: string }) => {
       hmr: {
         protocol: 'ws',
         host: process.env.VITE_HMR_HOST || 'localhost',
-        port: Number.parseInt(process.env.VITE_HMR_PORT || '3001', 10),
-        clientPort: Number.parseInt(process.env.VITE_HMR_CLIENT_PORT || '3001', 10),
+        // Default to the server port: a stack on VITE_PORT=3301
+        // otherwise dials ws://localhost:3001 and HMR never opens
+        // (console WebSocket errors, 28 Dec 2026). Explicit
+        // VITE_HMR_PORT / VITE_HMR_CLIENT_PORT still win (docker).
+        port: Number.parseInt(process.env.VITE_HMR_PORT || process.env.VITE_PORT || '3001', 10),
+        clientPort: Number.parseInt(process.env.VITE_HMR_CLIENT_PORT || process.env.VITE_PORT || '3001', 10),
       },
     },
     build: {

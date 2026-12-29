@@ -280,7 +280,9 @@ const AddExpenseWizard = ({
   // The one Type list, narrowed to this kind's group so storage
   // stays coherent (a Paper type can never land under Others).
   const pickerCategories = useMemo(() => categories.filter((row) => (
-    row.systemKey !== bookcarsTypes.MaintenanceExpenseType.Oil
+    // Oil is recurrent WORK, never a new expense type - but a row
+    // already carrying it (legacy / prefill) must still render.
+    (row.systemKey !== bookcarsTypes.MaintenanceExpenseType.Oil || row._id === categoryId)
     && (superCategoryOfCategory(row) === superCategoryOfKind(kind) || row._id === categoryId)
   )), [categories, kind, categoryId])
 
@@ -708,7 +710,9 @@ const AddExpenseWizard = ({
 
       <AddMaintenanceTypeDialog
         open={addTypeOpen}
-        categories={categories}
+        categories={categories.filter((row) => (
+          row.systemKey !== bookcarsTypes.MaintenanceExpenseType.Oil
+        ))}
         systemLabel={systemLabel}
         supplier={supplier || undefined}
         defaultSuperCategory={superCategoryOfKind(kind)}

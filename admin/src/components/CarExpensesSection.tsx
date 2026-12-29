@@ -305,8 +305,10 @@ return
       && superCategoryOfCategory(category) === form.superCategory)
     .map((category) => category.systemKey as bookcarsTypes.MaintenanceExpenseType)
   const pickerCategories = categories.filter((category) => (
+    // Oil = recurrent work, not a new expense type; a legacy row
+    // already carrying it still renders (no MUI out-of-range).
     category.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil
-      ? false
+      ? category._id === form.category
       : superCategoryOfCategory(category) === form.superCategory
         || category._id === form.category
   ))
@@ -507,7 +509,9 @@ return
 
       <AddMaintenanceTypeDialog
         open={addTypeOpen}
-        categories={categories}
+        categories={categories.filter((category) => (
+          category.systemKey !== bookcarsTypes.MaintenanceExpenseType.Oil
+        ))}
         systemLabel={systemLabel}
         supplier={supplier}
         defaultSuperCategory={form.superCategory}
