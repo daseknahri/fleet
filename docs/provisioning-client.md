@@ -17,12 +17,23 @@ node scripts/provision-client.mjs \
   --prefix A2
 ```
 
-Writes `provision-agency2/coolify-env.txt` (every env var, fresh
-JWT/cookie/mongo secrets, TODO placeholders for SMTP/Stripe values
-only the user can supply) and `checklist.md` (DNS → Coolify → seed →
+Writes `provision-agency2/coolify-env.txt` (every env var the stack
+consumes - parity with `docker-compose.prod.yml` + the frontend
+Dockerfile is pinned by test - a fresh mongo password, and TODO
+placeholders only for brand identity / deploy commit) and
+`checklist.md` (DNS → SMTP decision → Coolify + first deploy → seed →
 backup/drill → money-path smoke → go-live pre-flight, with this
 client's values filled in). The script refuses to overwrite an
-existing folder and never prints secrets.
+existing folder, rejects unknown/duplicate flags and line-break
+(env-injection) values, and never prints secrets.
+
+Mail ships bootable as written: empty `BC_SMTP_*` +
+`BC_SMTP_MODE=catcher` + `MAIL_CATCHER_ACK=true` engages compose's
+internal mailpit fallback, so production boots with
+`/health` `mail.state=catcher` (reset/activation mail delivered to
+nobody). Real SMTP is checklist step 2, BEFORE the first deploy:
+fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
+`MAIL_CATCHER_ACK` line (never set it to `false`).
 
 ## What varies per client (all env, no code)
 
@@ -32,8 +43,12 @@ existing folder and never prints secrets.
 | Storefront identity (name, taglines, address, phone/WhatsApp, email, socials, logo, banner) | `VITE_BC_BRAND_*` (build args, written by the provision script; production build fails loud while a required one is missing/TODO) |
 | Document numbers | `BC_DOCUMENT_PREFIX` (new documents only) |
 | Hosts | `BC_API_HOST`, `BC_ADMIN_HOST`, `BC_FRONTEND_HOST`, `VITE_BC_API_HOST` (build arg) |
-| Cookie scope | `BC_AUTH_COOKIE_DOMAIN` |
-| Secrets | `BC_JWT_SECRET`, `BC_COOKIE_SECRET`, `SERVICE_PASSWORD_MONGO` (generated per client) |
+| Cookie scope | `BC_AUTH_COOKIE_DOMAIN` - registrable domain derived public-suffix-aware (`agency.example.co.ma` → `example.co.ma`, never `co.ma`); override with `--cookie-domain` |
+| Secrets | `SERVICE_PASSWORD_MONGO` generated per client in the pack; JWT/cookie come from Coolify magic vars `SERVICE_BASE64_64_JWT` / `SERVICE_BASE64_64_COOKIE` wired in compose - never set `BC_JWT_SECRET`/`BC_COOKIE_SECRET` in Coolify env (compose ignores them, rotating them rotates nothing) |
+| Admin / contact inbox | `BC_ADMIN_EMAIL` (required, forwarded by compose), `BC_CONTACT_EMAIL` + `VITE_BC_CONTACT_EMAIL` (`--email`, defaulting to the admin inbox) |
+| Subscription / entity / legal | `BC_SUBSCRIPTION_*` (founding 149/0/ruled), `BC_PLATFORM_ENTITY_*`, `BC_PLATFORM_RIB`, `BC_LEGAL_REVIEWED` - all forwarded by compose, empty entity = non-fiscal invoices |
+| Locale defaults | `BC_BASE_CURRENCY`, `BC_DEFAULT_LANGUAGE`, `BC_TIMEZONE`, `BC_WHATSAPP_CLAIM_EXPIRY_DAYS` |
+| Backup truth | `BC_BACKUP_STAMP_FILE` (drill-verified stamp on the backend_logs volume) + `BC_BACKUP_LAST_AT` / `BC_BACKUP_MAX_AGE_HOURS` |
 | Deploy pin | `GIT_COMMIT` + `BC_GIT_COMMIT` = ga-deploy head, CI green first |
 
 ## Rules that do not change per client

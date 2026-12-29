@@ -18,7 +18,8 @@
  *     [--maps https://maps.app.goo.gl/...] [--youtube https://...] \
  *     [--facebook https://...] [--tagline-fr "..."] [--tagline-en "..."] \
  *     [--empty-fleet-fr "..."] [--empty-fleet-en "..."] \
- *     [--empty-fleet-ar "..."] [--empty-fleet-es "..."]
+ *     [--empty-fleet-ar "..."] [--empty-fleet-es "..."] \
+ *     [--twitter-description-fr "..."] [--cookie-domain example.co.ma]
  *
  * Storefront identity (VITE_BC_BRAND_*) is written in full: values not
  * supplied here become explicit TODO placeholders and the production
@@ -28,10 +29,19 @@
  * WhatsApp on every copy).
  *
  * Output folder (refuses to overwrite):
- *   coolify-env.txt   every env var the stack needs, with fresh
- *                     generated secrets (JWT/cookie/mongo) and
- *                     explicit TODO placeholders for the values only
- *                     the user/client can supply (SMTP, Stripe…).
+ *   coolify-env.txt   every env var the stack needs, with a fresh
+ *                     generated mongo password and explicit TODO
+ *                     placeholders for the values only the user/client
+ *                     can supply (brand identity, deploy commit).
+ *                     JWT/cookie secrets are NOT generated here: compose
+ *                     wires them from Coolify's SERVICE_BASE64_64_JWT /
+ *                     SERVICE_BASE64_64_COOKIE magic vars, so a value
+ *                     invented in this file would be dead text that
+ *                     rotates nothing (R24 gap-hunt #3). Mail ships as
+ *                     an acknowledged catcher (empty BC_SMTP_* +
+ *                     MAIL_CATCHER_ACK=true) so the pack boots as
+ *                     written; real SMTP is checklist step 2, BEFORE
+ *                     the first deploy (R24 gap-hunt #2).
  *                     Secrets are written to the file ONLY, never
  *                     printed to stdout.
  *   checklist.md      the same-day runbook steps with this client's
@@ -47,27 +57,123 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+export const KNOWN_FLAGS = [
+  'slug', 'brand', 'domain', 'admin-email', 'prefix', 'out',
+  'phone', 'whatsapp', 'email', 'address', 'city', 'logo', 'banner',
+  'maps', 'youtube', 'facebook', 'tagline-fr', 'tagline-en',
+  'empty-fleet-fr', 'empty-fleet-en', 'empty-fleet-ar', 'empty-fleet-es',
+  'twitter-description-fr', 'cookie-domain',
+]
+
+/**
+ * Strict flag parsing (R24 gap-hunt #11): an unknown/misspelled flag
+ * (--whatsap), a duplicate flag, a flag with no value, or a stray
+ * positional argument FAILS LOUD instead of silently producing a pack
+ * with TODOs where the operator thought they supplied a value.
+ */
 export const parseArgs = (argv) => {
   const args = {}
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i]
-    if (token.startsWith('--')) {
-      args[token.slice(2)] = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true'
+    if (!token.startsWith('--')) {
+      throw new Error(`unexpected argument "${token}" (expected --flag value pairs)`)
     }
+    const name = token.slice(2)
+    if (!KNOWN_FLAGS.includes(name)) {
+      throw new Error(`unknown flag --${name} (known flags: ${KNOWN_FLAGS.map((f) => `--${f}`).join(' ')})`)
+    }
+    if (Object.prototype.hasOwnProperty.call(args, name)) {
+      throw new Error(`duplicate flag --${name} (supply it once)`)
+    }
+    const value = argv[i + 1]
+    if (value === undefined || value.startsWith('--')) {
+      throw new Error(`flag --${name} needs a value`)
+    }
+    args[name] = value
+    i += 1
   }
   return args
 }
 
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
+
+/** Hostname with real labels: rejects a..com, -.com, -x.com, x-.com. */
+export const isValidDomain = (domain) => {
+  const host = String(domain || '').trim().toLowerCase()
+  if (host.length < 4 || host.length > 253 || host.endsWith('.')) return false
+  const labels = host.split('.')
+  if (labels.length < 2) return false
+  if (!/^[a-z]{2,}$/.test(labels[labels.length - 1])) return false
+  return labels.every((label) => DOMAIN_LABEL.test(label))
+}
+
+/**
+ * Public-suffix second levels (co.ma, com.ma, co.uk, com.au, ...):
+ * a two-label "domain" like co.ma is a public suffix, never a cookie
+ * domain (browsers reject it, or it would be shared by every .co.ma
+ * tenant). The registrable domain under one carries three labels.
+ */
+const PUBLIC_SUFFIX_SECOND_LEVELS = ['co', 'com', 'net', 'org', 'gov', 'ac', 'edu', 'sch', 'mil', 'nom', 'info']
+
+export const isPublicSuffix = (host) => {
+  const labels = String(host || '').trim().toLowerCase().split('.')
+  return labels.length === 2
+    && labels[1].length === 2
+    && PUBLIC_SUFFIX_SECOND_LEVELS.includes(labels[0])
+}
+
+/**
+ * Cookie domain for a storefront host: the registrable domain, so
+ * api./admin./storefront share the auth cookie without leaking it to
+ * a public suffix. agency.example.co.ma -> example.co.ma (never
+ * co.ma); agency.example.com -> example.com; example.co.ma stays
+ * example.co.ma.
+ */
+export const cookieDomainForDomain = (domain) => {
+  const labels = String(domain || '').trim().toLowerCase().split('.')
+  if (labels.length <= 2) return labels.join('.')
+  const lastTwo = labels.slice(-2).join('.')
+  return isPublicSuffix(lastTwo) ? labels.slice(-3).join('.') : lastTwo
+}
+
 export const validateProvisionArgs = (args) => {
   const errors = []
+  for (const key of Object.keys(args)) {
+    if (!KNOWN_FLAGS.includes(key)) {
+      errors.push(`unknown flag --${key} (known flags: ${KNOWN_FLAGS.map((f) => `--${f}`).join(' ')})`)
+    }
+  }
+  // Env-file injection guard (R24 gap-hunt #11): every value lands on
+  // its own KEY=value line in coolify-env.txt, which the operator
+  // pastes into Coolify. A CR/LF/NUL in a client-supplied string
+  // would inject arbitrary extra env vars; a leading # would comment
+  // the value out in dotenv-style parsers. Reject, never sanitise
+  // silently into a different identity than the client supplied.
+  for (const [key, value] of Object.entries(args)) {
+    const text = String(value ?? '')
+    if (/[\r\n\0]/.test(text)) {
+      errors.push(`--${key} must not contain line breaks (env-file injection guard)`)
+    } else if (text.trim().startsWith('#')) {
+      errors.push(`--${key} must not start with # (env-file injection guard)`)
+    }
+  }
   if (!args.slug || !/^[a-z0-9][a-z0-9-]{1,30}$/.test(args.slug)) {
     errors.push('--slug is required (lowercase letters, digits, dashes; 2-31 chars)')
   }
   if (!args.brand || args.brand.trim().length < 2) {
     errors.push('--brand is required (the agency/platform name shown to customers)')
   }
-  if (!args.domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(args.domain)) {
-    errors.push('--domain is required (storefront host, e.g. agency2.example.com)')
+  if (!args.domain || !isValidDomain(args.domain)) {
+    errors.push('--domain is required (storefront host, e.g. agency2.example.com; real labels only, no a..com / -.com)')
+  }
+  if (args['cookie-domain']) {
+    const cookieDomain = String(args['cookie-domain']).trim().toLowerCase()
+    const domain = String(args.domain || '').trim().toLowerCase()
+    if (!isValidDomain(cookieDomain) || isPublicSuffix(cookieDomain)) {
+      errors.push('--cookie-domain must be a registrable domain, never a public suffix like co.ma')
+    } else if (domain && domain !== cookieDomain && !domain.endsWith(`.${cookieDomain}`)) {
+      errors.push('--cookie-domain must be the storefront domain or a parent of it')
+    }
   }
   if (!args['admin-email'] || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(args['admin-email'])) {
     errors.push('--admin-email is required (platform admin / contact inbox)')
@@ -121,7 +227,7 @@ export const buildProvisionFiles = (args, secrets = {}) => {
   const apiHost = `https://api.${domain}`
   const adminHost = `https://admin.${domain}`
   const frontendHost = `https://${domain}`
-  const cookieDomain = domain.split('.').slice(-2).join('.')
+  const cookieDomain = (args['cookie-domain'] || cookieDomainForDomain(domain)).trim().toLowerCase()
   const brandDigits = (v) => String(v || '').replace(/\D/g, '')
   const phoneDisplay = (args.phone || '').trim()
   const whatsappDigits = brandDigits(args.whatsapp || args.phone)
@@ -138,9 +244,15 @@ export const buildProvisionFiles = (args, secrets = {}) => {
   const emptyFleetEn = (args['empty-fleet-en'] || `Our vehicles are coming soon${city ? ` to ${city}` : ''}. Message us on WhatsApp for availability and rates.`).trim()
   const emptyFleetAr = (args['empty-fleet-ar'] || `سياراتنا قادمة قريبًا${city ? ` إلى ${city}` : ''}. تواصل معنا عبر WhatsApp لمعرفة التوفر والأسعار.`).trim()
   const emptyFleetEs = (args['empty-fleet-es'] || `Nuestros vehículos llegan pronto${city ? ` a ${city}` : ''}. Escríbanos por WhatsApp para disponibilidad y tarifas.`).trim()
-  const jwtSecret = secrets.jwtSecret || secret()
-  const cookieSecret = secrets.cookieSecret || secret()
+  // Only the mongo password is generated here. JWT/cookie secrets
+  // come from Coolify magic vars (SERVICE_BASE64_64_JWT/COOKIE) via
+  // compose; generating BC_JWT_SECRET/BC_COOKIE_SECRET lines here
+  // produced dead text whose "rotation" rotated nothing (R24 #3).
+  // A legacy secrets.jwtSecret/cookieSecret argument is ignored.
   const mongoPassword = secrets.mongoPassword || secret()
+  const descriptionFr = `${brand} \u2014 ${taglineFr}.`
+  const twitterDescriptionFr = (args['twitter-description-fr'] || descriptionFr).trim()
+  const whatsappFromPhone = !args.whatsapp && Boolean(args.phone)
 
   const env = [
     `# Coolify env for client "${slug}" (${brand}) — generated by scripts/provision-client.mjs`,
@@ -159,8 +271,8 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     `BC_FRONTEND_HOST=${frontendHost}`,
     `BC_AUTH_COOKIE_DOMAIN=${cookieDomain}`,
     `BC_ADMIN_EMAIL=${adminEmail}`,
-    `BC_CONTACT_EMAIL=${adminEmail}`,
-    `VITE_BC_CONTACT_EMAIL=${adminEmail}`,
+    `BC_CONTACT_EMAIL=${brandEmail}`,
+    `VITE_BC_CONTACT_EMAIL=${brandEmail}`,
     '',
     '# --- storefront brand identity (VITE_BC_BRAND_*, build-time) ---',
     '# EVERY required value must be this agency\'s own before deploy:',
@@ -171,7 +283,8 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     `VITE_BC_BRAND_NAME=${brand}`,
     `VITE_BC_BRAND_TAGLINE_FR=${taglineFr}`,
     `VITE_BC_BRAND_TAGLINE_EN=${taglineEn}`,
-    `VITE_BC_BRAND_DESCRIPTION_FR=${brand} \u2014 ${taglineFr}.`,
+    `VITE_BC_BRAND_DESCRIPTION_FR=${descriptionFr}`,
+    `VITE_BC_BRAND_TWITTER_DESCRIPTION_FR=${twitterDescriptionFr}`,
     `VITE_BC_BRAND_ADDRESS=${(args.address || 'TODO-agency-address').trim()}`,
     `VITE_BC_BRAND_CITY=${city || 'TODO-agency-city'}`,
     `VITE_BC_BRAND_PHONE_DISPLAY=${phoneDisplay || 'TODO-agency-phone'}`,
@@ -191,9 +304,13 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     `VITE_BC_BRAND_EMPTY_FLEET_AR=${emptyFleetAr}`,
     `VITE_BC_BRAND_EMPTY_FLEET_ES=${emptyFleetEs}`,
     '',
-    '# --- generated secrets (unique to this client, never reuse) ---',
-    `BC_JWT_SECRET=${jwtSecret}`,
-    `BC_COOKIE_SECRET=${cookieSecret}`,
+    '# --- generated secret (unique to this client, never reuse) ---',
+    '# JWT/cookie secrets are NOT in this file on purpose: compose wires',
+    '# BC_JWT_SECRET/BC_COOKIE_SECRET from Coolify magic vars',
+    '# SERVICE_BASE64_64_JWT / SERVICE_BASE64_64_COOKIE, which Coolify',
+    '# generates for this app. Do not add BC_JWT_SECRET/BC_COOKIE_SECRET',
+    '# lines here (compose would ignore them); rotate by regenerating',
+    '# the magic vars in Coolify + redeploy (sessions are invalidated).',
     `SERVICE_PASSWORD_MONGO=${mongoPassword}`,
     '',
     '# --- deploy commit (set to the ga-deploy head before each redeploy) ---',
@@ -207,14 +324,24 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     '# TODO when enabling: BC_STRIPE_SECRET_KEY, BC_STRIPE_WEBHOOK_SECRET,',
     '# BC_PAYPAL_CLIENT_ID/SECRET, BC_RECAPTCHA_SECRET (user supplies, in Coolify only)',
     '',
-    '# --- email: catcher until real SMTP (reset/activation reach nobody before) ---',
-    '# TODO replace every TODO- value below with the real SMTP account',
-    '# (user supplies in Coolify only), then set BC_SMTP_MODE=real.',
-    'BC_SMTP_HOST=TODO-smtp-host',
-    'BC_SMTP_PORT=587',
-    'BC_SMTP_USER=TODO-smtp-user',
-    'BC_SMTP_PASS=TODO-smtp-pass',
-    `BC_SMTP_FROM=no-reply@${domain}`,
+    '# --- email: acknowledged catcher until real SMTP (boots as written) ---',
+    '# Empty BC_SMTP_* + MAIL_CATCHER_ACK=true is the compose contract:',
+    '# compose substitutes the internal mailpit catcher and production',
+    '# boots with /health mail.state=catcher. Reset/activation mail is',
+    '# captured on-host and reaches NOBODY in this state. Checklist',
+    '# step 2 (BEFORE first deploy): either fill every BC_SMTP_* below',
+    '# with the real account (user supplies in Coolify only), set',
+    '# BC_SMTP_MODE=real and DELETE the MAIL_CATCHER_ACK line (never set',
+    '# it to false), or explicitly keep the catcher and hide signup.',
+    '# Never leave a TODO- host here: a non-empty host blocks the',
+    '# mailpit fallback and production refuses to boot (R24 #2).',
+    'BC_SMTP_HOST=',
+    'BC_SMTP_PORT=',
+    'BC_SMTP_USER=',
+    'BC_SMTP_PASS=',
+    'BC_SMTP_FROM=',
+    'BC_SMTP_MODE=catcher',
+    'MAIL_CATCHER_ACK=true',
     '',
     '# --- business defaults ---',
     'BC_BASE_CURRENCY=MAD',
@@ -232,6 +359,7 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     'BC_SUBSCRIPTION_GRACE_DAYS=14',
     'BC_SUBSCRIPTION_ENFORCEMENT=warn',
     'BC_SUBSCRIPTION_PRICE_RULED=true',
+    'BC_SUBSCRIPTION_CURRENCY=MAD',
     '# TODO invoicing entity (real values only, never invented; empty',
     '# until the entity exists, SaaS invoices stay non-fiscal records):',
     'BC_PLATFORM_ENTITY_NAME=',
@@ -244,54 +372,78 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     'BC_PLATFORM_ACCOUNT_HOLDER=',
     'BC_PLATFORM_BANK_NAME=',
     'BC_PLATFORM_RIB=',
+    '# Backup truth for /health: the backup job writes the ISO stamp of',
+    '# the last verified restore drill to BC_BACKUP_STAMP_FILE (on the',
+    '# backend_logs volume, not the public CDN volume) so /health flips',
+    '# to backup.state=ok with no redeploy; BC_BACKUP_LAST_AT is the',
+    '# manual alternative (needs a redeploy to change).',
     'BC_BACKUP_LAST_AT=',
-    '# BC_SMTP_MODE=catcher until real SMTP, then real. BC_LEGAL_REVIEWED after legal review.',
-    'BC_SMTP_MODE=catcher',
+    'BC_BACKUP_STAMP_FILE=/bookcars/backend/logs/backup-last-at.txt',
+    'BC_BACKUP_MAX_AGE_HOURS=36',
+    '# BC_LEGAL_REVIEWED=true only after legal review of the client terms.',
     'BC_LEGAL_REVIEWED=false',
     '',
   ].join('\n')
 
   const checklist = [
-    `# Provisioning checklist — ${brand} (${slug})`,
+    `# Provisioning checklist \u2014 ${brand} (${slug})`,
     '',
     'Target: same day. Owner: agent, except the steps marked USER.',
+    'Order matters: SMTP (step 2) and brand identity (step 3) are',
+    'settled BEFORE the first deploy (step 3) \u2014 the pack boots as',
+    'written in acknowledged-catcher mode, but reset/activation mail',
+    'reaches nobody until real SMTP replaces the catcher.',
     '',
     '## 1. DNS (USER or registrar access)',
     `- [ ] A/AAAA or CNAME for \`${domain}\`, \`api.${domain}\`, \`admin.${domain}\` -> the VPS`,
     '- [ ] Wait for propagation before first deploy (TLS issuance needs it)',
     '',
-    '## 2. Coolify application',
+    '## 2. SMTP decision BEFORE deploy (USER supplies the account)',
+    '- [ ] Preferred: real SMTP ready \u2014 in Coolify env fill BC_SMTP_HOST/PORT/USER/PASS/FROM (deliverable From on this domain), set BC_SMTP_MODE=real and DELETE the MAIL_CATCHER_ACK line (never set it to false: any non-empty value unlocks catcher defaults, then boot refuses)',
+    '- [ ] Or explicitly keep the acknowledged catcher for first boot (empty BC_SMTP_* + BC_SMTP_MODE=catcher + MAIL_CATCHER_ACK=true as generated): stack boots, /health mail.state=catcher, password-reset/activation mail is captured on-host and delivered to NOBODY \u2014 signup stays hidden until real SMTP lands',
+    '- [ ] Never paste a TODO- SMTP host: a non-empty placeholder blocks the mailpit fallback and production refuses to boot',
+    '',
+    '## 3. Coolify application + first deploy',
     '- [ ] New application from the fleet repo, branch `ga-deploy`, compose `docker-compose.prod.yml`',
     `- [ ] Domains: frontend \`${frontendHost}\`, admin \`${adminHost}\`, api \`${apiHost}\``,
-    '- [ ] Paste `coolify-env.txt` into Production env; set GIT_COMMIT/BC_GIT_COMMIT to the ga-deploy head',
+    '- [ ] Paste `coolify-env.txt` into Production env; set GIT_COMMIT/BC_GIT_COMMIT to the ga-deploy head (replace the TODO placeholder)',
+    '- [ ] Apply the step-2 SMTP decision to the pasted env before deploying',
+    '- [ ] Fill EVERY `VITE_BC_BRAND_*` value (all 23, incl. EMPTY_FLEET_AR/ES and TWITTER_DESCRIPTION_FR) with THIS agency identity, no TODO/empty left, and ship its logo/banner files; the production build fails loud until then \u2014 that is the guard, do not bypass it. Socials/OG the agency truly lacks: record the exception, deploy-verify brand23 will flag them',
+    '- [ ] Verify by NAME only (never print values) that Coolify generated SERVICE_BASE64_64_JWT, SERVICE_BASE64_64_COOKIE and SERVICE_PASSWORD_MONGO for this app; JWT/cookie secrets live there, not in coolify-env.txt',
+    `- [ ] Verify BC_ADMIN_EMAIL is this client's admin inbox and BC_CONTACT_EMAIL the public contact inbox; BC_AUTH_COOKIE_DOMAIN is \`${cookieDomain}\` (registrable domain, never a public suffix like co.ma)`,
     '- [ ] Confirm hosted CI is green on ga-deploy for that commit (R30 gate) before deploying',
     '- [ ] Deploy ONCE on a green-green host gate; verify `/health` commit + storefront/admin 200',
+    '- [ ] Run deploy-verify against the backend (health mail/backup/indexes/commit + env brand23/price-ruled/SMTP-or-ack/backup-stamp assertions); add --allow-catcher-ack ONLY if step 2 explicitly kept the catcher',
     '',
-    '## 3. Seed the agency (no TEST data on a paying client)',
-    '- [ ] Fill EVERY `VITE_BC_BRAND_*` value in Coolify env with THIS agency identity (no TODO left) and ship its logo/banner files; the production build fails loud until then - that is the guard, do not bypass it',
+    '## 4. Seed the agency (no TEST data on a paying client)',
     '- [ ] Create the supplier/agency account with the real agency name (never the seed name); a new agency is created HIDDEN from the public storefront by default',
     '- [ ] Publish only when setup + go-live checklist pass: admin supplier form, "Published on the public website" toggle ON (same toggle hides it again, reversible)',
     '- [ ] Each car starts unlisted too: turn on "Listed in search results" per car when its photos/price/papers are ready',
     '- [ ] Real WhatsApp number + RIB, fiscal identity (ICE/RC/IF/patente), insurance list the agency actually sells',
+    ...(whatsappFromPhone
+      ? ['- [ ] WARNING: no --whatsapp was supplied, so the storefront WhatsApp link reuses the phone number \u2014 verify that number is WhatsApp-capable (a landline makes a dead wa.me link) or replace VITE_BC_BRAND_WHATSAPP_HREF']
+      : []),
     '- [ ] Locations, fleet, prices, deposit rule; staff accounts with roles (money-confirm: Manager+Accountant)',
     '- [ ] Typed login test as owner + one staff role, fresh browser, phone width',
     '',
-    '## 4. Backups + monitoring',
+    '## 5. Backups + monitoring',
     '- [ ] Daily backup job for THIS stack (mongo + cdn + logs), off-host copy, hash verified',
     '- [ ] One restore drill into a throwaway database before go-live',
+    '- [ ] Backup job writes the drill-verified ISO stamp to BC_BACKUP_STAMP_FILE (/bookcars/backend/logs/backup-last-at.txt on the backend_logs volume) so /health backup.state=ok with no redeploy; until then /health honestly reports backup missing/stale',
     '- [ ] Coolify env exported to the dated off-host backup (env is part of the restore)',
     '',
-    '## 5. Smoke test (the money path, end to end)',
+    '## 6. Smoke test (the money path, end to end)',
     '- [ ] Public search -> booking (pay-later) -> staff notification received (in-app + email if SMTP live)',
     '- [ ] WhatsApp declaration -> staff notification + dashboard queue count -> confirm -> balance updates',
     '- [ ] Cash session open/close, invoice issue (prefix ' + prefix + '-), contract PDF',
     '- [ ] Reports: fleet occupancy + monthly value load with the seeded data',
     '',
-    '## 6. Go-live pre-flight',
+    '## 7. Go-live pre-flight',
     '- [ ] No TEST strings anywhere public; test supplier not listed',
-    '- [ ] Real SMTP live (BC_SMTP_* filled, BC_SMTP_MODE=real) or signup hidden until it is',
+    '- [ ] Real SMTP live (BC_SMTP_* filled, BC_SMTP_MODE=real, MAIL_CATCHER_ACK deleted) or signup hidden until it is; /health mail.state=ok before promising email',
     '- [ ] Real contact email in BC_CONTACT_EMAIL + VITE_BC_CONTACT_EMAIL (never .local/test; pre-flight blocks)',
-    '- [ ] Legal pages match the real cancellation/payment model',
+    '- [ ] Legal pages match the real cancellation/payment model; BC_LEGAL_REVIEWED=true only after that review',
+    '- [ ] Platform entity/RIB env (BC_PLATFORM_*) filled with real values or SaaS invoices stay non-fiscal records',
     '- [ ] Subscription terms + first invoice issued (manual collection is fine at first)',
     '- [ ] Admin Go-live page: zero blocking failures (TEST/WhatsApp/RIB/SMTP/contact-email/entity) or owner-signed exceptions',
     '- [ ] Admin Billing: licence record created (trial), enforcement stays warn until owner rules enforce',
@@ -302,16 +454,22 @@ export const buildProvisionFiles = (args, secrets = {}) => {
 }
 
 const main = () => {
-  const args = parseArgs(process.argv.slice(2))
+  let args
+  try {
+    args = parseArgs(process.argv.slice(2))
+  } catch (error) {
+    console.error(`error: ${error.message}`)
+    process.exit(2)
+  }
   const errors = validateProvisionArgs(args)
   if (errors.length > 0) {
     console.error(errors.map((e) => `error: ${e}`).join('\n'))
-    console.error('usage: node scripts/provision-client.mjs --slug <slug> --brand "<name>" --domain <host> --admin-email <email> [--prefix XX] [--out <dir>] [--phone "+212..."] [--whatsapp "+212..."] [--email <public email>] [--address "..."] [--city <city>] [--logo /logo.png] [--banner /banner.jpg] [--maps <https url>] [--youtube <https url>] [--facebook <https url>]')
+    console.error('usage: node scripts/provision-client.mjs --slug <slug> --brand "<name>" --domain <host> --admin-email <email> [--prefix XX] [--out <dir>] [--phone "+212..."] [--whatsapp "+212..."] [--email <public email>] [--address "..."] [--city <city>] [--logo /logo.png] [--banner /banner.jpg] [--maps <https url>] [--youtube <https url>] [--facebook <https url>] [--tagline-fr <text>] [--tagline-en <text>] [--empty-fleet-fr <text>] [--empty-fleet-en <text>] [--empty-fleet-ar <text>] [--empty-fleet-es <text>] [--twitter-description-fr <text>] [--cookie-domain <registrable domain>]')
     process.exit(2)
   }
   const outDir = args.out || join(process.cwd(), `provision-${args.slug}`)
   if (existsSync(outDir)) {
-    console.error(`error: output folder already exists: ${outDir} (refusing to overwrite generated secrets)`)
+    console.error(`error: output folder already exists: ${outDir} (refusing to overwrite the generated mongo password)`)
     process.exit(2)
   }
   const { env, checklist } = buildProvisionFiles(args)
@@ -319,7 +477,7 @@ const main = () => {
   writeFileSync(join(outDir, 'coolify-env.txt'), env, { mode: 0o600 })
   writeFileSync(join(outDir, 'checklist.md'), checklist)
   console.log(`provisioning pack written to ${outDir}`)
-  console.log('coolify-env.txt contains generated secrets — move it into Coolify, then delete the local copy.')
+  console.log('coolify-env.txt contains the generated mongo password \u2014 move it into Coolify, then delete the local copy.')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

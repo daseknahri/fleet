@@ -102,9 +102,16 @@ services:
     # supplies the same values through dotenv for any var Coolify env
     # does not set — including the mailpit SMTP placeholders, so prod
     # mail stays mailpit until real SMTP creds land in Coolify env.
-    # Still open (user-only): real BC_SMTP_* creds + BC_CONTACT_EMAIL in
-    # Coolify env; BC_CDN_* / BC_SMTP_FROM / BC_ADMIN_EMAIL move there too
-    # when the baked .env is cleaned up. Do NOT re-add env_file.
+    # R24 provision parity: every var scripts/provision-client.mjs
+    # emits is forwarded below (pinned by
+    # gaR24ProvisionComposeParity20261229.test.ts) - the whitelist
+    # previously dropped BC_ADMIN_EMAIL, subscription/platform/RIB,
+    # legal/currency/language/timezone and the backup stamp, so a
+    # client-#2 stack silently ran baked/empty values. Defaults below
+    # reproduce today's production/code defaults when Coolify env does
+    # not set a var, so forwarding them changes nothing for the
+    # current stack. Still baked-.env-only: BC_CDN_* and provider
+    # secrets. Do NOT re-add env_file.
     environment:
       NODE_ENV: production
       # R30 provisioning: hosts/brand are env-driven with today's
@@ -131,6 +138,44 @@ services:
       # one is set in Coolify env. Mail lands in the internal mailpit
       # catcher below - nothing leaves the host.
       BC_CONTACT_EMAIL: ${BC_CONTACT_EMAIL:-info@fleetrent.local}
+      # Required at boot. The legacy .local default reproduces the
+      # baked backend/.env.docker value for the current pilot stack
+      # ONLY (an empty forward would shadow the baked .env and refuse
+      # boot); the provision pack always emits the client's real
+      # BC_ADMIN_EMAIL, which wins here. Remove the default once the
+      # pilot's Coolify env sets BC_ADMIN_EMAIL explicitly.
+      BC_ADMIN_EMAIL: ${BC_ADMIN_EMAIL:-admin@fleetrent.local}
+      # Runtime commit wins; GIT_COMMIT (build arg) is the fallback so
+      # setting only GIT_COMMIT still reports the deploy commit.
+      BC_GIT_COMMIT: ${BC_GIT_COMMIT:-${GIT_COMMIT:-}}
+      # Business defaults (code defaults in env.config.ts).
+      BC_BASE_CURRENCY: ${BC_BASE_CURRENCY:-MAD}
+      BC_DEFAULT_LANGUAGE: ${BC_DEFAULT_LANGUAGE:-fr}
+      BC_TIMEZONE: ${BC_TIMEZONE:-Africa/Casablanca}
+      BC_WHATSAPP_CLAIM_EXPIRY_DAYS: ${BC_WHATSAPP_CLAIM_EXPIRY_DAYS:-7}
+      # Subscription cash ledger: founding terms ruled 19 Dec 2026
+      # (149 MAD/mo, setup waived, price ruled). Provision emits the
+      # same values; forwarding them makes a per-client change real.
+      BC_SUBSCRIPTION_MONTHLY_MAD: ${BC_SUBSCRIPTION_MONTHLY_MAD:-149}
+      BC_SUBSCRIPTION_SETUP_MAD: ${BC_SUBSCRIPTION_SETUP_MAD:-0}
+      BC_SUBSCRIPTION_CURRENCY: ${BC_SUBSCRIPTION_CURRENCY:-}
+      BC_SUBSCRIPTION_TRIAL_DAYS: ${BC_SUBSCRIPTION_TRIAL_DAYS:-30}
+      BC_SUBSCRIPTION_GRACE_DAYS: ${BC_SUBSCRIPTION_GRACE_DAYS:-14}
+      BC_SUBSCRIPTION_ENFORCEMENT: ${BC_SUBSCRIPTION_ENFORCEMENT:-warn}
+      BC_SUBSCRIPTION_PRICE_RULED: ${BC_SUBSCRIPTION_PRICE_RULED:-true}
+      # Invoicing entity / RIB: empty until the real entity exists
+      # (never invented); SaaS invoices stay non-fiscal while empty.
+      BC_PLATFORM_ENTITY_NAME: ${BC_PLATFORM_ENTITY_NAME:-}
+      BC_PLATFORM_ENTITY_ICE: ${BC_PLATFORM_ENTITY_ICE:-}
+      BC_PLATFORM_ENTITY_RC: ${BC_PLATFORM_ENTITY_RC:-}
+      BC_PLATFORM_ENTITY_IF: ${BC_PLATFORM_ENTITY_IF:-}
+      BC_PLATFORM_ENTITY_PATENTE: ${BC_PLATFORM_ENTITY_PATENTE:-}
+      BC_PLATFORM_ENTITY_ADDRESS: ${BC_PLATFORM_ENTITY_ADDRESS:-}
+      BC_PLATFORM_ENTITY_CITY: ${BC_PLATFORM_ENTITY_CITY:-}
+      BC_PLATFORM_ACCOUNT_HOLDER: ${BC_PLATFORM_ACCOUNT_HOLDER:-}
+      BC_PLATFORM_BANK_NAME: ${BC_PLATFORM_BANK_NAME:-}
+      BC_PLATFORM_RIB: ${BC_PLATFORM_RIB:-}
+      BC_LEGAL_REVIEWED: ${BC_LEGAL_REVIEWED:-false}
       # Round 6 mail fail-loud: NO silent catcher defaults. Either
       # real BC_SMTP_* vars are set in Coolify env, or the operator
       # explicitly sets MAIL_CATCHER_ACK=true, which alone unlocks
@@ -252,6 +297,8 @@ services:
         VITE_BC_BRAND_OG_IMAGE_SRC: ${VITE_BC_BRAND_OG_IMAGE_SRC:-}
         VITE_BC_BRAND_EMPTY_FLEET_FR: ${VITE_BC_BRAND_EMPTY_FLEET_FR:-}
         VITE_BC_BRAND_EMPTY_FLEET_EN: ${VITE_BC_BRAND_EMPTY_FLEET_EN:-}
+        VITE_BC_BRAND_EMPTY_FLEET_AR: ${VITE_BC_BRAND_EMPTY_FLEET_AR:-}
+        VITE_BC_BRAND_EMPTY_FLEET_ES: ${VITE_BC_BRAND_EMPTY_FLEET_ES:-}
     # R13-INF-05 — 512m / 0.5 CPU.
     mem_limit: 512m
     cpus: 0.5
