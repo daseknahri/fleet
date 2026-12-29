@@ -55,14 +55,19 @@ describe('financing types - what the app actually tracks', () => {
     expect(schedule.remainingAmount).toBe(153600)
   })
 
-  it('auto-debit assumes instalments paid on their date (no arrears)', () => {
-    const schedule = bookcarsHelper.financingSchedule(
-      { ...loan(bookcarsTypes.CarFinancingType.Credit), autoDebit: true },
-      at(2026, 6, 1),
-      0,
-    )
-    expect(schedule.overdueAmount).toBe(0)
-    expect(schedule.remainingAmount).toBe(153600 - 5 * 3200)
+  it('auto-debit is a payment method, not proof of payment: recorded 0 stays arrears, preview assumes paid', () => {
+    const autoDebit = { ...loan(bookcarsTypes.CarFinancingType.Credit), autoDebit: true }
+    // 26 Dec money audit: with recorded payments supplied (here 0)
+    // the recorded truth wins - Jan-May instalments are arrears
+    // until the owner records the debits.
+    const recorded = bookcarsHelper.financingSchedule(autoDebit, at(2026, 6, 1), 0)
+    expect(recorded.overdueAmount).toBe(5 * 3200)
+    expect(recorded.remainingAmount).toBe(153600)
+    // Only a preview with no recorded amount assumes past
+    // instalments were paid on their date.
+    const preview = bookcarsHelper.financingSchedule(autoDebit, at(2026, 6, 1))
+    expect(preview.overdueAmount).toBe(0)
+    expect(preview.remainingAmount).toBe(153600 - 5 * 3200)
   })
 
   it('incomplete loan fields fall back to the manual pair only', () => {

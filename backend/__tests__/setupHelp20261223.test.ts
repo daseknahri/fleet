@@ -138,14 +138,30 @@ describe('first-run setup help (23 Dec 2026)', () => {
     const hook = read('admin/src/hooks/useSetupProgress.ts')
     for (const call of [
       'SupplierService.getSupplier', 'BankDetailsService.getBankDetails',
-      'LocationService.getLocations', 'CarService.getCars', 'UserService.getUsers',
-      'AgencyMembershipService.list', 'CashService.listSessions',
-      'BookingService.getBookings', 'CommercialService.getPreflight',
+      // Locations/cars/clients/cash/bookings now come from one
+      // aggregate instead of five per-service list calls.
+      'ReportService.setupCandidates',
+      'AgencyMembershipService.list', 'CommercialService.getPreflight',
     ]) {
       expect(hook).toContain(call)
     }
+    // The aggregate must still feed every detection step.
+    for (const assigned of [
+      'snapshot.cars = candidates.cars',
+      'snapshot.clients = candidates.clients',
+      'snapshot.locations = candidates.locations',
+      'snapshot.cashSessions = candidates.hasCashSession',
+      'snapshot.bookings = candidates.hasCompletedBooking',
+    ]) {
+      expect(hook).toContain(assigned)
+    }
     expect(hook).toContain('AgencyPermission.ReadAgencyProfile')
-    expect(hook).toContain('AgencyPermission.ReadCash')
+    // Cash detection is now the aggregate's hasCashSession boolean
+    // behind the eligible-role gate (Owner/Manager/Accountant/
+    // Admin/Supplier), not a ReadCash-gated cash list call; the
+    // aggregate read itself fails soft to unknown.
+    expect(hook).toContain('bookcarsTypes.AgencyRole.Accountant')
+    expect(hook).toContain('orNull(() => ReportService.setupCandidates')
     expect(hook).not.toContain('helper.error')
   })
 

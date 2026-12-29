@@ -146,9 +146,14 @@ describe('financingSchedule — prepaid + monthly, recorded payments', () => {
     expect(schedule.overdueAmount).toBe(6000)
     expectDay(schedule.nextDueDate, 2025, 1, 15)
     expect(schedule.remainingAmount).toBe(6000)
-    // Auto-debit (or unknown recorded amount, car-form preview):
-    // past instalments are assumed paid on their date.
-    expect(bookcarsHelper.financingSchedule({ ...base, autoDebit: true }, at(2026, 12, 22), 0).finished).toBe(true)
+    // 26 Dec money audit: auto-debit is a payment method, not proof
+    // of payment. When recorded payments are supplied (here 0) the
+    // recorded truth wins and the arrears stand; only a preview
+    // with no recorded amount assumes past instalments were paid.
+    const autoDebitRecorded = bookcarsHelper.financingSchedule({ ...base, autoDebit: true }, at(2026, 12, 22), 0)
+    expect(autoDebitRecorded.finished).toBe(false)
+    expect(autoDebitRecorded.overdueAmount).toBe(6000)
+    expect(bookcarsHelper.financingSchedule({ ...base, autoDebit: true }, at(2026, 12, 22)).finished).toBe(true)
     expect(bookcarsHelper.financingSchedule(base, at(2026, 12, 22)).finished).toBe(true)
   })
 

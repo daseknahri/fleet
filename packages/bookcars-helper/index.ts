@@ -841,8 +841,10 @@ export const signatureInkMetrics = (strokes: SignaturePoint[][]): SignatureInkMe
  * expenses (backend-attached `financingPaidAmount`). Pass it whenever
  * it is known - including 0, which means "nothing recorded", so past
  * instalments read as arrears until the owner records them. Omit it
- * (car-form preview) or tick autoDebit and past instalments are
- * assumed paid on their date, the pre-arrears behaviour.
+ * (car-form preview) and past instalments are assumed paid on their
+ * date, the pre-arrears behaviour. autoDebit alone never assumes
+ * payment: it is a payment method, not proof of payment (26 Dec
+ * money audit), so a supplied recorded amount always wins.
  *
  * Edge cases: cash type never schedules (stale loan fields on a cash
  * car must not remind); zero/negative/NaN instalment or duration and

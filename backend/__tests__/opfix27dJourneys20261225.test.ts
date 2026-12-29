@@ -383,7 +383,11 @@ describe('OpFix27 D6 - extension vs the next booking', () => {
     expect(helper).toContain('deletedAt: null')
     expect(helper).toContain('lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] }')
     // Downtime throws before the booking-conflict leg can be excepted.
-    expect(helper.indexOf('MaintenanceWorkOrder.findOne')).toBeLessThan(helper.indexOf('if (options.allowOverlapException)'))
+    // (R10 made the exception condition multi-line; anchor on the
+    // excludedIds leg, the first allowOverlapException use after
+    // the downtime query.)
+    expect(helper.indexOf('const excludedIds = options.allowOverlapException')).toBeGreaterThan(0)
+    expect(helper.indexOf('MaintenanceWorkOrder.findOne')).toBeLessThan(helper.indexOf('const excludedIds = options.allowOverlapException'))
   })
 })
 
