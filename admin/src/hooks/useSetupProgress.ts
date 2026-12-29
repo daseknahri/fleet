@@ -4,13 +4,9 @@ import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import * as SupplierService from '@/services/SupplierService'
 import * as BankDetailsService from '@/services/BankDetailsService'
-import * as LocationService from '@/services/LocationService'
-import * as CarService from '@/services/CarService'
-import * as UserService from '@/services/UserService'
 import * as AgencyMembershipService from '@/services/AgencyMembershipService'
-import * as CashService from '@/services/CashService'
-import * as BookingService from '@/services/BookingService'
 import * as CommercialService from '@/services/CommercialService'
+import * as ReportService from '@/services/ReportService'
 import {
   computeSetupProgress, SetupProgress, SetupSnapshot,
 } from '@/utils/setupProgress'
@@ -23,19 +19,12 @@ import {
  * request it cannot read (no 403 console noise). Every source fails
  * soft to `null` = "unknown" in computeSetupProgress; nothing here
  * toasts or throws, so the dashboard banner can never break the
- * dashboard. Lists are sampled at 200 rows (dashboard samples
- * 1,000): one complete example inside the sample ticks the step.
+ * dashboard. R5 (gap-hunt #10): cars/clients/locations/cash/
+ * first-contract come from the uncapped server candidate scan
+ * (GET /api/dashboard/setup-candidates) — the old 200-row samples
+ * read a complete example beyond row 200 as todo. A failed scan
+ * leaves those steps unknown, never falsely missing.
  */
-
-const SAMPLE_SIZE = 200
-
-const rowsOf = <T, >(result: unknown): T[] | null => {
-  const first = Array.isArray(result) ? result[0] : null
-  const rows = first && typeof first === 'object'
-    ? (first as { resultData?: unknown }).resultData
-    : null
-  return Array.isArray(rows) ? rows as T[] : null
-}
 
 const orNull = async <T, >(load: () => Promise<T>): Promise<T | null> => {
   try {
@@ -151,34 +140,19 @@ export const useSetupProgress = (): SetupProgressState => {
           if (bank) { snapshot.bankIban = bank.iban || '' }
         }))
       }
-      if (can(AgencyPermission.ReadLocations)) {
-        add(orNull(() => LocationService.getLocations('', 1, SAMPLE_SIZE, supplierId || undefined))
-          .then((result) => {
-            const rows = rowsOf<bookcarsTypes.Location>(result)
-            snapshot.locationNames = rows ? rows.map((l) => l.name) : null
-            // Rich rows carry the localized values: the locations
-            // step requires a French + Arabic name (a location
-            // missing a language is invisible in that UI).
-            snapshot.locations = rows
-              ? rows.map((l) => ({ name: l.name, values: l.values }))
-              : null
+      if (supplierId) {
+        add(orNull(() => ReportService.setupCandidates(supplierId as string))
+          .then((candidates) => {
+            if (!candidates) return
+            snapshot.cars = candidates.cars as never
+            snapshot.clients = candidates.clients
+            snapshot.locations = candidates.locations
+            snapshot.locationNames = candidates.locations.map((l) => l.name)
+            snapshot.cashSessions = candidates.hasCashSession ? [{}] : []
+            snapshot.bookings = candidates.hasCompletedBooking
+              ? [{ lifecycle: 'completed' }]
+              : []
           }))
-      }
-      if (supplierId && can(AgencyPermission.ReadFleet)) {
-        add(orNull(() => CarService.getCars('', {
-          suppliers: [supplierId],
-          includeAlreadyBookedCars: true,
-          includeComingSoonCars: true,
-        }, 1, SAMPLE_SIZE)).then((result) => {
-          snapshot.cars = rowsOf<bookcarsTypes.Car>(result)
-        }))
-      }
-      if (can(AgencyPermission.ReadClients)) {
-        add(orNull(() => UserService.getUsers(
-          { user: userId, types: [bookcarsTypes.UserType.User] }, '', 1, SAMPLE_SIZE,
-        )).then((result) => {
-          snapshot.clients = rowsOf<bookcarsTypes.User>(result)
-        }))
       }
       if (supplierId && (isAdmin || isSupplier)) {
         add(orNull(() => AgencyMembershipService.list(supplierId as string)).then((rows) => {
@@ -188,21 +162,6 @@ export const useSetupProgress = (): SetupProgressState => {
         || role === bookcarsTypes.AgencyRole.Owner) {
         add(orNull(() => AgencyMembershipService.listCurrent()).then((rows) => {
           snapshot.memberships = rows
-        }))
-      }
-      if (can(AgencyPermission.ReadCash)) {
-        // Same scoping convention as Dashboard/CashJournal.
-        const scope = isAdmin ? undefined : (supplierId || undefined)
-        add(orNull(() => CashService.listSessions(scope)).then((rows) => {
-          snapshot.cashSessions = rows
-        }))
-      }
-      if (supplierId && can(AgencyPermission.ReadBookings)) {
-        add(orNull(() => BookingService.getBookings(
-          { suppliers: [supplierId], statuses: Object.values(bookcarsTypes.BookingStatus) },
-          1, SAMPLE_SIZE,
-        )).then((result) => {
-          snapshot.bookings = rowsOf<bookcarsTypes.Booking>(result)
         }))
       }
       // Go-live pre-flight: same audience as the nav entry.

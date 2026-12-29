@@ -36,8 +36,6 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import * as BookingService from '@/services/BookingService'
 import * as ApprovalService from '@/services/ApprovalService'
 import * as CarService from '@/services/CarService'
-import * as CashService from '@/services/CashService'
-import * as MaintenanceScheduleService from '@/services/MaintenanceScheduleService'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as RecurringObligationService from '@/services/RecurringObligationService'
 import * as ReportService from '@/services/ReportService'
@@ -96,6 +94,19 @@ import '@/assets/css/dashboard.css'
  *   from the caller's agency membership (agencySupplierId). The
  *   bookings/cars flattening for platform Admin is the pre-existing
  *   dashboard behaviour and is kept unchanged.
+ * - R5 dashboard truth (29 Dec 2026, gap-hunt #5/#8): money is
+ *   single-source server truth. Per-booking chips/queues consume the
+ *   getBookings read-model (outstandingBalance incl. APPROVED
+ *   charges, depositDue, cashToCollect, depositHeld — the shared
+ *   contractReceivable definition); there is NO client money formula
+ *   and NO fallback number: absent fields (masked role) render no
+ *   money claim. The full payments/cash/schedules list fetches are
+ *   gone: amounts/contracts/fleet/documents/credit/treasury all come
+ *   from GET /api/dashboard/summary (exact server aggregate, no row
+ *   cap). Roles without ReadPayments (Mechanic) see a role-denied
+ *   line on those cards instead of a recomputed figure. Bookings/
+ *   cars row lists stay paged at 1,000 with partial-data flags —
+ *   they feed row queues only, never a money total.
  */
 
 const PAGE_SIZE = 1000
@@ -107,13 +118,6 @@ interface ListBlock<T> {
   status: BlockStatus
   data: T[]
   partial: boolean
-}
-
-interface CashBlock {
-  status: BlockStatus
-  sessions: bookcarsTypes.CashSession[]
-  movements: Record<string, bookcarsTypes.CashMovement[]>
-  movementErrors: Record<string, boolean>
 }
 
 const emptyListBlock = <T, >(): ListBlock<T> => ({ status: 'loading', data: [], partial: false })
@@ -177,7 +181,6 @@ const getCustomerName = (booking: Booking) => {
   return strings.CLIENT_FALLBACK
 }
 
-const carLabel = (car: Car) => (car.licensePlate ? `${car.name} · ${car.licensePlate}` : car.name)
 
 type PeriodKind = 'all' | 'today' | 'month' | '7' | '14' | '28' | 'custom'
 
@@ -275,9 +278,6 @@ const Dashboard = () => {
 
   const [bookingsBlock, setBookingsBlock] = useState<ListBlock<Booking>>(emptyListBlock)
   const [carsBlock, setCarsBlock] = useState<ListBlock<Car>>(emptyListBlock)
-  const [paymentsBlock, setPaymentsBlock] = useState<ListBlock<bookcarsTypes.RentalPayment>>(emptyListBlock)
-  const [schedulesBlock, setSchedulesBlock] = useState<ListBlock<bookcarsTypes.MaintenanceSchedule>>(emptyListBlock)
-  const [cashBlock, setCashBlock] = useState<CashBlock>({ status: 'loading', sessions: [], movements: {}, movementErrors: {} })
   const [summaryBlock, setSummaryBlock] = useState<{ status: BlockStatus, data: bookcarsTypes.DashboardSummary | null }>({ status: 'loading', data: null })
   // F8 / W5 D2 — the overdue list is the F6 shared definition
   // (GET /api/rental-payments/overdue: outstanding includes APPROVED
@@ -328,66 +328,6 @@ const Dashboard = () => {
       setCarsBlock({ status: 'ready', data: rows, partial: rows.length >= PAGE_SIZE })
     } catch (error) {
       setCarsBlock((b) => ({ ...b, status: 'error' }))
-      helper.error(error)
-    }
-  }, [])
-
-  const loadPayments = useCallback(async () => {
-    if (widgetDenied(AgencyPermission.ReadPayments)) {
-      setPaymentsBlock({ status: 'ready', data: [], partial: false })
-      return
-    }
-    setPaymentsBlock((b) => ({ ...b, status: 'loading' }))
-    try {
-      const rows = await RentalPaymentService.list()
-      setPaymentsBlock({ status: 'ready', data: (Array.isArray(rows) ? rows : rows.rows) || [], partial: false })
-    } catch (error) {
-      setPaymentsBlock((b) => ({ ...b, status: 'error' }))
-      helper.error(error)
-    }
-  }, [])
-
-  const loadSchedules = useCallback(async () => {
-    if (widgetDenied(AgencyPermission.ReadExpenses) && widgetDenied(AgencyPermission.ReadFleet)) {
-      setSchedulesBlock({ status: 'ready', data: [], partial: false })
-      return
-    }
-    setSchedulesBlock((b) => ({ ...b, status: 'loading' }))
-    try {
-      const rows = await MaintenanceScheduleService.list()
-      setSchedulesBlock({ status: 'ready', data: rows || [], partial: false })
-    } catch (error) {
-      setSchedulesBlock((b) => ({ ...b, status: 'error' }))
-      helper.error(error)
-    }
-  }, [])
-
-  const loadCash = useCallback(async () => {
-    if (widgetDenied(AgencyPermission.ReadCash)) {
-      setCashBlock({ status: 'ready', sessions: [], movements: {}, movementErrors: {} })
-      return
-    }
-    setCashBlock((b) => ({ ...b, status: 'loading' }))
-    try {
-      // Backend agency scoping decides the supplier for agency users;
-      // platform Admin keeps its unscoped reporting view (no flattening
-      // list is built here). CashJournal uses the same convention.
-      const scope = isAdminRef.current ? undefined : (agencySupplierRef.current || undefined)
-      const sessions = await CashService.listSessions(scope)
-      const open = (sessions || []).filter((s) => s.status === bookcarsTypes.CashSessionStatus.Open)
-      const movements: Record<string, bookcarsTypes.CashMovement[]> = {}
-      const movementErrors: Record<string, boolean> = {}
-      await Promise.all(open.map(async (session) => {
-        if (!session._id) return
-        try {
-          movements[session._id] = await CashService.movements(session._id, scope)
-        } catch {
-          movementErrors[session._id] = true
-        }
-      }))
-      setCashBlock({ status: 'ready', sessions: sessions || [], movements, movementErrors })
-    } catch (error) {
-      setCashBlock((b) => ({ ...b, status: 'error' }))
       helper.error(error)
     }
   }, [])
@@ -521,9 +461,6 @@ const Dashboard = () => {
     if (!u) {
       setBookingsBlock((b) => ({ ...b, status: 'error' }))
       setCarsBlock((b) => ({ ...b, status: 'error' }))
-      setPaymentsBlock((b) => ({ ...b, status: 'error' }))
-      setSchedulesBlock((b) => ({ ...b, status: 'error' }))
-      setCashBlock((b) => ({ ...b, status: 'error' }))
       setOverdueBlock((b) => ({ ...b, status: 'error' }))
       setChargesBlock((b) => ({ ...b, status: 'error' }))
       return
@@ -535,9 +472,6 @@ const Dashboard = () => {
     // effect below fires them); owner/admin hold every permission.
     if (u.type !== bookcarsTypes.UserType.Staff || permissionsRef.current?.loaded) {
       permLoadsDoneRef.current = true
-      void loadPayments()
-      void loadSchedules()
-      void loadCash()
       void loadOverdue()
       void loadCharges()
     }
@@ -567,7 +501,7 @@ const Dashboard = () => {
       setCarsBlock((b) => ({ ...b, status: 'error' }))
       helper.error(error)
     }
-  }, [loadBookings, loadCars, loadPayments, loadSchedules, loadCash, loadOverdue, loadCharges, loadQueue])
+  }, [loadBookings, loadCars, loadOverdue, loadCharges, loadQueue])
 
   // F8 / W5 D6 — when the agency permissions land after the first
   // load and carry a supplier id different from the ids the first
@@ -594,9 +528,6 @@ const Dashboard = () => {
       return
     }
     permLoadsDoneRef.current = true
-    void loadPayments()
-    void loadSchedules()
-    void loadCash()
     void loadOverdue()
     void loadCharges()
     void loadQueue(supplierIdsRef.current)
@@ -653,51 +584,16 @@ const Dashboard = () => {
 
   // ---- derived data ----
   const now = Date.now()
-  const range = useMemo(() => periodRangeFor(period, customFrom, customTo), [period, customFrom, customTo])
 
-  // P0 2026-12-18 BookingMoney on the dashboard: rent + charge credits
-  // (cash-paid and deposit-kept) reduce the balance; deposit held is
-  // tracked separately so remaining = outstanding + depositDue.
-  const postedByPurpose = useMemo(() => {
-    const rent = new Map<string, number>()
-    const charge = new Map<string, number>()
-    const deposit = new Map<string, number>()
-    // B2 — Charge credits kept from the deposit, apart from
-    // ChargeCash: only the kept leg reduces the caution still held.
-    const depositKept = new Map<string, number>()
-    for (const payment of paymentsBlock.data) {
-      if (payment.status && payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) continue
-      const purpose = payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
-      const bookingId = typeof payment.booking === 'string' ? payment.booking : payment.booking?._id
-      if (!bookingId) continue
-      const signed = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(payment.amount || 0) : Number(payment.amount || 0)
-      const map = purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? deposit
-        : purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash ? charge : rent
-      map.set(bookingId, round2((map.get(bookingId) || 0) + signed))
-      if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
-        depositKept.set(bookingId, round2((depositKept.get(bookingId) || 0) + signed))
-      }
-    }
-    return { rent, charge, deposit, depositKept }
-  }, [paymentsBlock.data])
-  const postedRentByBooking = postedByPurpose.rent
-  const bookingMoneyRemaining = useCallback((booking: Booking) => {
-    const id = booking._id || ''
-    const outstanding = Math.max(0, rentalTotalOf(booking)
-      - (postedByPurpose.rent.get(id) || 0) - (postedByPurpose.charge.get(id) || 0))
-    // B2 — same deposit truth as the server derivation: after
-    // settlement the net Deposit leg equals the kept amount, so
-    // refundable - net would tell staff to collect the returned
-    // caution again. Settled/disposed/completed/cancelled owe no
-    // deposit; cash to collect is then the rent balance only.
-    const depositTerminal = Boolean(booking.depositSettlement || booking.depositDisposition)
-      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
-      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
-    const depositDue = depositTerminal
-      ? 0
-      : Math.max(0, Number(booking.financialSnapshot?.depositAmount || 0) - (postedByPurpose.deposit.get(id) || 0))
-    return { outstanding, depositDue, cashToCollect: round2(outstanding + depositDue) }
-  }, [postedByPurpose])
+  // R5 dashboard truth — per-booking money is the server read-model
+  // on each booking row (outstandingBalance / depositDue /
+  // cashToCollect / depositHeld, shared contractReceivable
+  // definition incl. APPROVED charges). No client formula, no
+  // weaker fallback: absent fields mean unknown/masked and render
+  // no money claim.
+  const serverCashToCollect = (booking: Booking): number | null => (
+    typeof booking.cashToCollect === 'number' ? booking.cashToCollect : null
+  )
 
   // F8 / W5 D2 — the overdue list is the F6 endpoint's rows (shared
   // definition, charges included, overdue per the shared due rule).
@@ -709,24 +605,6 @@ const Dashboard = () => {
   )
 
   const liveBookings = useMemo(() => bookingsBlock.data.filter((b) => !isExcluded(b)), [bookingsBlock.data])
-
-  const periodBookings = useMemo(() => {
-    if (!range) return liveBookings
-    return liveBookings.filter((b) => getBookingDate(b, 'from') <= range.end && getBookingDate(b, 'to') >= range.start)
-  }, [liveBookings, range])
-
-  const periodAmounts = useMemo(() => {
-    let total = 0
-    let collected = 0
-    let remaining = 0
-    for (const booking of periodBookings) {
-      const rentalTotal = rentalTotalOf(booking)
-      total = round2(total + rentalTotal)
-      collected = round2(collected + (postedRentByBooking.get(booking._id || '') || 0))
-      remaining = round2(remaining + bookingMoneyRemaining(booking).cashToCollect)
-    }
-    return { total, collected, remaining }
-  }, [periodBookings, postedRentByBooking, bookingMoneyRemaining])
 
   // F8 / W5 D2 — the summary aggregate serves Admin AND agency users;
   // only roles without ReadPayments (CounterAgent, Mechanic) keep the
@@ -767,95 +645,21 @@ const Dashboard = () => {
     [carsBlock.data, onRentCarIds],
   )
 
-  // Credit due (GA-PAR-08 financing, arrears 22 Dec 2026): omitted
-  // entirely when no car carries a loan (cash cars never queue).
-  // The schedule runs against recorded Loan payment expenses
-  // (financingPaidAmount from getCars; missing = 0 recorded), so a
-  // missed instalment stays in the queue as arrears - amount and
-  // days late - instead of rolling forward as if paid. Auto-debit
-  // cars are assumed paid on their date. Total = arrears + what
-  // falls due in the next 30 days, not one instalment per car.
-  const creditData = useMemo(() => {
-    const financed = carsBlock.data.filter(
-      (car) => !!car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash,
-    )
-    const horizon = endOfDay(addDays(new Date(), 30)).getTime()
-    const withSchedule = financed.map((car) => ({
-      car,
-      schedule: bookcarsHelper.financingSchedule(car.financing, new Date(), car.financingPaidAmount ?? 0),
-    }))
-    const due = withSchedule
-      .filter(({ schedule }) => schedule.nextDueDate && schedule.nextDueDate.getTime() <= horizon)
-      .sort((a, b) => a.schedule.nextDueDate!.getTime() - b.schedule.nextDueDate!.getTime())
-      .map(({ car, schedule }) => ({
-        ...car,
-        schedule,
-        financing: {
-          ...car.financing,
-          nextDueDate: schedule.nextDueDate,
-          remainingAmount: schedule.remainingAmount ?? car.financing?.remainingAmount,
-        },
-      }))
-    const total = round2(due.reduce((sum, car) => sum + (car.schedule.amountDueWithin30Days || 0), 0))
-    return { exists: financed.length > 0, due, total }
-  }, [carsBlock.data])
-
-  // Expiring documents: per car, PAR-08 fields win; a car with no document
-  // fields falls back to its maintenance schedules. Never both sources.
-  const documentsData = useMemo(() => {
-    const horizon = endOfDay(addDays(new Date(), 30)).getTime()
-    const todayStart = startOfDay(new Date()).getTime()
-    const carById = new Map<string, Car>()
-    carsBlock.data.forEach((car) => { if (car._id) carById.set(car._id, car) })
-    const hasDocFields = (car: Car) => !!(car.insuranceExpiryDate || car.technicalInspectionExpiryDate || car.vignetteExpiryDate)
-    const anyDocFields = carsBlock.data.some(hasDocFields)
-    type DocRow = { key: string, carLabel: string, docLabel: string, date: Date, expired: boolean, fromSchedule: boolean }
-    const rows: DocRow[] = []
-    for (const car of carsBlock.data) {
-      if (!hasDocFields(car)) continue
-      const fields: [string, Date | string | undefined][] = [
-        [strings.DOC_INSURANCE, car.insuranceExpiryDate as Date | string | undefined],
-        [strings.DOC_INSPECTION, car.technicalInspectionExpiryDate as Date | string | undefined],
-        [strings.DOC_VIGNETTE, car.vignetteExpiryDate as Date | string | undefined],
-      ]
-      for (const [label, value] of fields) {
-        if (!value) continue
-        const date = new Date(value)
-        if (date.getTime() <= horizon) {
-          rows.push({ key: `${car._id}-${label}`, carLabel: carLabel(car), docLabel: label, date, expired: date.getTime() < todayStart, fromSchedule: false })
-        }
-      }
-    }
-    let usesSchedules = false
-    if (schedulesBlock.status === 'ready') {
-      for (const schedule of schedulesBlock.data) {
-        const carId = typeof schedule.car === 'string' ? schedule.car : schedule.car?._id
-        const car = carId ? carById.get(carId) : undefined
-        // Cars with PAR-08 fields are field-sourced only. A schedule whose
-        // car is outside the fetched fleet is treated as field-less.
-        if (car && hasDocFields(car)) continue
-        if (schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) continue
-        // GAP-MAINT-P0-1 — a km-only schedule has no due date and does
-        // not belong in a date-sorted expiry list.
-        if (!schedule.nextDueDate) continue
-        const date = new Date(schedule.nextDueDate)
-        if (date.getTime() > horizon) continue
-        const scheduleCarLabel = car ? carLabel(car) : (typeof schedule.car === 'object' && schedule.car ? schedule.car.name : strings.CAR_FALLBACK)
-        rows.push({
-          key: `schedule-${schedule._id}`,
-          carLabel: scheduleCarLabel,
-          docLabel: `${strings.SCHEDULE_SOURCE} · ${schedule.title}`,
-          date,
-          expired: date.getTime() < todayStart,
-          fromSchedule: true,
-        })
-        usesSchedules = true
-      }
-    }
-    rows.sort((a, b) => Number(b.expired) - Number(a.expired) || a.date.getTime() - b.date.getTime())
-    const exists = carsBlock.status === 'ready' && (anyDocFields || schedulesBlock.status === 'ready')
-    return { exists, rows, usesSchedules, anyDocFields }
-  }, [carsBlock, schedulesBlock])
+  // R5 — credit-due and expiring-documents come from the summary
+  // aggregate (server scan of every financed car / document, exact
+  // totals, soonest rows). No cars/schedules list composition.
+  const creditData = summaryBlock.data?.credit || null
+  const documentsData = {
+    rows: summaryBlock.data?.documents || [],
+    usesSchedules: !!summaryBlock.data?.documentsUseSchedules,
+    total: summaryBlock.data?.documentsExpiring ?? 0,
+  }
+  const documentLabel = (row: bookcarsTypes.DashboardDocumentRow) => (
+    row.kind === 'insurance' ? strings.DOC_INSURANCE
+      : row.kind === 'inspection' ? strings.DOC_INSPECTION
+        : row.kind === 'vignette' ? strings.DOC_VIGNETTE
+          : `${strings.SCHEDULE_SOURCE} · ${row.scheduleTitle || ''}`
+  )
 
   const upcomingBookings = useMemo(() => liveBookings
     .filter((b) => !isCompleted(b) && b.lifecycle !== bookcarsTypes.ContractLifecycle.Active
@@ -896,9 +700,9 @@ const Dashboard = () => {
   }, [liveBookings])
 
   // R15 — LIFE-08 staff queue: payment deadlines passed or due
-  // today with rent still outstanding (posted-rent math, same
-  // definition as the departure chip; the overdue endpoint remains
-  // the money authority on Payments).
+  // today with cash still to collect (server read-model figure,
+  // same definition as the departure chip; absent = unknown and
+  // the row is not chased on a guessed number).
   const paymentDeadlines = useMemo(() => {
     const end = endOfDay(new Date()).getTime()
     // Opfix27 A - queue reads the effective due, so an old
@@ -910,12 +714,14 @@ const Dashboard = () => {
       .filter((b) => !isCompleted(b) && dueOf(b) && (dueOf(b) as Date).getTime() <= end)
       .map((booking) => ({
         booking,
-        remaining: bookingMoneyRemaining(booking).cashToCollect,
+        remaining: serverCashToCollect(booking),
         due: dueOf(booking) as Date,
       }))
-      .filter((row) => row.remaining > 0.005)
+      .filter((row): row is { booking: Booking, remaining: number, due: Date } => (
+        row.remaining !== null && row.remaining > 0.005
+      ))
       .sort((a, b) => a.due.getTime() - b.due.getTime())
-  }, [liveBookings, bookingMoneyRemaining])
+  }, [liveBookings])
 
   const latestBookings = useMemo(() => {
     const createdMs = (b: Booking) => {
@@ -928,98 +734,39 @@ const Dashboard = () => {
       .slice(0, 8)
   }, [liveBookings])
 
-  const openCashSessions = useMemo(() => cashBlock.sessions
-    .filter((s) => s.status === bookcarsTypes.CashSessionStatus.Open)
-    .sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime()), [cashBlock.sessions])
+  // R5 — treasury state is the summary cash block; closing checklist
+  // reads open-session presence from it (unknown while loading or
+  // for roles that cannot read the aggregate).
+  const cashSummary = summaryBlock.data?.cash || null
+  const cashSessionOpen = summaryMode && summaryBlock.status === 'ready' && cashSummary
+    ? cashSummary.accounts.some((account) => account.openExpected !== null)
+    : null
 
-  // F8 / W5 D5 — closed sessions: the last closed session per account
-  // and today's closed totals (counted balance at close). The
-  // sessions list itself is already unpaged (legacy full array), so
-  // no server change was needed for the closed side.
-  // Fullproc-D 2026-12-25 - Today queue + evening closing, derived
-  // only from blocks already loaded (no new endpoint, no invented
-  // figures): awaiting list, tomorrow preview, closing checklist.
-  // Unlinked payments are not loaded on the dashboard, so that item
-  // stays unknown (null) and points at the cash journal.
   const awaitingList = useMemo(
     () => (bookingsBlock.status === 'ready' ? awaitingConfirmation(liveBookings) : []),
     [bookingsBlock.status, liveBookings],
   )
   const tomorrowQueue = useMemo(() => buildTodayQueue(liveBookings), [liveBookings])
   const closingItems = useMemo(() => closingChecklist({
-    cashSessionOpen: cashBlock.status === 'ready' ? openCashSessions.length > 0 : null,
+    cashSessionOpen,
     unlinkedCount: null,
     receivablesToday: paymentDeadlines.length,
     tomorrowPickups: tomorrowQueue.tomorrowPickups.length,
-    // B2 — count cautions still refundable-held (net Deposit minus
-    // kept Charge credits), never a settled/disposed/completed one.
+    // B2/R5 — count cautions still refundable-held from the server
+    // depositHeld read-model (settled/disposed/completed hold 0).
     depositsHeldCount: liveBookings.filter((b) => !isCompleted(b)
-      && !b.depositSettlement && !b.depositDisposition
-      && b.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled
-      && ((postedByPurpose.deposit.get(b._id || '') || 0) - Math.max(0, postedByPurpose.depositKept.get(b._id || '') || 0)) > 0.005).length,
-  }), [cashBlock.status, openCashSessions, paymentDeadlines, tomorrowQueue, liveBookings, postedByPurpose])
+      && typeof b.depositHeld === 'number' && b.depositHeld > 0.005).length,
+  }), [cashSessionOpen, paymentDeadlines, tomorrowQueue, liveBookings])
   // UI compact 2026-12-26: summary count for the collapsed
   // evening-closing line. Unknown (null) is never counted as done.
   const closingDone = closingItems.filter((item) => item.done === true).length
-
-  const closedCashSessions = useMemo(() => cashBlock.sessions
-    .filter((s) => s.status === bookcarsTypes.CashSessionStatus.Closed)
-    .sort((a, b) => new Date(b.closedAt || b.openedAt).getTime() - new Date(a.closedAt || a.openedAt).getTime()), [cashBlock.sessions])
-
-  const closedTodayByAccount = useMemo(() => {
-    const todayStart = startOfDay(new Date()).getTime()
-    const todayEnd = endOfDay(new Date()).getTime()
-    const totals: Record<string, { total: number, count: number }> = {}
-    for (const session of closedCashSessions) {
-      const closedAt = session.closedAt ? new Date(session.closedAt).getTime() : NaN
-      if (Number.isNaN(closedAt) || closedAt < todayStart || closedAt > todayEnd) continue
-      const amount = Number(session.countedClosingBalance ?? session.expectedClosingBalance ?? 0)
-      const entry = totals[session.account] || { total: 0, count: 0 }
-      entry.total = round2(entry.total + amount)
-      entry.count += 1
-      totals[session.account] = entry
-    }
-    return totals
-  }, [closedCashSessions])
-
-  // F8 / W5 D5 — a movement load that failed renders a retry, not a
-  // bare `—`: re-fetch that one session's movements only.
-  const retryMovements = useCallback(async (sessionId: string) => {
-    const scope = isAdminRef.current ? undefined : (agencySupplierRef.current || undefined)
-    try {
-      const movements = await CashService.movements(sessionId, scope)
-      setCashBlock((b) => ({
-        ...b,
-        movements: { ...b.movements, [sessionId]: movements || [] },
-        movementErrors: { ...b.movementErrors, [sessionId]: false },
-      }))
-    } catch (error) {
-      setCashBlock((b) => ({ ...b, movementErrors: { ...b.movementErrors, [sessionId]: true } }))
-      helper.error(error)
-    }
-  }, [])
-
-  const treasuryExpected = useCallback((session: bookcarsTypes.CashSession): number | null => {
-    if (session.expectedClosingBalance !== undefined && session.expectedClosingBalance !== null) {
-      return Number(session.expectedClosingBalance)
-    }
-    if (!session._id || cashBlock.movementErrors[session._id]) return null
-    const movements = cashBlock.movements[session._id]
-    if (!movements) return null
-    const confirmed = movements.filter((m) => {
-      const status = (m as unknown as { status?: string }).status
-      return !status || status === 'confirmed'
-    })
-    const delta = confirmed.reduce((sum, m) => sum + (m.direction === bookcarsTypes.CashMovementDirection.In ? Number(m.amount || 0) : -Number(m.amount || 0)), 0)
-    return round2(Number(session.openingBalance || 0) + delta)
-  }, [cashBlock])
 
   // ---- widget existence (data-driven omission) ----
   const existingWidgets: Record<WidgetSection, string[]> = {
     kpi: DEFAULT_WIDGET_ORDER.kpi,
     attention: [
-      ...(carsBlock.status === 'ready' && !creditData.exists ? [] : ['credit']),
-      ...(carsBlock.status === 'ready' && !documentsData.exists ? [] : ['documents']),
+      ...(summaryMode && summaryBlock.status === 'ready' && creditData && !creditData.exists ? [] : ['credit']),
+      'documents',
       'upcoming',
       'active',
     ],
@@ -1070,16 +817,29 @@ const Dashboard = () => {
     const confirmed = booking.lifecycle !== bookcarsTypes.ContractLifecycle.Draft
       && booking.status !== bookcarsTypes.BookingStatus.Pending
       && booking.status !== bookcarsTypes.BookingStatus.Reserved
-    const money = bookingMoneyRemaining(booking)
-    // Ruling 21 Dec 2026 — rent unpaid at handover (deposit collected)
-    // is named as rent due with its amount in every queue, not folded
-    // into a generic unpaid total. rentOutstanding is the server
-    // read-model; the local money math is the fallback.
-    const rentDue = typeof booking.rentOutstanding === 'number' ? booking.rentOutstanding : money.outstanding
-    const paid = money.cashToCollect <= 0.005 || booking.status === bookcarsTypes.BookingStatus.PaidInFull
-    if (paid) return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${strings.PAID}`
-    if (rentDue > 0.005) return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', formatAmount(rentDue))}`
-    return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(money.cashToCollect))}`
+    const head = confirmed ? strings.CONFIRMED : strings.UNCONFIRMED
+    // R5 — server read-model only. Absent fields (masked role) make
+    // no money claim at all; there is no client fallback figure.
+    const cash = serverCashToCollect(booking)
+    const outstanding = typeof booking.outstandingBalance === 'number'
+      ? booking.outstandingBalance : null
+    const rentDue = typeof booking.rentOutstanding === 'number'
+      ? booking.rentOutstanding : null
+    if (booking.status === bookcarsTypes.BookingStatus.PaidInFull
+      || (cash !== null && cash <= 0.005)) {
+      return `${head} · ${strings.PAID}`
+    }
+    if (cash === null || outstanding === null) return head
+    // Ruling 21 Dec 2026 — rent unpaid at handover is named as rent
+    // due, but only when rent is the whole balance: unpaid approved
+    // charges/deposit must not hide behind the rent label, and a
+    // booking with unpaid damage never reads paid-in-full.
+    const depositDue = typeof booking.depositDue === 'number' ? booking.depositDue : 0
+    if (rentDue !== null && rentDue > 0.005
+      && outstanding - rentDue <= 0.005 && depositDue <= 0.005) {
+      return `${head} · ${commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', formatAmount(rentDue))}`
+    }
+    return `${head} · ${strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(cash))}`
   }
 
   const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string, tone?: 'danger' | 'warning') => {
@@ -1120,7 +880,10 @@ const Dashboard = () => {
             <Tooltip title={strings.AMOUNTS_TOOLTIP}>
               <Typography component="p" className="agency-dashboard__metric-value">{formatAmount(summaryBlock.data?.contractAmount || 0)}</Typography>
             </Tooltip>
-            <Typography className="agency-dashboard__metric-detail">{`${strings.COLLECTED}: ${formatAmount(summaryBlock.data?.collected || 0)}`}</Typography>
+            {/* R5: collectedTrue (rent + charge credits) so collected
+                + remaining = contractAmount, which includes approved
+                charges; rent-only `collected` broke that identity. */}
+            <Typography className="agency-dashboard__metric-detail">{`${strings.COLLECTED}: ${formatAmount(summaryBlock.data?.collectedTrue ?? summaryBlock.data?.collected ?? 0)}`}</Typography>
             {!!summaryBlock.data?.trashedCollected && (
               <Typography className="agency-dashboard__metric-detail">{strings.TRASHED_EXCLUDED.replace('{amount}', formatAmount(summaryBlock.data.trashedCollected))}</Typography>
             )}
@@ -1129,26 +892,9 @@ const Dashboard = () => {
               <Typography className="agency-dashboard__metric-detail">{`${strings.OVERDUE_TOTAL}: ${formatAmount(overdueBlock.data?.overdueTotal || 0)}`}</Typography>
             )}
           </>
-        )) : blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
-          <>
-            <Tooltip title={strings.AMOUNTS_TOOLTIP}>
-              <Typography component="p" className="agency-dashboard__metric-value">{formatAmount(periodAmounts.total)}</Typography>
-            </Tooltip>
-            {paymentsBlock.status === 'loading' ? <Typography className="agency-dashboard__metric-detail">…</Typography>
-              : paymentsBlock.status === 'error' ? (
-                <span className="agency-dashboard__inline-error">{strings.BLOCK_ERROR} <Button size="small" onClick={() => void loadPayments()}>{strings.RETRY}</Button></span>
-              ) : (
-                <>
-                  <Typography className="agency-dashboard__metric-detail">{`${strings.COLLECTED}: ${formatAmount(periodAmounts.collected)}`}</Typography>
-                  <Typography className="agency-dashboard__metric-detail">{`${strings.REMAINING}: ${formatAmount(periodAmounts.remaining)}`}</Typography>
-                  {overdueBlock.status === 'ready' && (
-                    <Typography className="agency-dashboard__metric-detail">{`${strings.OVERDUE_TOTAL}: ${formatAmount(overdueBlock.data?.overdueTotal || 0)}`}</Typography>
-                  )}
-                </>
-              )}
-            {partialChip(bookingsBlock.partial)}
-          </>
-        ))}
+        )) : (
+          <Typography className="agency-dashboard__metric-detail">{strings.SUMMARY_ROLE_DENIED}</Typography>
+        )}
       </CardContent>
     </Card>
   )
@@ -1192,13 +938,9 @@ const Dashboard = () => {
             <Typography component="p" className="agency-dashboard__metric-value">{String(summaryBlock.data?.contracts || 0)}</Typography>
             <Typography className="agency-dashboard__metric-detail">{strings.PERIOD_CONTRACTS_DETAIL}</Typography>
           </>
-        )) : blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
-          <>
-            <Typography component="p" className="agency-dashboard__metric-value">{String(periodBookings.length)}</Typography>
-            <Typography className="agency-dashboard__metric-detail">{strings.PERIOD_CONTRACTS_DETAIL}</Typography>
-            {partialChip(bookingsBlock.partial)}
-          </>
-        ))}
+        )) : (
+          <Typography className="agency-dashboard__metric-detail">{strings.SUMMARY_ROLE_DENIED}</Typography>
+        )}
       </CardContent>
     </Card>
   )
@@ -1211,47 +953,49 @@ const Dashboard = () => {
           {renderCustomControls('kpi', 'treasury')}
         </div>
         <Typography className="agency-dashboard__metric-label">{strings.TREASURY}<HelpIcon text={helpStrings.DASH_HELP_TREASURY} /></Typography>
-        {blockBody(cashBlock.status, () => void loadCash(), (
-          openCashSessions.length === 0 ? (
-            <Typography className="agency-dashboard__metric-detail">{strings.NO_OPEN_SESSION}</Typography>
+        {!summaryMode ? (
+          <Typography className="agency-dashboard__metric-detail">{strings.SUMMARY_ROLE_DENIED}</Typography>
+        ) : blockBody(summaryBlock.status, () => void loadSummary(), (
+          !cashSummary || cashSummary.openExpectedTotal === null ? (
+            <>
+              <Typography className="agency-dashboard__metric-detail">{strings.NO_OPEN_SESSION}</Typography>
+              {(cashSummary?.accounts || []).map((account) => (
+                <React.Fragment key={account.account}>
+                  {!!account.lastClosedAt && (
+                    <Typography className="agency-dashboard__metric-detail">
+                      {`${strings.TREASURY_LAST_CLOSED}: ${formatDay(account.lastClosedAt)} — ${formatAmount(account.lastClosedAmount || 0)}`}
+                    </Typography>
+                  )}
+                  {account.closedTodayCount > 0 && (
+                    <Typography className="agency-dashboard__metric-detail">
+                      {`${strings.TREASURY_CLOSED_TODAY}: ${formatAmount(account.closedTodayTotal)}`}
+                    </Typography>
+                  )}
+                </React.Fragment>
+              ))}
+            </>
           ) : (
             <>
-              {[bookcarsTypes.CashAccountType.Cash, bookcarsTypes.CashAccountType.Bank].map((account) => {
-                const session = openCashSessions.find((s) => s.account === account)
-                const expected = session ? treasuryExpected(session) : null
-                const lastClosed = closedCashSessions.find((s) => s.account === account)
-                const closedToday = closedTodayByAccount[account]
-                return (
-                  <React.Fragment key={account}>
-                    <Typography className={`agency-dashboard__metric-detail${expected !== null && expected < 0 ? ' agency-dashboard__metric-detail--negative' : ''}`}>
-                      {`${account === bookcarsTypes.CashAccountType.Bank ? strings.TREASURY_BANK : strings.TREASURY_CASH}: ${session ? (expected === null ? '—' : formatAmount(expected)) : strings.NO_OPEN_SESSION}`}
-                    </Typography>
-                    {session && session._id && expected === null && cashBlock.movementErrors[session._id] && (
-                      <Button size="small" onClick={() => void retryMovements(session._id as string)}>{strings.RETRY}</Button>
-                    )}
-                    {lastClosed && (
-                      <Typography className="agency-dashboard__metric-detail">
-                        {`${strings.TREASURY_LAST_CLOSED}: ${formatDay(lastClosed.closedAt || lastClosed.openedAt)} — ${formatAmount(Number(lastClosed.countedClosingBalance ?? lastClosed.expectedClosingBalance ?? 0))}`}
-                      </Typography>
-                    )}
-                    {closedToday && closedToday.count > 0 && (
-                      <Typography className="agency-dashboard__metric-detail">
-                        {`${strings.TREASURY_CLOSED_TODAY}: ${formatAmount(closedToday.total)}`}
-                      </Typography>
-                    )}
-                  </React.Fragment>
-                )
-              })}
-              {(() => {
-                const expectedValues = openCashSessions.map((session) => treasuryExpected(session))
-                const allKnown = expectedValues.length > 0 && expectedValues.every((value) => value !== null)
-                const total = allKnown ? round2(expectedValues.reduce((sum, value) => sum + (value || 0), 0)) : null
-                return (
-                  <Typography className="agency-dashboard__metric-detail">
-                    {total !== null ? `${strings.EXPECTED_BALANCE}: ${formatAmount(total)}` : `${strings.EXPECTED_BALANCE}: —`}
+              {cashSummary.accounts.map((account) => (
+                <React.Fragment key={account.account}>
+                  <Typography className={`agency-dashboard__metric-detail${account.openExpected !== null && account.openExpected < 0 ? ' agency-dashboard__metric-detail--negative' : ''}`}>
+                    {`${account.account === bookcarsTypes.CashAccountType.Bank ? strings.TREASURY_BANK : strings.TREASURY_CASH}: ${account.openExpected === null ? strings.NO_OPEN_SESSION : formatAmount(account.openExpected)}`}
                   </Typography>
-                )
-              })()}
+                  {!!account.lastClosedAt && (
+                    <Typography className="agency-dashboard__metric-detail">
+                      {`${strings.TREASURY_LAST_CLOSED}: ${formatDay(account.lastClosedAt)} — ${formatAmount(account.lastClosedAmount || 0)}`}
+                    </Typography>
+                  )}
+                  {account.closedTodayCount > 0 && (
+                    <Typography className="agency-dashboard__metric-detail">
+                      {`${strings.TREASURY_CLOSED_TODAY}: ${formatAmount(account.closedTodayTotal)}`}
+                    </Typography>
+                  )}
+                </React.Fragment>
+              ))}
+              <Typography className="agency-dashboard__metric-detail">
+                {`${strings.EXPECTED_BALANCE}: ${formatAmount(cashSummary.openExpectedTotal)}`}
+              </Typography>
             </>
           )
         ))}
@@ -1264,37 +1008,39 @@ const Dashboard = () => {
       <CardContent>
         <div className="agency-dashboard__panel-heading">
           <Typography component="h2" className="agency-dashboard__panel-title">{strings.CREDIT_DUE}<HelpIcon text={`${helpStrings.DASH_HELP_CREDIT} ${helpStrings.HELP_CREDIT_DUE_30D}`} /></Typography>
-          <span>{partialChip(carsBlock.partial)}{renderCustomControls('attention', 'credit')}</span>
+          <span>{renderCustomControls('attention', 'credit')}</span>
         </div>
-        {blockBody(carsBlock.status, () => void loadCars(supplierIdsRef.current), (
-          creditData.due.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NOTHING_DUE}</Typography></div> : (
+        {!summaryMode ? (
+          <div className="agency-dashboard__empty"><Typography>{strings.SUMMARY_ROLE_DENIED}</Typography></div>
+        ) : blockBody(summaryBlock.status, () => void loadSummary(), (
+          !creditData || creditData.due.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NOTHING_DUE}</Typography></div> : (
             <>
               <div className="agency-dashboard__booking-list">
-                {creditData.due.map((car) => {
-                  const overdue = (car.schedule.overdueAmount || 0) > 0
+                {creditData.due.map((row) => {
+                  const overdue = row.overdueAmount > 0
                   return (
-                    <div className="agency-dashboard__attention-row" key={car._id}>
+                    <div className="agency-dashboard__attention-row" key={row.carId}>
                       <span className="agency-dashboard__booking-info">
-                        <strong>{carLabel(car)}</strong>
-                        <span>{`${strings.LENDER}: ${car.financing?.lender || '—'}`}</span>
+                        <strong>{row.carLabel}</strong>
+                        <span>{`${strings.LENDER}: ${row.lender || '—'}`}</span>
                       </span>
                       <span className="agency-dashboard__booking-date">
                         <span>{strings.NEXT_DUE}</span>
-                        <strong>{formatDay(car.financing!.nextDueDate!)}</strong>
+                        <strong>{formatDay(row.nextDueDate)}</strong>
                       </span>
                       <span className="agency-dashboard__booking-date">
                         <span>{strings.INSTALMENT}</span>
-                        <strong>{car.financing?.instalmentAmount !== undefined ? formatAmount(Number(car.financing.instalmentAmount)) : '—'}</strong>
+                        <strong>{row.instalmentAmount !== undefined ? formatAmount(Number(row.instalmentAmount)) : '—'}</strong>
                       </span>
                       <span className="agency-dashboard__booking-date">
                         <span>{strings.REMAINING_AMOUNT}</span>
-                        <strong>{car.financing?.remainingAmount !== undefined ? formatAmount(Number(car.financing.remainingAmount)) : '—'}</strong>
+                        <strong>{row.remainingAmount !== undefined ? formatAmount(Number(row.remainingAmount)) : '—'}</strong>
                       </span>
                       {overdue && (
                         <Chip
                           size="small"
                           color="error"
-                          label={`${strings.CREDIT_OVERDUE}: ${formatAmount(car.schedule.overdueAmount || 0)} · ${car.schedule.overdueDays || 0} ${strings.CREDIT_OVERDUE_DAYS}`}
+                          label={`${strings.CREDIT_OVERDUE}: ${formatAmount(row.overdueAmount)} · ${row.overdueDays} ${strings.CREDIT_OVERDUE_DAYS}`}
                         />
                       )}
                     </div>
@@ -1313,21 +1059,20 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="documents">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.EXPIRING_DOCUMENTS} (${documentsData.rows.length})`}</Typography>
-          {summaryMode && summaryBlock.status === 'ready' && (
-            <Typography className="agency-dashboard__metric-detail">{`${summaryBlock.data?.documentsExpiring ?? 0} ${strings.EXPIRING_TOTAL}`}</Typography>
-          )}
-          <span>{partialChip(carsBlock.partial || schedulesBlock.partial)}{renderCustomControls('attention', 'documents')}</span>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.EXPIRING_DOCUMENTS} (${summaryMode && summaryBlock.status === 'ready' ? documentsData.total : '…'})`}</Typography>
+          <span>{renderCustomControls('attention', 'documents')}</span>
         </div>
         {documentsData.usesSchedules && <Chip size="small" label={strings.INCLUDES_SCHEDULES} className="agency-dashboard__source-chip" />}
-        {blockBody(carsBlock.status, () => void loadCars(supplierIdsRef.current), (
+        {!summaryMode ? (
+          <div className="agency-dashboard__empty"><Typography>{strings.SUMMARY_ROLE_DENIED}</Typography></div>
+        ) : blockBody(summaryBlock.status, () => void loadSummary(), (
           documentsData.rows.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NOTHING_EXPIRING}</Typography></div> : (
             <div className="agency-dashboard__booking-list">
-              {documentsData.rows.slice(0, 10).map((row) => (
+              {documentsData.rows.map((row) => (
                 <div className="agency-dashboard__attention-row" key={row.key}>
                   <span className="agency-dashboard__booking-info">
-                    <strong>{row.carLabel}</strong>
-                    <span>{row.docLabel}</span>
+                    <strong>{row.carLabel || strings.CAR_FALLBACK}</strong>
+                    <span>{documentLabel(row)}</span>
                   </span>
                   <span className="agency-dashboard__booking-date">
                     <span>{strings.DUE_LABEL}</span>
@@ -1339,9 +1084,6 @@ const Dashboard = () => {
             </div>
           )
         ))}
-        {schedulesBlock.status === 'error' && documentsData.anyDocFields && (
-          <span className="agency-dashboard__inline-error">{strings.BLOCK_ERROR} <Button size="small" onClick={() => void loadSchedules()}>{strings.RETRY}</Button></span>
-        )}
       </CardContent>
     </Card>
   )
@@ -1433,38 +1175,38 @@ const Dashboard = () => {
   )
 
   const paymentChipFor = (booking: Booking) => {
-    if (paymentsBlock.status !== 'ready') return <Chip size="small" label={paymentsBlock.status === 'loading' ? '…' : '—'} className="agency-dashboard__status agency-dashboard__status--muted" />
-    // C NEW-05 (W4b) — anchor on the stored status, the same source the
-    // bookings table shows. The posted-rent math is only the fallback:
-    // it cannot see deposit settlements or the Completed lifecycle, so
-    // it used to call a fully-paid contract Partial.
+    // C NEW-05 (W4b) — anchor on the stored status, the same source
+    // the bookings table shows. R5: the amount side is the server
+    // read-model only (outstanding incl. approved charges); absent
+    // fields render unknown, never a client-computed paid claim.
     const lifecycleCompleted = booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
-    const depositDue = booking.status === bookcarsTypes.BookingStatus.Paid
-      && !booking.depositSettlement
-      && !booking.depositDisposition
-      && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled
-      && !lifecycleCompleted
-      && Number(booking.financialSnapshot?.depositAmount || 0) > Number(booking.depositPaid || 0)
     if (lifecycleCompleted || booking.status === bookcarsTypes.BookingStatus.PaidInFull) {
       return <Chip size="small" label={strings.PAID_IN_FULL} className="agency-dashboard__status" />
     }
+    const cash = serverCashToCollect(booking)
+    if (cash === null) {
+      return <Chip size="small" label="—" className="agency-dashboard__status agency-dashboard__status--muted" />
+    }
+    if (cash <= 0.005) {
+      return <Chip size="small" label={strings.PAID_IN_FULL} className="agency-dashboard__status" />
+    }
     if (booking.status === bookcarsTypes.BookingStatus.Paid) {
-      return depositDue
-        ? <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
-        : <Chip size="small" label={strings.PAID_IN_FULL} className="agency-dashboard__status" />
+      // Rent paid, caution still due (server depositDue).
+      return <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
     }
     if (booking.status === bookcarsTypes.BookingStatus.Deposit) {
-      // Ruling 21 Dec 2026: deposit in, rent still due — name it.
-      const rentDue = typeof booking.rentOutstanding === 'number' ? booking.rentOutstanding : bookingMoneyRemaining(booking).outstanding
-      return rentDue > 0.005
-        ? <Chip size="small" color="warning" label={commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', formatAmount(rentDue))} />
-        : <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
+      // Ruling 21 Dec 2026: deposit in, rent still due — name it,
+      // unless approved charges make the balance more than rent.
+      const outstanding = typeof booking.outstandingBalance === 'number'
+        ? booking.outstandingBalance : cash
+      const rentDue = typeof booking.rentOutstanding === 'number'
+        ? booking.rentOutstanding : null
+      if (rentDue !== null && rentDue > 0.005 && outstanding - rentDue <= 0.005) {
+        return <Chip size="small" color="warning" label={commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', formatAmount(rentDue))} />
+      }
+      return <Chip size="small" color="warning" label={strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(cash))} />
     }
-    const posted = postedRentByBooking.get(booking._id || '') || 0
-    const total = rentalTotalOf(booking)
-    if (total > 0 && posted >= total - 0.005) return <Chip size="small" label={strings.PAID_IN_FULL} className="agency-dashboard__status" />
-    if (posted > 0.005) return <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
-    return <Chip size="small" color="error" label={strings.UNPAID} />
+    return <Chip size="small" color="error" label={strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(cash))} />
   }
 
   const renderLatestWidget = () => (

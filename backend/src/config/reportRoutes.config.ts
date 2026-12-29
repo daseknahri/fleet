@@ -11,6 +11,9 @@ const routes = {
   views: '/api/reports/views',
   view: '/api/reports/views/:id',
   dashboardSummary: '/api/dashboard/summary',
+  // R5 setup truth — uncapped setup candidate scan, ReadReports
+  // (Owner/Manager/Accountant, the /setup audience).
+  setupCandidates: '/api/dashboard/setup-candidates',
   // GA-PAR-17 — per-car PDF (scorecard #21 residual), ReadPayments.
   carPdf: '/api/reports/car/:carId/pdf',
   // R30 — fleet occupancy / per-car analytics + monthly owner value

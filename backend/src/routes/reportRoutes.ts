@@ -21,6 +21,7 @@ routes.get(routeNames.builder, authJwt.verifyToken, readReports, controller.buil
 routes.get(routeNames.builderCsv, authJwt.verifyToken, readReports, controller.builderCsv)
 routes.get(routeNames.drilldown, authJwt.verifyToken, readReports, controller.drilldown)
 routes.get(routeNames.dashboardSummary, authJwt.verifyToken, readPayments, controller.dashboardSummary)
+routes.get(routeNames.setupCandidates, authJwt.verifyToken, readReports, controller.setupCandidates)
 routes.get(routeNames.carPdf, authJwt.verifyToken, readReports, controller.carPdf)
 routes.get(routeNames.fleetAnalytics, authJwt.verifyToken, readReports, controller.fleetAnalytics)
 routes.get(routeNames.monthlyValue, authJwt.verifyToken, readReports, controller.monthlyValue)

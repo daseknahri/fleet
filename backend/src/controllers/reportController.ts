@@ -10,6 +10,12 @@ import ContractCharge from '../models/ContractCharge'
 import Invoice from '../models/Invoice'
 import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import CashSession from '../models/CashSession'
+import CashMovement from '../models/CashMovement'
+import Location from '../models/Location'
+import * as bookcarsHelper from ':bookcars-helper'
+import { getFinancingPaidByCar } from '../utils/financingPaid'
+import { rankSetupCars, SetupCarCandidate } from '../utils/setupCandidates'
 import User from '../models/User'
 import ReportView from '../models/ReportView'
 import AgentSettlement from '../models/AgentSettlement'
@@ -1227,15 +1233,15 @@ const fleetCounts = async (supplier: mongoose.Types.ObjectId | null, now: Date) 
   return { total: cars.length, available, onRent }
 }
 
-// F8 / W5 D4 — server-side count of expiring documents for the
-// dashboard summary: the same rule the documents widget renders
-// client-side (PAR-08 fields win per car; a car with no document
-// fields falls back to its open maintenance schedules). Counts ROWS
-// (one per expiring document / due schedule), exact at any scale —
-// the widget's list stays capped at 10, but its heading count is now
-// the exact total instead of the capped list length.
-const documentsExpiringCount = async (supplier: mongoose.Types.ObjectId | null, now: Date) => {
+// F8 / W5 D4 — server-side expiring documents for the dashboard
+// summary: the same rule the documents widget renders (PAR-08 fields
+// win per car; a car with no document fields falls back to its open
+// maintenance schedules). R5 (29 Dec 2026, gap-hunt #8): the summary
+// now also carries the soonest 10 rows, so the dashboard drops the
+// full cars+schedules list fetches; `count` stays the exact total.
+const documentsBlock = async (supplier: mongoose.Types.ObjectId | null, now: Date) => {
   const horizon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30, 23, 59, 59, 999)
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const carFilter: Record<string, unknown> = { deletedAt: null }
   const scheduleFilter: Record<string, unknown> = {
     status: { $ne: types.MaintenanceScheduleStatus.Completed },
@@ -1245,36 +1251,320 @@ const documentsExpiringCount = async (supplier: mongoose.Types.ObjectId | null, 
     scheduleFilter.supplier = supplier
   }
   const [cars, schedules] = await Promise.all([
-    Car.find(carFilter).select('_id insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate').lean(),
-    MaintenanceSchedule.find(scheduleFilter).select('car nextDueDate').lean(),
+    Car.find(carFilter)
+      .select('_id name licensePlate insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate')
+      .lean(),
+    MaintenanceSchedule.find(scheduleFilter)
+      .select('car nextDueDate title')
+      .populate({ path: 'car', select: 'name licensePlate' })
+      .lean(),
   ])
   const hasDocFields = (car: { insuranceExpiryDate?: Date | string | null, technicalInspectionExpiryDate?: Date | string | null, vignetteExpiryDate?: Date | string | null }) => !!(
     car.insuranceExpiryDate || car.technicalInspectionExpiryDate || car.vignetteExpiryDate
   )
-  let count = 0
+  const labelOf = (car: { name?: string, licensePlate?: string }) => (
+    car.licensePlate ? `${car.name || ''} · ${car.licensePlate}` : (car.name || '')
+  )
+  const rows: types.DashboardDocumentRow[] = []
   const fieldCarIds = new Set<string>()
+  const carById = new Map<string, (typeof cars)[number]>()
   for (const car of cars) {
+    carById.set(String(car._id), car)
     if (!hasDocFields(car)) {
       continue
     }
     fieldCarIds.add(String(car._id))
-    for (const value of [car.insuranceExpiryDate, car.technicalInspectionExpiryDate, car.vignetteExpiryDate]) {
+    const fields: Array<[types.DashboardDocumentRow['kind'], Date | string | null | undefined]> = [
+      ['insurance', car.insuranceExpiryDate],
+      ['inspection', car.technicalInspectionExpiryDate],
+      ['vignette', car.vignetteExpiryDate],
+    ]
+    for (const [kind, value] of fields) {
       if (value && new Date(value).getTime() <= horizon.getTime()) {
-        count += 1
+        rows.push({
+          key: `${car._id}-${kind}`,
+          carLabel: labelOf(car),
+          kind,
+          date: new Date(value).toISOString(),
+          expired: new Date(value).getTime() < todayStart.getTime(),
+        })
       }
     }
   }
+  let usesSchedules = false
   for (const schedule of schedules) {
-    // Cars with PAR-08 fields are field-sourced only; a schedule whose
+    const scheduleCar = schedule.car as unknown as { _id?: mongoose.Types.ObjectId, name?: string, licensePlate?: string } | mongoose.Types.ObjectId | null
+    const carId = scheduleCar && typeof scheduleCar === 'object' && '_id' in scheduleCar
+      ? String(scheduleCar._id)
+      : String(scheduleCar || '')
+    // Cars with PAR-08 fields are field-sourced only. A schedule whose
     // car is outside the fetched fleet is treated as field-less.
-    if (fieldCarIds.has(String(schedule.car))) {
+    if (fieldCarIds.has(carId)) {
       continue
     }
-    if (schedule.nextDueDate && new Date(schedule.nextDueDate).getTime() <= horizon.getTime()) {
-      count += 1
+    if (!schedule.nextDueDate || new Date(schedule.nextDueDate).getTime() > horizon.getTime()) {
+      continue
+    }
+    const fleetCar = carById.get(carId)
+    rows.push({
+      key: `schedule-${schedule._id}`,
+      carLabel: fleetCar ? labelOf(fleetCar)
+        : (scheduleCar && typeof scheduleCar === 'object' && 'name' in scheduleCar ? labelOf(scheduleCar) : ''),
+      kind: 'schedule',
+      scheduleTitle: schedule.title,
+      date: new Date(schedule.nextDueDate).toISOString(),
+      expired: new Date(schedule.nextDueDate).getTime() < todayStart.getTime(),
+    })
+    usesSchedules = true
+  }
+  rows.sort((a, b) => Number(b.expired) - Number(a.expired)
+    || new Date(a.date).getTime() - new Date(b.date).getTime())
+  return { count: rows.length, rows: rows.slice(0, 10), usesSchedules }
+}
+
+// R5 dashboard scale (29 Dec 2026, gap-hunt #8) — credit-due card
+// from the server aggregate: every financed car is scanned
+// server-side (no 1,000-car client page), the schedule math is the
+// shared bookcars-helper financingSchedule the client used, and the
+// recorded-paid leg is the same getFinancingPaidByCar getCars
+// attaches. Arrears stay arrears; total = arrears + next 30 days.
+const creditBlock = async (supplier: mongoose.Types.ObjectId | null, now: Date) => {
+  const filter: Record<string, unknown> = {
+    deletedAt: null,
+    'financing.type': { $exists: true, $ne: types.CarFinancingType.Cash },
+  }
+  if (supplier) {
+    filter.supplier = supplier
+  }
+  const cars = await Car.find(filter).select('_id name licensePlate financing').lean()
+  const paidByCar = await getFinancingPaidByCar(cars.map((car) => car._id))
+  const horizon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30, 23, 59, 59, 999)
+  const due: types.DashboardCreditRow[] = []
+  for (const car of cars) {
+    const schedule = bookcarsHelper.financingSchedule(
+      car.financing as types.CarFinancing | undefined,
+      now,
+      paidByCar.get(String(car._id)) ?? 0,
+    )
+    if (!schedule.nextDueDate || schedule.nextDueDate.getTime() > horizon.getTime()) {
+      continue
+    }
+    due.push({
+      carId: String(car._id),
+      carLabel: car.licensePlate ? `${car.name} · ${car.licensePlate}` : car.name,
+      lender: car.financing?.lender,
+      nextDueDate: schedule.nextDueDate.toISOString(),
+      instalmentAmount: car.financing?.instalmentAmount,
+      remainingAmount: schedule.remainingAmount ?? car.financing?.remainingAmount,
+      overdueAmount: schedule.overdueAmount || 0,
+      overdueDays: schedule.overdueDays || 0,
+      amountDueWithin30Days: schedule.amountDueWithin30Days || 0,
+    })
+  }
+  due.sort((a, b) => new Date(a.nextDueDate).getTime() - new Date(b.nextDueDate).getTime())
+  return {
+    exists: cars.length > 0,
+    due,
+    total: round(due.reduce((sum, row) => sum + row.amountDueWithin30Days, 0)),
+  }
+}
+
+// R5 dashboard scale — treasury card from the server aggregate: open
+// session expected balances (stored expected, else opening +
+// confirmed movement delta — the client's treasuryExpected rule),
+// last closed per account and closed-today totals. The full session
+// list and per-session movement lists no longer cross the wire.
+const cashBlock = async (supplier: mongoose.Types.ObjectId | null, now: Date) => {
+  const scope: Record<string, unknown> = supplier ? { supplier } : {}
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
+  const accounts = [types.CashAccountType.Cash, types.CashAccountType.Bank]
+  const [openSessions, closedTodayRows, ...lastClosedRows] = await Promise.all([
+    CashSession.find({ ...scope, status: types.CashSessionStatus.Open })
+      .select('_id account openingBalance expectedClosingBalance')
+      .lean(),
+    CashSession.aggregate<{ _id: string, total: number, count: number }>([
+      {
+        $match: {
+          ...scope,
+          status: types.CashSessionStatus.Closed,
+          closedAt: { $gte: todayStart, $lte: todayEnd },
+        },
+      },
+      {
+        $group: {
+          _id: '$account',
+          total: { $sum: { $ifNull: ['$countedClosingBalance', { $ifNull: ['$expectedClosingBalance', 0] }] } },
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+    ...accounts.map((account) => CashSession.findOne({
+      ...scope, account, status: types.CashSessionStatus.Closed,
+    }).sort({ closedAt: -1, openedAt: -1 })
+      .select('closedAt openedAt countedClosingBalance expectedClosingBalance')
+      .lean()),
+  ])
+  // Movement delta only for open sessions without a stored expected.
+  const needDelta = openSessions.filter(
+    (session) => session.expectedClosingBalance === undefined || session.expectedClosingBalance === null,
+  )
+  const deltaBySession = new Map<string, number>()
+  if (needDelta.length > 0) {
+    const movementRows = await CashMovement.aggregate<{ _id: mongoose.Types.ObjectId, total: number }>([
+      {
+        $match: {
+          session: { $in: needDelta.map((session) => session._id) },
+          $or: [{ status: 'confirmed' }, { status: { $exists: false } }, { status: null }],
+        },
+      },
+      {
+        $group: {
+          _id: '$session',
+          total: {
+            $sum: {
+              $cond: [
+                { $eq: ['$direction', types.CashMovementDirection.In] },
+                '$amount',
+                { $multiply: ['$amount', -1] },
+              ],
+            },
+          },
+        },
+      },
+    ])
+    for (const row of movementRows) {
+      deltaBySession.set(String(row._id), Number(row.total || 0))
     }
   }
-  return count
+  const closedTodayByAccount = new Map(closedTodayRows.map((row) => [row._id, row]))
+  const accountSummaries = accounts.map((account, index) => {
+    const open = openSessions.filter((session) => session.account === account)
+    const openExpected = open.length === 0
+      ? null
+      : round(open.reduce((sum, session) => sum + (
+        session.expectedClosingBalance !== undefined && session.expectedClosingBalance !== null
+          ? Number(session.expectedClosingBalance)
+          : Number(session.openingBalance || 0) + (deltaBySession.get(String(session._id)) || 0)
+      ), 0))
+    const lastClosed = lastClosedRows[index]
+    const closedToday = closedTodayByAccount.get(account)
+    return {
+      account,
+      openExpected,
+      ...(lastClosed ? {
+        lastClosedAt: new Date(lastClosed.closedAt || lastClosed.openedAt).toISOString(),
+        lastClosedAmount: Number(lastClosed.countedClosingBalance ?? lastClosed.expectedClosingBalance ?? 0),
+      } : {}),
+      closedTodayTotal: round(Number(closedToday?.total || 0)),
+      closedTodayCount: Number(closedToday?.count || 0),
+    }
+  })
+  const openValues = accountSummaries
+    .map((row) => row.openExpected)
+    .filter((value): value is number => value !== null)
+  return {
+    accounts: accountSummaries,
+    openExpectedTotal: openValues.length > 0
+      ? round(openValues.reduce((sum, value) => sum + value, 0))
+      : null,
+  }
+}
+
+// ---------------------------------------------------------------------
+// R5 setup truth (29 Dec 2026, gap-hunt #10) — uncapped candidate
+// scan for first-run setup progress. Ranking only: the client's pure
+// computeSetupProgress decides done/todo from the returned rows, so
+// the completeness rules live in exactly one place. A complete car
+// scores the maximum, so it is always inside the returned top rows
+// however large the fleet; the old 200-row client sample could read
+// it as todo. Client identity numbers never leave the server.
+// ---------------------------------------------------------------------
+
+export const setupCandidates = async (req: Request, res: Response) => {
+  try {
+    const supplier = supplierFor(req)
+    if (!supplier) {
+      res.status(400).send('Agency filter required')
+      return
+    }
+    const now = new Date()
+    const [cars, clientRows, clientTotal, locations, cashExists, completedExists] = await Promise.all([
+      Car.find({ supplier, deletedAt: null })
+        .select('name image images licensePlate dailyPrice deposit available insuranceType '
+          + 'insurancePolicyNumber insuranceExpiryDate franchiseAmount '
+          + 'technicalInspectionExpiryDate vignetteExpiryDate documents locations '
+          + 'comingSoon fullyBooked operationalStatus')
+        .lean(),
+      // Presence flags only — CIN/passport/licence numbers stay here.
+      User.aggregate<{ _id: mongoose.Types.ObjectId, hasId: number, hasLicence: number }>([
+        { $match: { type: types.UserType.User, deletedAt: null } },
+        {
+          $project: {
+            hasId: {
+              $cond: [{
+                $or: [
+                  { $gt: [{ $strLenCP: { $ifNull: ['$cinNumber', ''] } }, 0] },
+                  { $gt: [{ $strLenCP: { $ifNull: ['$passportNumber', ''] } }, 0] },
+                ],
+              }, 1, 0],
+            },
+            hasLicence: {
+              $cond: [{ $gt: [{ $strLenCP: { $ifNull: ['$licenseNumber', ''] } }, 0] }, 1, 0],
+            },
+          },
+        },
+        { $sort: { hasId: -1, hasLicence: -1 } },
+        { $limit: 5 },
+      ]),
+      User.countDocuments({ type: types.UserType.User, deletedAt: null }),
+      Location.find({
+        $or: [{ supplier }, { supplier: null }, { supplier: { $exists: false } }],
+      }).populate({ path: 'values', select: 'language value' }).lean(),
+      CashSession.exists({ supplier }),
+      Booking.exists({
+        supplier,
+        lifecycle: types.ContractLifecycle.Completed,
+        deletedAt: null,
+      }),
+    ])
+    const locationRows = locations.map((location) => {
+      const values = (Array.isArray(location.values) ? location.values : [])
+        .map((value) => {
+          const row = value as unknown as { language?: string, value?: string }
+          return {
+            language: typeof row?.language === 'string' ? row.language : null,
+            value: typeof row?.value === 'string' ? row.value : null,
+          }
+        })
+      const fr = values.find((value) => (value.language || '').toLowerCase().startsWith('fr'))
+      return { name: fr?.value || values[0]?.value || null, values }
+    })
+    // Bilingual locations first so a complete one is never crowded out.
+    locationRows.sort((a, b) => {
+      const bilingual = (row: typeof a) => (
+        row.values.some((v) => (v.language || '').toLowerCase().startsWith('fr') && v.value)
+        && row.values.some((v) => (v.language || '').toLowerCase().startsWith('ar') && v.value)
+          ? 1 : 0
+      )
+      return bilingual(b) - bilingual(a)
+    })
+    res.json({
+      cars: rankSetupCars(cars as SetupCarCandidate[], now),
+      clients: clientRows.map((row) => ({
+        cinNumber: row.hasId ? 'present' : null,
+        passportNumber: null,
+        licenseNumber: row.hasLicence ? 'present' : null,
+      })),
+      locations: locationRows.slice(0, 50),
+      hasCashSession: !!cashExists,
+      hasCompletedBooking: !!completedExists,
+      totals: { cars: cars.length, clients: clientTotal, locations: locations.length },
+    })
+  } catch (err) {
+    logger.error('[dashboard.setupCandidates]', err)
+    res.status(400).send('Invalid setup candidates request')
+  }
 }
 
 // GA-PAR-09 Phase B — dashboard aggregate. Same dictionary definitions
@@ -1340,8 +1630,13 @@ export const dashboardSummary = async (req: Request, res: Response) => {
       res.status(400).send('Agency filter required')
       return
     }
-    const fleet = await fleetCounts(supplier || null, new Date())
-    const documentsExpiring = await documentsExpiringCount(supplier || null, new Date())
+    const summaryNow = new Date()
+    const [fleet, documents, credit, cash] = await Promise.all([
+      fleetCounts(supplier || null, summaryNow),
+      documentsBlock(supplier || null, summaryNow),
+      creditBlock(supplier || null, summaryNow),
+      cashBlock(supplier || null, summaryNow),
+    ])
     res.json({
       metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
       currency: env.BASE_CURRENCY.toUpperCase(),
@@ -1360,7 +1655,11 @@ export const dashboardSummary = async (req: Request, res: Response) => {
       remaining: data.totals.remaining,
       contracts: data.totals.bookingsCount,
       fleet,
-      documentsExpiring,
+      documentsExpiring: documents.count,
+      documents: documents.rows,
+      documentsUseSchedules: documents.usesSchedules,
+      credit,
+      cash,
     })
   } catch (err) {
     logger.error('[dashboard.summary]', err)

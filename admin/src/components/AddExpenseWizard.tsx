@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
+  Autocomplete,
   Button,
   Dialog,
   DialogActions,
@@ -15,6 +16,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
 import * as MaintenanceExpenseService from '@/services/MaintenanceExpenseService'
 import * as RecurringObligationService from '@/services/RecurringObligationService'
+import * as BookingService from '@/services/BookingService'
 import {
   AddMaintenanceTypeDialog,
   MaintenanceTypeSelect,
@@ -66,6 +68,8 @@ import '@/assets/css/maintenance.css'
 export interface AddExpenseInitial {
   scope?: ExpenseScope
   carId?: string
+  /** Prefilled contract link (fixed one-time car expense only). */
+  bookingId?: string
   kind?: ExpenseKind
   categoryId?: string
   firstDueDate?: string
@@ -187,6 +191,11 @@ const AddExpenseWizard = ({
   const [paidHow, setPaidHow] = useState<'unpaid' | 'cash' | 'bank'>('unpaid')
   const [note, setNote] = useState('')
   const [supplier, setSupplier] = useState('')
+  // R5 (gap-hunt #9) — optional contract link for a fixed one-time
+  // car expense (agency-paid fine/damage leg). The backend already
+  // validates same-agency + same-car; this picker is the missing UI.
+  const [bookingId, setBookingId] = useState('')
+  const [contractOptions, setContractOptions] = useState<bookcarsTypes.Booking[]>([])
   const [categories, setCategories] = useState<bookcarsTypes.MaintenanceCategory[]>([])
   const [obligations, setObligations] = useState<bookcarsTypes.RecurringObligation[]>([])
   const [addTypeOpen, setAddTypeOpen] = useState(false)
@@ -220,6 +229,8 @@ const AddExpenseWizard = ({
       : kinds.includes('recurrent') ? 'recurrent' : 'fixed'
     setScope(initial?.scope || (initial?.carId ? 'car' : 'agency'))
     setCarId(initial?.carId || '')
+    setBookingId(initial?.bookingId || '')
+    setContractOptions([])
     setKind(startKind)
     setCategoryId(initial?.categoryId || '')
     setTaxPaper(false)
@@ -239,6 +250,52 @@ const AddExpenseWizard = ({
   }, [open, initial, suppliers, loadLists, canSeeCredit, canSeeRecurrent])
 
   const car = cars.find((row) => row._id === carId)
+
+  // Recent contracts of the chosen car for the optional picker.
+  // Search filters client-side over reference/client/plate/dates;
+  // the list is the car's 20 most recent bookings, never a guess.
+  useEffect(() => {
+    if (!open || scope !== 'car' || kind !== 'fixed' || !carId) {
+      return undefined
+    }
+    let cancelled = false
+    const carSupplier = typeof car?.supplier === 'string' ? car.supplier : car?.supplier?._id
+    const supplierId = carSupplier || agencyPermissions?.supplier || supplier
+      || (suppliers?.length === 1 ? suppliers[0]._id : '')
+    if (!supplierId) {
+      setContractOptions([])
+      return undefined
+    }
+    BookingService.getBookings({
+      suppliers: [supplierId],
+      statuses: Object.values(bookcarsTypes.BookingStatus),
+      car: carId,
+    }, 1, 20)
+      .then((result) => {
+        if (!cancelled) {
+          setContractOptions(result?.[0]?.resultData || [])
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setContractOptions([])
+        }
+      })
+    return () => { cancelled = true }
+    // car identity is covered by carId; supplier fields settle on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, scope, kind, carId])
+
+  const contractLabel = (booking: bookcarsTypes.Booking) => {
+    const driver = typeof booking.driver === 'object' && booking.driver
+      ? booking.driver.fullName || booking.driver.email || ''
+      : ''
+    const reference = booking.reference || (booking._id || '').slice(-8).toUpperCase()
+    const dates = `${formatDate(new Date(booking.from))} → ${formatDate(new Date(booking.to))}`
+    return [reference, driver, car?.licensePlate || '', dates].filter(Boolean).join(' · ')
+  }
+  const selectedContract = contractOptions.find((row) => row._id === bookingId)
+    || (bookingId ? ({ _id: bookingId } as bookcarsTypes.Booking) : null)
   const category = categories.find((row) => row._id === categoryId)
   const typeLabel = taxPaper
     ? strings.TAX
@@ -260,6 +317,7 @@ const AddExpenseWizard = ({
 
   const pickKind = (next: ExpenseKind) => {
     setKind(next)
+    if (next !== 'fixed') setBookingId('')
     setFrequency(defaultFrequencyOfKind(next))
     setTaxPaper(false)
     setDuplicateWarned(false)
@@ -275,6 +333,7 @@ const AddExpenseWizard = ({
 
   const pickScope = (next: ExpenseScope) => {
     setScope(next)
+    if (next !== 'car') setBookingId('')
     setDuplicateWarned(false)
     // A type from the other scope would store incoherently: clear
     // it, the operator picks from this scope's list (one tap).
@@ -365,6 +424,9 @@ const AddExpenseWizard = ({
         const payload: bookcarsTypes.UpsertMaintenanceExpensePayload = {
           supplier: effectiveSupplier,
           car: scope === 'car' ? carId : null,
+          // Optional contract link; omitted = unlinked (backend
+          // validates same-agency + same-car when present).
+          ...(scope === 'car' && bookingId ? { booking: bookingId } : {}),
           category: categoryId || null,
           date: new Date(`${date}T12:00:00`),
           amount: Number(amount),
@@ -507,7 +569,7 @@ const AddExpenseWizard = ({
               required
               label={strings.CHOOSE_CAR}
               value={carId}
-              onChange={(event) => setCarId(event.target.value)}
+              onChange={(event) => { setCarId(event.target.value); setBookingId('') }}
             >
               <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
               {cars.map((row) => (
@@ -516,6 +578,24 @@ const AddExpenseWizard = ({
                 </MenuItem>
               ))}
             </TextField>
+          )}
+          {scope === 'car' && kind === 'fixed' && !!carId && (
+            <Autocomplete
+              options={contractOptions}
+              value={selectedContract}
+              onChange={(_event, value) => setBookingId(value?._id || '')}
+              getOptionLabel={(option) => (option.from ? contractLabel(option) : (option._id || ''))}
+              isOptionEqualToValue={(option, value) => option._id === value._id}
+              noOptionsText={strings.CONTRACT_SEARCH}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={strings.CONTRACT_OPTIONAL}
+                  placeholder={strings.CONTRACT_SEARCH}
+                  helperText={strings.CONTRACT_HELP}
+                />
+              )}
+            />
           )}
           {scope === 'agency' && !!suppliers?.length && (
             <TextField

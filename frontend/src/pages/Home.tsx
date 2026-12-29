@@ -109,12 +109,12 @@ const Home = () => {
     // count flips on its own when the PS-W1 migration retires the
     // Centre Logan, and the mileage claim flips once every car is
     // unlimited. A failed fetch leaves the claims in their loading
-    // state ("…") rather than showing a stale hardcoded number.
+    // generic copy (no count claim) rather than a stale number.
     try {
       const _fleetSummary = await CarService.getFrontendFleetSummary()
       setFleetSummary(_fleetSummary)
     } catch {
-      // Fleet claims stay in their loading state; the page still works.
+      // Fleet count stays unknown; generic copy, page still works.
     }
   }
 
@@ -122,11 +122,14 @@ const Home = () => {
 
   // UX-02 / UX-04 — derived fleet claims. "{count}" / "{mileage}" are
   // the tokens in the lang strings; while the summary loads the
-  // placeholder "…" stands in (the admin's loading-placeholder
-  // convention). The mileage box defaults to the limited wording until
-  // the live fleet proves every car unlimited — never claim unlimited
-  // before the data says so.
+  // generic copy stands in (R5: no "…" count claim). The mileage
+  // box stays hidden until the live fleet proves its wording —
+  // never claim unlimited before the data says so.
   const fleetCount = fleetSummary?.totalCars
+  const emptyFleetText = language === 'en' ? brand.emptyFleetEn
+    : language === 'ar' ? brand.emptyFleetAr
+      : language === 'es' ? brand.emptyFleetEs
+        : brand.emptyFleetFr
   // Launch-tomorrow P1 (17 Dec 2026): TEST seed locations must never
   // become a public claim. Prod listed "TEST - Casablanca ..." in the
   // trust strip and counted them as "6 places in Morocco" before the
@@ -142,11 +145,16 @@ const Home = () => {
   // the search card clipped the last lines (worse at 390px). The hero
   // now carries only the derived place COUNT; the full list stays in
   // the trust strip / services copy below, in body-size type.
-  const fleetText = (template: string) => template.replace('{count}', fleetCount === undefined ? '…' : String(fleetCount)).split('{places}').join(places)
+  const fleetText = (template: string) => template.replace('{count}', fleetCount === undefined ? '' : String(fleetCount)).split('{places}').join(places)
   // Operator test 25 Dec 2026 (gap 14): a 1-car fleet read "1 cars
   // across Morocco" in three places. The singular template is used
   // exactly when the live count is 1; 0 and 2+ keep the plural.
   const fleetTemplate = (plural: string, singular: string) => fleetText(fleetCount === 1 ? singular : plural)
+  const fleetClaim = (plural: string, singular: string) => (
+    fleetCount === undefined ? strings.FLEET_GENERIC
+      : fleetCount === 0 ? emptyFleetText
+        : fleetTemplate(plural, singular)
+  )
   const coverText = placeNames.length === 0
     ? strings.COVER_FALLBACK
     : placeNames.length === 1
@@ -154,7 +162,7 @@ const Home = () => {
       : strings.COVER.replace('{count}', String(placeNames.length))
   const mileageUnlimited = fleetSummary?.allUnlimitedMileage ?? false
   const mileageText = fleetSummary?.minMileage === undefined || fleetSummary?.minMileage === null
-    ? '…'
+    ? ''
     : bookcarsHelper.formatNumber(fleetSummary.minMileage, language)
 
   return (
@@ -183,7 +191,7 @@ const Home = () => {
           </div>
         </div>
         <div className="home-trust">
-          <span>{fleetCount === 0 ? (language === 'en' ? brand.emptyFleetEn : brand.emptyFleetFr) : fleetTemplate(strings.TRUST_STRIP, strings.TRUST_STRIP_ONE)}</span>
+          <span>{fleetClaim(strings.TRUST_STRIP, strings.TRUST_STRIP_ONE)}</span>
         </div>
 
         <div className="why">
@@ -218,11 +226,11 @@ const Home = () => {
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_FLEET_TITLE}</span>
-                <span className="why-text">{fleetCount === 0 ? (language === 'en' ? brand.emptyFleetEn : brand.emptyFleetFr) : fleetTemplate(strings.WHY_FLEET, strings.WHY_FLEET_ONE)}</span>
+                <span className="why-text">{fleetClaim(strings.WHY_FLEET, strings.WHY_FLEET_ONE)}</span>
               </div>
             </div>
 
-            {fleetCount !== 0 && (
+            {fleetCount !== undefined && fleetCount !== 0 && (
             <div className="why-box">
               <div className="why-icon-wrapper">
                 <Speed className="why-icon" />
@@ -249,7 +257,7 @@ const Home = () => {
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_FLEET_TITLE}</span>
-                <span className="services-text">{fleetCount === 0 ? (language === 'en' ? brand.emptyFleetEn : brand.emptyFleetFr) : fleetTemplate(strings.SERVICES_FLEET, strings.SERVICES_FLEET_ONE)}</span>
+                <span className="services-text">{fleetClaim(strings.SERVICES_FLEET, strings.SERVICES_FLEET_ONE)}</span>
               </div>
             </div>
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { strings } from '@/lang/pricing'
 import Layout from '@/components/Layout'
@@ -26,25 +26,31 @@ const isDeliverableEmail = (value?: string): boolean => {
 }
 
 const Pricing = () => {
+  // R5 (gap-hunt #10) — loading / ready / error are three states:
+  // an API failure must never read as infinite "Loading".
   const [pricing, setPricing] = useState<CommercialService.PublicPricing | null>(null)
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
 
-  useEffect(() => {
+  const load = useCallback(() => {
     let cancelled = false
+    setLoadState('loading')
     CommercialService.getPricing()
       .then((data) => {
- if (!cancelled) {
-setPricing(data)
-} 
-})
+        if (!cancelled) {
+          setPricing(data)
+          setLoadState('ready')
+        }
+      })
       .catch(() => {
- if (!cancelled) {
-setPricing(null)
-} 
-})
-    return () => {
- cancelled = true 
-}
+        if (!cancelled) {
+          setPricing(null)
+          setLoadState('error')
+        }
+      })
+    return () => { cancelled = true }
   }, [])
+
+  useEffect(() => load(), [load])
 
   // A placeholder (.local/test) contact must never become a dead
   // mailto CTA; without a real address the CTA goes to /contact.
@@ -56,7 +62,18 @@ setPricing(null)
       <div className="pricing-page">
         <h1>{strings.TITLE}</h1>
         <p className="subtitle">{strings.SUBTITLE}</p>
-        {!pricing && <p>{strings.LOADING}</p>}
+        {loadState === 'loading' && <p>{strings.LOADING}</p>}
+        {loadState === 'error' && (
+          <section className="pricing-card" role="alert">
+            <p className="note">{strings.LOAD_ERROR}</p>
+            <div className="actions">
+              <button type="button" className="cta" onClick={() => load()}>{strings.RETRY}</button>
+              {contactEmail
+                ? <a className="secondary" href={`mailto:${contactEmail}`}>{strings.CTA}</a>
+                : <Link className="secondary" to="/contact">{strings.CTA}</Link>}
+            </div>
+          </section>
+        )}
         {pricing && (
           <section className="pricing-card">
             <div className="price">

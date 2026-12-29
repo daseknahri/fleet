@@ -19,7 +19,7 @@ const strings = new LocalizedStrings({
     INCLUDED_4: "Rapports d'occupation et résumé mensuel de valeur",
     CTA: "Parler à l'équipe",
     SAAS_TERMS_LINK: 'Conditions SaaS pour agences',
-    LOADING: "Chargement de l'offre…",
+    LOADING: "Chargement de l'offre…", LOAD_ERROR: "L'offre n'a pas pu être chargée. Réessayez, ou parlez à l'équipe.", RETRY: 'Réessayer',
   },
   ar: {
     TITLE: 'لوكالات الكراء',
@@ -38,7 +38,7 @@ const strings = new LocalizedStrings({
     INCLUDED_4: 'تقارير الإشغال وملخص القيمة الشهري',
     CTA: 'تحدث مع الفريق',
     SAAS_TERMS_LINK: 'شروط SaaS للوكالات',
-    LOADING: 'جارٍ تحميل العرض…',
+    LOADING: 'جارٍ تحميل العرض…', LOAD_ERROR: 'تعذر تحميل العرض. حاول مرة أخرى، أو تحدث مع الفريق.', RETRY: 'إعادة المحاولة',
   },
   en: {
     TITLE: 'For rental agencies',
@@ -57,7 +57,7 @@ const strings = new LocalizedStrings({
     INCLUDED_4: 'Occupancy reports and monthly value summary',
     CTA: 'Talk to the team',
     SAAS_TERMS_LINK: 'SaaS terms for agencies',
-    LOADING: 'Loading the offer…',
+    LOADING: 'Loading the offer…', LOAD_ERROR: 'The offer could not be loaded. Try again, or talk to the team.', RETRY: 'Try again',
   },
   es: {
     TITLE: 'Para agencias de alquiler',
@@ -76,7 +76,7 @@ const strings = new LocalizedStrings({
     INCLUDED_4: 'Informes de ocupación y resumen mensual de valor',
     CTA: 'Hablar con el equipo',
     SAAS_TERMS_LINK: 'Condiciones SaaS para agencias',
-    LOADING: 'Cargando la oferta…',
+    LOADING: 'Cargando la oferta…', LOAD_ERROR: 'No se pudo cargar la oferta. Inténtelo de nuevo, o hable con el equipo.', RETRY: 'Reintentar',
   },
 })
 

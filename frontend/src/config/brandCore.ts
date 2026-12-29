@@ -69,6 +69,8 @@ export interface Brand {
   colors: { black: string, gold: string, lightGold: string, card: string, white: string }
   emptyFleetFr: string
   emptyFleetEn: string
+  emptyFleetAr: string
+  emptyFleetEs: string
 }
 
 export const resolveBrand = (env: BrandEnv): Brand => {
@@ -108,5 +110,12 @@ export const resolveBrand = (env: BrandEnv): Brand => {
       || `Nos v\u00e9hicules arrivent bient\u00f4t${city ? ` \u00e0 ${city}` : ''}. Contactez-nous sur WhatsApp pour conna\u00eetre les disponibilit\u00e9s et les tarifs.`,
     emptyFleetEn: clean(env.VITE_BC_BRAND_EMPTY_FLEET_EN)
       || `Our vehicles are coming soon${city ? ` to ${city}` : ''}. Message us on WhatsApp for availability and rates.`,
+    // R5 (gap-hunt #10) - Arabic/Spanish visitors must not get the
+    // French empty-fleet copy. Arabic wording needs a native check
+    // before it is treated as final (flagged in the round record).
+    emptyFleetAr: clean(env.VITE_BC_BRAND_EMPTY_FLEET_AR)
+      || `سياراتنا قادمة قريبًا${city ? ` إلى ${city}` : ''}. تواصل معنا عبر WhatsApp لمعرفة التوفر والأسعار.`,
+    emptyFleetEs: clean(env.VITE_BC_BRAND_EMPTY_FLEET_ES)
+      || `Nuestros vehículos llegan pronto${city ? ` a ${city}` : ''}. Escríbanos por WhatsApp para disponibilidad y tarifas.`,
   }
 }

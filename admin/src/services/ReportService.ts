@@ -53,3 +53,7 @@ export const carPdf = (carId: string, from: string, to: string, supplier?: strin
 
 // One PDF door: period summary document (same figures as summary JSON).
 export const summaryPdf = (from?: string, to?: string, supplier?: string) => axiosInstance.get('/api/reports/summary.pdf', { params: { from, to, ...(supplier ? { supplier } : {}) }, responseType: 'blob', withCredentials: true }).then((res) => res.data as Blob)
+
+// R5 setup truth — uncapped server candidate scan for setup
+// progress (replaces 200-row client samples that could false-todo).
+export const setupCandidates = (supplier?: string): Promise<bookcarsTypes.SetupCandidates> => axiosInstance.get('/api/dashboard/setup-candidates', { params: supplier ? { supplier } : undefined, withCredentials: true }).then((res) => res.data)

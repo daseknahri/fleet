@@ -59,7 +59,7 @@ import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
-import { getContractReceivable, isOverdue, syncBookingPaidInFull } from '../utils/contractReceivable'
+import { getContractReceivable, getContractReceivables, isOverdue, syncBookingPaidInFull } from '../utils/contractReceivable'
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
 import { postedStatusOr } from '../utils/postedStatus'
 import { isWhatsAppClaimStale } from '../utils/whatsappClaim'
@@ -5601,50 +5601,42 @@ export const getBookings = async (req: Request, res: Response) => {
     }
 
     // Wave 1.6 — attach the posted refundable-deposit total per booking
-    // (one aggregate for the page) so the list can split "Paid" into
-    // "Rent paid — deposit due" when the deposit is still outstanding.
-    // Ruling 21 Dec 2026 — the same aggregate also attaches
-    // rentOutstanding (rental total minus posted Rent/Charge payments,
-    // the dashboard bookingMoneyRemaining definition) so the list and
-    // dashboard queues can label "Rent due — unpaid {amount}" when a
-    // car went out with the rent unpaid. Display-only read-model
-    // fields (see Booking.depositPaid / rentOutstanding); the ledger
-    // stays the source of truth.
+    // so the list can split "Paid" into "Rent paid — deposit due" when
+    // the deposit is still outstanding. Ruling 21 Dec 2026 — the same
+    // read-model attaches rentOutstanding (rental total minus posted
+    // Rent/Charge payments) so the list can label "Rent due — unpaid
+    // {amount}" when a car went out with the rent unpaid.
+    // R5 dashboard truth (29 Dec 2026, gap-hunt #5) — the page also
+    // carries THE shared receivable figure per row
+    // (outstandingBalance incl. APPROVED charges + VAT, depositDue,
+    // cashToCollect, depositHeld) from the batched
+    // getContractReceivables: constant queries for any page size, and
+    // the dashboard chips/queues consume it directly instead of
+    // recomputing a weaker client formula from the full payments
+    // list. Legacy depositPaid/rentOutstanding derive from the same
+    // figures (postedStatusOr universe, like the overdue endpoint).
+    // Display-only read-model fields; the ledger stays the source.
     if (bookings.length > 0) {
-      const paymentRows = await RentalPayment.aggregate<{ _id: { booking: mongoose.Types.ObjectId, purpose: string }, total: number }>([
-        {
-          $match: {
-            booking: { $in: bookings.map((booking) => booking._id).filter((id): id is mongoose.Types.ObjectId => !!id) },
-            status: bookcarsTypes.RentalPaymentStatus.Posted,
-          },
-        },
-        {
-          $group: {
-            _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] } },
-            total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } },
-          },
-        },
-      ])
-      const depositPaidByBooking = new Map<string, number>()
-      const rentPaidByBooking = new Map<string, number>()
-      for (const row of paymentRows) {
-        const id = row._id.booking.toString()
-        if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
-          depositPaidByBooking.set(id, Number(row.total || 0))
-        } else {
-          rentPaidByBooking.set(id, Number(((rentPaidByBooking.get(id) || 0) + Number(row.total || 0)).toFixed(2)))
-        }
-      }
+      const receivables = await getContractReceivables(
+        bookings as unknown as Parameters<typeof getContractReceivables>[0],
+      )
       for (const booking of bookings) {
-        // BookingInfo._id is optional in the type; list rows always carry
-        // one (they come from the database), but the guard keeps tsc happy.
         if (!booking._id) {
           continue
         }
+        const receivable = receivables.get(booking._id.toString())
+        if (!receivable) {
+          continue
+        }
         const row = booking as unknown as Record<string, unknown>
-        row.depositPaid = depositPaidByBooking.get(booking._id.toString()) || 0
-        const rentalTotal = Number((booking as unknown as { financialSnapshot?: { rentalTotal?: number }, price?: number }).financialSnapshot?.rentalTotal || (booking as unknown as { price?: number }).price || 0)
-        row.rentOutstanding = Math.max(0, Number((rentalTotal - (rentPaidByBooking.get(booking._id.toString()) || 0)).toFixed(2)))
+        row.depositPaid = receivable.depositPayments
+        row.rentOutstanding = Math.max(0, Number((
+          receivable.rentalTotal - receivable.postedPayments - receivable.chargeCredits
+        ).toFixed(2)))
+        row.outstandingBalance = receivable.outstandingBalance
+        row.depositDue = receivable.depositDue
+        row.cashToCollect = receivable.cashToCollect
+        row.depositHeld = receivable.depositHeld
       }
     }
 

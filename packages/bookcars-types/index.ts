@@ -1032,6 +1032,14 @@ export interface Booking {
    * can label 'Rent due — unpaid {amount}' after a handover with
    * the rent unpaid (deposit collected). */
   rentOutstanding?: number
+  /** R5 dashboard truth (29 Dec 2026) — outstandingBalance +
+   * depositDue (shared contractReceivable figures, approved charges
+   * included), attached by getBookings alongside outstandingBalance/
+   * depositDue/depositHeld below. Dashboard chips and queues consume
+   * these server figures, never a client recomputation and never
+   * the weaker rentOutstanding fallback. Absent = unknown/masked,
+   * never zero. */
+  cashToCollect?: number
   cancellation?: boolean
   amendments?: boolean
   theftProtection?: boolean
@@ -3233,6 +3241,86 @@ export interface DashboardSummary {
   // as the documents widget): exact total, while the widget's list
   // stays capped at 10 rows.
   documentsExpiring: number
+  // R5 dashboard scale (29 Dec 2026) — remaining cards from the same
+  // server aggregate, exact at any scale; the dashboard no longer
+  // fetches the full payments/cash/schedules lists. Optional so an
+  // older backend answer still renders (cards show their error
+  // state, never a client recomputation).
+  /** Expiring-document rows, soonest first, capped at 10 for display;
+   * documentsExpiring above stays the exact total. `kind` names the
+   * paper so the client can label it in the UI language; schedule
+   * rows carry their stored title instead. */
+  documents?: DashboardDocumentRow[]
+  documentsUseSchedules?: boolean
+  /** Financed cars with an instalment due within 30 days (arrears
+   * included), exact total across every financed car. */
+  credit?: DashboardCreditSummary
+  /** Treasury: open session expected balance per account (server
+   * movement aggregate), last closed per account, closed-today
+   * totals. No session list, no movement list crosses the wire. */
+  cash?: DashboardCashSummary
+}
+
+export interface DashboardDocumentRow {
+  key: string
+  carLabel: string
+  kind: 'insurance' | 'inspection' | 'vignette' | 'schedule'
+  scheduleTitle?: string
+  date: string
+  expired: boolean
+}
+
+export interface DashboardCreditRow {
+  carId: string
+  carLabel: string
+  lender?: string
+  nextDueDate: string
+  instalmentAmount?: number
+  remainingAmount?: number
+  overdueAmount: number
+  overdueDays: number
+  amountDueWithin30Days: number
+}
+
+export interface DashboardCreditSummary {
+  /** Any financed (non-cash) car exists — widget omitted otherwise. */
+  exists: boolean
+  due: DashboardCreditRow[]
+  total: number
+}
+
+export interface DashboardCashAccountSummary {
+  account: CashAccountType
+  /** Expected balance of the open session; null = no open session. */
+  openExpected: number | null
+  lastClosedAt?: string
+  lastClosedAmount?: number
+  closedTodayTotal: number
+  closedTodayCount: number
+}
+
+export interface DashboardCashSummary {
+  accounts: DashboardCashAccountSummary[]
+  /** Sum of open expected balances; null when none is open. */
+  openExpectedTotal: number | null
+}
+
+/**
+ * R5 setup truth (29 Dec 2026) — uncapped server candidate scan for
+ * first-run setup progress. The server scans the whole agency book
+ * and returns only the most-complete candidate rows; the client's
+ * pure computeSetupProgress still decides done/todo, so the rules
+ * live in exactly one place and a complete car/client/location
+ * beyond any client sample can no longer read as todo. Client
+ * identity numbers never cross the wire: presence flags only.
+ */
+export interface SetupCandidates {
+  cars: Array<Record<string, unknown>>
+  clients: Array<{ cinNumber: string | null, passportNumber: string | null, licenseNumber: string | null }>
+  locations: Array<{ name: string | null, values: Array<{ language: string | null, value: string | null }> }>
+  hasCashSession: boolean
+  hasCompletedBooking: boolean
+  totals: { cars: number, clients: number, locations: number }
 }
 
 /**
