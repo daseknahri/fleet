@@ -177,14 +177,16 @@ describe('OpFix27 D3 - CSV export Excel-safety', () => {
     expect(doc).toContain('\r\n')
     expect(doc.endsWith('\r\n')).toBe(true)
     expect(doc).toContain('عميل, été')
-    // All four send sites go through the BOM helper.
+    // Send sites go through the BOM helper; the payments export
+    // streams (R27) and writes the shared CSV_BOM exactly once at
+    // the head instead of building a csvDocument string.
     for (const file of [
       'src/controllers/reportController.ts',
       'src/controllers/cashController.ts',
-      'src/controllers/rentalPaymentController.ts',
     ]) {
       expect(read(file)).toContain('csvDocument(')
     }
+    expect(read('src/controllers/rentalPaymentController.ts')).toContain('write(CSV_BOM + header + CSV_EOL)')
   })
 
   it('trashed columns ride every export; builder CSV carries carTrashed', () => {

@@ -48,7 +48,9 @@ describe('full-proc money guards (source pins)', () => {
   it('mechanic sees no charge amounts, settlement preview or contract PDF', () => {
     const ops = src('controllers/contractOperationController.ts')
     expect(ops).toContain('MONEY_MASKED')
-    expect(ops).toContain('delete row.amount')
+    // R27: charges list routed through the deep mechanic mask (was delete row.amount only)
+    expect(ops).toContain('maskMoneyForRole(')
+    expect(ops).toContain('AgencyRole.Mechanic')
     const routes = src('routes/recurringObligationRoutes.ts')
     expect(routes).toContain('ReadReports')
   })
