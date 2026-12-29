@@ -266,7 +266,9 @@ describe('W2-21 + W2-15 runImport', () => {
     expect(report.created).toBe(0)
     expect(report.validRows).toBe(0)
     expect(report.invalidRows).toBe(2)
-    expect(report.errors.some((e) => e.row === 3 && /passport/i.test(e.message))).toBe(true)
+    // R17 union: structured handler error - field names the sheet
+    // column to fix, message stays clean (no glued field/code).
+    expect(report.errors.some((e) => e.row === 3 && e.field === 'passportNumber')).toBe(true)
     expect(report.errors.some((e) => /rolled back/i.test(e.message))).toBe(true)
 
     // Nothing from the file was kept: the first row's client is gone…

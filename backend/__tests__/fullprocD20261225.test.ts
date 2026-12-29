@@ -43,7 +43,10 @@ describe('Fullproc-D 2026-12-25 - reliability, security, UX-easier', () => {
     const dash = read('../admin/src/pages/Dashboard.tsx')
     expect(dash).toContain('buildTodayQueue(liveBookings)')
     expect(dash).toContain('closingChecklist({')
-    expect(dash).toContain('awaitingList.slice(0, 10)')
+    // R17 union: rows come from the dashboard aggregate when present
+    // (client-derived awaitingList is the fallback); top-10 unchanged.
+    expect(dash).toContain('awaitingRows.slice(0, 10)')
+    expect(dash).toContain('queueAgg.awaiting.rows')
     expect(dash).toContain('strings.CLOSING_TITLE')
     const queue = read('../admin/src/utils/todayQueue.ts')
     expect(queue).toContain('cashSessionOpen: boolean | null')
