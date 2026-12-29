@@ -172,7 +172,7 @@ const MultipleSelect = ({
                       <>
                         <InputAdornment position="start">
                           {option.image ? (
-                            <Avatar src={bookcarsHelper.joinURL(env.CDN_USERS, option.image)} alt="" className="avatar-small suo" />
+                            <Avatar src={bookcarsHelper.joinURL(env.CDN_USERS, option.image) || undefined} alt="" className="avatar-small suo" />
                           ) : (
                             <AccountCircle className="avatar-small suo" color="disabled" />
                           )}
@@ -278,7 +278,7 @@ const MultipleSelect = ({
                       <>
                         <InputAdornment position="start">
                           <img
-                            src={bookcarsHelper.joinURL(env.CDN_CARS, option.image)}
+                            src={bookcarsHelper.joinURL(env.CDN_CARS, option.image) || undefined}
                             alt={option.name}
                             style={{
                               height: env.SELECTED_CAR_OPTION_IMAGE_HEIGHT,
@@ -325,7 +325,7 @@ const MultipleSelect = ({
             return (
               <li {..._props} key={option._id} className={`${props.className} ms-option`}>
                 <span className="option-image">
-                  {option.image ? <Avatar src={bookcarsHelper.joinURL(env.CDN_USERS, option.image)} alt="" className="avatar-medium" /> : <AccountCircle className="avatar-medium" color="disabled" />}
+                  {option.image ? <Avatar src={bookcarsHelper.joinURL(env.CDN_USERS, option.image) || undefined} alt="" className="avatar-medium" /> : <AccountCircle className="avatar-medium" color="disabled" />}
                 </span>
                 <span className="option-name">{option.name}</span>
               </li>
@@ -370,7 +370,7 @@ const MultipleSelect = ({
               <li {..._props} key={option._id} className={`${props.className} ms-option`}>
                 <span className="option-image car-ia">
                   <img
-                    src={bookcarsHelper.joinURL(env.CDN_CARS, option.image)}
+                    src={bookcarsHelper.joinURL(env.CDN_CARS, option.image) || undefined}
                     alt={option.name}
                     style={{
                       height: env.CAR_OPTION_IMAGE_HEIGHT,
