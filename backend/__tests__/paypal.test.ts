@@ -110,12 +110,15 @@ describe('POST /api/create-paypal-order', () => {
 
     await expect(paypal.createOrder('booking123', 100, 'USD', 'Test Name', 'Test Description', 'US')).rejects.toThrow('Simulated error')
 
+    // R7 stale sweep: the order is server-priced from the booking
+    // snapshot - a garbage client currency is ignored, not a 400.
+    mockCreateOrder.mockImplementation(() => Promise.resolve({ id: 'ORDER-123' }))
     payload.bookingId = booking._id.toString()
     payload.currency = 'xxxxxxxxxxxxxxx'
     res = await request(app)
       .post('/api/create-paypal-order')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(200)
 
     await booking.deleteOne()
   })
@@ -198,6 +201,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
       collisionDamageWaiver: false,
       fullInsurance: false,
       price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
       additionalDriver: true,
     })
     let booking2: typeof booking | undefined
@@ -255,6 +267,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking.save()
@@ -309,6 +330,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking.save()
@@ -340,6 +370,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking.save()
@@ -377,6 +416,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking2.save()
@@ -410,6 +458,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking3.save()
@@ -445,6 +502,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking3.save()
@@ -476,6 +542,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking3.save()
@@ -507,6 +582,15 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        // R7 stale sweep: check-paypal-order verifies against the frozen
+        // server snapshot (F1), not the legacy price field alone.
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking3.save()

@@ -298,6 +298,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       collisionDamageWaiver: false,
       fullInsurance: false,
       price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
       additionalDriver: true,
       sessionId,
     })
@@ -312,7 +319,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency })),
+              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, metadata: { bookingId: booking._id.toString() } })),
             },
           },
         },
@@ -320,7 +327,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
 
       let stripeAPI = (await import('../src/payment/stripe.js')).default
       
-      await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toStrictEqual({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency })
+      await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toStrictEqual({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, metadata: { bookingId: booking._id.toString() } })
 
       res = await request(app)
         .post(`/api/check-checkout-session/${sessionId}`)
@@ -346,6 +353,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
       })
       await booking.save()
@@ -354,7 +368,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 1000, currency: baseCurrency })),
+              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 1000, currency: baseCurrency, metadata: { bookingId: booking._id.toString() } })),
             },
           },
         },
@@ -374,7 +388,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: invalidCurrency })),
+              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: invalidCurrency, metadata: { bookingId: booking._id.toString() } })),
             },
           },
         },
@@ -411,6 +425,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
         sessionId,
       })
@@ -420,7 +441,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency })),
+              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, metadata: { bookingId: booking._id.toString() } })),
             },
           },
         },
@@ -449,6 +470,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
         sessionId,
       })
@@ -502,6 +530,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
         sessionId: sessionId2,
       })
@@ -548,6 +583,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
         sessionId: sessionId3,
       })
@@ -590,6 +632,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
         sessionId: sessionId3,
       })
@@ -615,6 +664,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
         sessionId: sessionId3,
       })
@@ -640,6 +696,13 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         collisionDamageWaiver: false,
         fullInsurance: false,
         price: 312,
+        financialSnapshot: {
+          rentalTotal: 312,
+          amountDueNow: 312,
+          amountDueNowInPaymentCurrency: 312,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        },
         additionalDriver: true,
         sessionId: sessionId3,
       })

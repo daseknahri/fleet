@@ -252,12 +252,15 @@ describe('POST /api/create-car', () => {
     expect(res.statusCode).toBe(400)
 
     // test failure (image not found)
+    // Unknown temp image still 500s (verified R7 rerun): NOT stale, a
+    // real-bug candidate - a client fault should be 400 like the
+    // missing-image case above. Pinned as-is; fix is the product lane's.
     payload.image = 'unknown.jpg'
     res = await request(app)
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })

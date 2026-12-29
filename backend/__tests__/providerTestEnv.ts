@@ -21,3 +21,15 @@ process.env.BC_PAYPAL_ENABLED = 'true'
 // carries the proposed 1000 setup fee, which would silently charge
 // it in every commercial test; pin the ruled founding terms here.
 process.env.BC_SUBSCRIPTION_SETUP_MAD = '0'
+// R7 stale sweep: the harness fills every empty .env.example value with a
+// dummy, which made the platform entity look complete (commercialP0
+// expects the honest-empty state: entityComplete false, no invented
+// ICE/RIB). Pin the entity empty, as .env.example ships it.
+for (const key of [
+  'BC_PLATFORM_ENTITY_NAME', 'BC_PLATFORM_ENTITY_ICE', 'BC_PLATFORM_ENTITY_RC',
+  'BC_PLATFORM_ENTITY_IF', 'BC_PLATFORM_ENTITY_PATENTE', 'BC_PLATFORM_ENTITY_ADDRESS',
+  'BC_PLATFORM_ENTITY_CITY', 'BC_PLATFORM_ACCOUNT_HOLDER', 'BC_PLATFORM_BANK_NAME',
+  'BC_PLATFORM_RIB',
+]) {
+  process.env[key] = ''
+}
