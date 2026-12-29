@@ -1005,6 +1005,24 @@ const splitProviderCheckoutAmounts = (snapshot: bookcarsTypes.BookingFinancialSn
  * (checkCheckoutSession / checkPayPalOrder / confirmPaymentIntent) do not
  * pass it, so a customer returning after expiry still cannot resurrect a
  * dead booking. Car-availability conflicts are still enforced either way. */
+/**
+ * R8-500 — a paid checkout whose car / supplier / driver / location
+ * rows no longer exist can never finalise. Thrown by
+ * finalizePaidCheckoutBooking BEFORE any status flip or ledger leg
+ * posts (previously a missing car/driver threw mid-transaction after
+ * the legs posted, and a missing supplier/location silently
+ * finalised). Browser controllers refund the provider payment and
+ * answer 400; reconciliation refunds via its generic path. Deliberately
+ * NOT a BookingConflictError: a conflict is held for retry, a missing
+ * member is terminal.
+ */
+export class MissingBookingMemberError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'MissingBookingMemberError'
+  }
+}
+
 export const finalizePaidCheckoutBooking = async (
   booking: env.Booking,
   provider: 'stripe' | 'paypal',
@@ -1016,6 +1034,34 @@ export const finalizePaidCheckoutBooking = async (
     throw new Error('Verified payment requires a booking snapshot and provider reference')
   }
   const { rent: rentAmount, deposit: depositAmount } = splitProviderCheckoutAmounts(snapshot)
+
+  // R8-500: every member the finalisation touches must still exist,
+  // checked before the transaction so a refusal posts no legs and
+  // flips no status.
+  const memberId = (value: unknown) => ((value as { _id?: unknown })?._id ?? value) as string | undefined
+  // A falsy id is missing, never exists({ _id: undefined }) — Mongoose
+  // strips undefined and exists({}) would match any row.
+  const memberExists = async (model: typeof Car | typeof User | typeof Location, value: unknown) => {
+    const id = memberId(value)
+    return id ? model.exists({ _id: id } as never) : null
+  }
+  const [carExists, supplierExists, driverExists, pickupExists, dropOffExists] = await Promise.all([
+    memberExists(Car, booking.car),
+    memberExists(User, booking.supplier),
+    memberExists(User, booking.driver),
+    memberExists(Location, booking.pickupLocation),
+    memberExists(Location, booking.dropOffLocation),
+  ])
+  const missingMembers = [
+    ...(carExists ? [] : ['car']),
+    ...(supplierExists ? [] : ['supplier']),
+    ...(driverExists ? [] : ['driver']),
+    ...(pickupExists ? [] : ['pickupLocation']),
+    ...(dropOffExists ? [] : ['dropOffLocation']),
+  ]
+  if (missingMembers.length > 0) {
+    throw new MissingBookingMemberError(`Booking ${booking._id} is missing required ${missingMembers.join(', ')}`)
+  }
 
   const originalStatus = booking.status
   const originalExpireAt = booking.expireAt
@@ -1105,7 +1151,14 @@ export const finalizePaidCheckoutBooking = async (
         providerReference: reference,
         actorId: booking.driver?.toString(),
         note: `Verified ${provider} checkout payment`,
-        idempotencyKey: `${provider}-checkout-${reference}-${purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? 'deposit' : 'rent'}`,
+        // R8-500: booking-scoped key. The reference-only key made a
+        // second booking finalising under a previously-used provider
+        // reference throw DUPLICATE_IDEMPOTENCY_KEY (the Stripe
+        // deposit 500: finalisation failed and the legit payment was
+        // refunded). The provider metadata/invoice checks already bind
+        // a payment to its booking; the ledger key only needs to make
+        // THIS booking's replay idempotent.
+        idempotencyKey: `${provider}-checkout-${booking._id}-${reference}-${purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? 'deposit' : 'rent'}`,
         purpose,
         settledAmount: purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? settledDepositAmount : settledRentAmount,
         settledCurrency: snapshot.paymentCurrency,
@@ -1183,7 +1236,7 @@ export const finalizePaidCheckoutBooking = async (
         // keeps money it never finalised. Best effort — a cleanup
         // failure logs, it never masks the original error.
         try {
-          const legs = await RentalPayment.deleteMany({ idempotencyKey: { $in: [`${provider}-checkout-${reference}-rent`, `${provider}-checkout-${reference}-deposit`] } })
+          const legs = await RentalPayment.deleteMany({ idempotencyKey: { $in: [`${provider}-checkout-${booking._id}-${reference}-rent`, `${provider}-checkout-${booking._id}-${reference}-deposit`] } })
           if (legs.deletedCount) {
             logger.info(`[booking.finalizePaidCheckoutBooking] Rollback deleted ${legs.deletedCount} posted leg(s) for booking ${booking._id}`)
           }

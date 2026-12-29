@@ -219,8 +219,10 @@ describe('F1 — paid checkout finalises on standalone Mongo (W4 GAP-07)', () =>
       rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250,
       amountDueNowInPaymentCurrency: 1250, deleteDriver: true,
     })
+    // R8-500: missing members are refused BEFORE any leg posts (typed
+    // MissingBookingMemberError), so there is nothing to roll back.
     await expect(finalizePaidCheckoutBooking(booking, 'stripe', 'pi_r622_driver'))
-      .rejects.toThrow(`Driver ${driver._id.toString()} not found`)
+      .rejects.toThrow('is missing required driver')
     // The booking is restored to its original (Void) status, and no
     // posted leg survives the rollback.
     const saved = await Booking.findById(booking._id).lean()

@@ -79,10 +79,16 @@ export const createPayPalOrder = async (req: Request, res: Response) => {
     // Reuse only while CREATED/APPROVED; anything else (or a failed
     // lookup) creates a fresh order and overwrites the stored id.
     if (booking.paypalOrderId) {
-      const existing = await paypal.getOrder(booking.paypalOrderId).catch((err) => {
-        logger.error(`[paypal.createPayPalOrder] validity check failed for stored order ${booking.paypalOrderId}`, err)
-        return undefined
-      })
+      // R8-500: Promise.resolve().then(...) so a synchronous throw (or
+      // a non-promise return) from the provider module is also a
+      // failed lookup that creates a fresh order below — calling
+      // .catch on the raw return turned it into a 500.
+      const existing = await Promise.resolve()
+        .then(() => paypal.getOrder(booking.paypalOrderId as string))
+        .catch((err) => {
+          logger.error(`[paypal.createPayPalOrder] validity check failed for stored order ${booking.paypalOrderId}`, err)
+          return undefined
+        })
       if (existing && (existing.status === 'CREATED' || existing.status === 'APPROVED')) {
         res.json(booking.paypalOrderId)
         return
@@ -353,6 +359,26 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
     }
     res.status(202).send(`PAYPAL_CAPTURE_PENDING: PayPal order is ${order.status}; the booking is kept until the capture settles or the order expires.`)
   } catch (err) {
+    // R8-500: a booking whose car/supplier/driver/location rows are
+    // gone can never finalise. Refund the capture, then answer the
+    // truthful 400 (the booking data is invalid) instead of the old
+    // throw-into-generic-catch 500 — and never a bare 400 that keeps
+    // the money.
+    if (err instanceof bookingController.MissingBookingMemberError) {
+      logger.error('[paypal.checkPayPalOrder] Booking member missing', err)
+      if (captureId) {
+        const paypal = await import('../payment/paypal.js')
+        const memberRefund = await refundCaptureSafe(paypal, captureId, `bc-missing-member-${req.params.bookingId}`)
+        if (memberRefund !== 'refunded') {
+          res.status(500).send('Booking is missing required details. Payment refund requires support review.')
+          return
+        }
+        res.status(400).send('Booking is missing required details; the payment was refunded')
+        return
+      }
+      res.status(400).send('Booking is missing required details')
+      return
+    }
     if (err instanceof BookingConflictError) {
       if (!captureId) {
         logger.error('[paypal.checkPayPalOrder] Completed order has no capture id', req.params.orderId)

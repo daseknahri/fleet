@@ -926,7 +926,11 @@ export const create = async (req: Request, res: Response) => {
       // rows saved for it (same in the four branches below).
       await deleteCreatedCarAndRows(car._id)
       logger.warn('[car.create] Directory traversal attempt (image)')
-      throw new Error('Invalid image filename')
+      // R8-500: an unusable temp image is a client fault (400, like the
+      // missing-image case above), not a generic throw the catch maps
+      // to 500.
+      res.status(400).send('Invalid image')
+      return
     }
 
     const tempDir = path.resolve(env.CDN_TEMP_CARS)
@@ -938,7 +942,8 @@ export const create = async (req: Request, res: Response) => {
     if (!sourcePath.startsWith(tempDir + path.sep)) {
       await deleteCreatedCarAndRows(car._id)
       logger.warn('[car.create] Source path escape attempt')
-      throw new Error('Invalid image path')
+      res.status(400).send('Invalid image')
+      return
     }
 
     if (await helper.pathExists(sourcePath)) {
@@ -947,7 +952,8 @@ export const create = async (req: Request, res: Response) => {
       // 3. Restrict allowed extensions
       if (!env.allowedImageExtensions.includes(ext)) {
         await deleteCreatedCarAndRows(car._id)
-        throw new Error('Invalid image type')
+        res.status(400).send('Invalid image')
+        return
       }
 
       const filename = `${car._id}_${Date.now()}${ext}`
@@ -957,7 +963,8 @@ export const create = async (req: Request, res: Response) => {
       if (!newPath.startsWith(carsDir + path.sep)) {
         await deleteCreatedCarAndRows(car._id)
         logger.warn('[car.create] Destination path escape attempt')
-        throw new Error('Invalid image destination')
+        res.status(400).send('Invalid image')
+        return
       }
 
       await asyncFs.rename(sourcePath, newPath)
@@ -966,7 +973,10 @@ export const create = async (req: Request, res: Response) => {
       await car.save()
     } else {
       await deleteCreatedCarAndRows(car._id)
-      throw new Error(`Image ${safeImage} not found`)
+      // R8-500: unknown temp image (stale upload / double submit) is a
+      // client fault — 400, and the half-created car is already gone.
+      res.status(400).send('Invalid image')
+      return
     }
     // --------- image ---------
 
@@ -2237,7 +2247,9 @@ export const deleteTempImage = async (req: Request, res: Response) => {
     if (await helper.pathExists(targetPath)) {
       await asyncFs.unlink(targetPath)
     } else {
-      throw new Error(`[car.deleteTempImage] temp image ${image} not found`)
+      // R8-500: deleting an unknown temp image is a 404, not a 500.
+      res.status(404).send('Temp image not found')
+      return
     }
 
     res.sendStatus(200)

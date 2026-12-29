@@ -660,6 +660,23 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
     await booking.deleteOne()
     res.status(400).send(session.payment_status)
   } catch (err) {
+    // R8-500: same missing-member contract as checkPayPalOrder —
+    // refund the succeeded intent, then 400, never 500-with-money-kept.
+    if (err instanceof bookingController.MissingBookingMemberError) {
+      logger.error('[stripe.checkCheckoutSession] Booking member missing', err)
+      if (stripePaymentIntentId) {
+        const stripeAPI = (await import('../payment/stripe.js')).default
+        const memberRefund = await refundSucceededIntent(stripeAPI, stripePaymentIntentId, `missing-member-${stripePaymentIntentId}`)
+        if (memberRefund === 'failed') {
+          res.status(500).send('Booking is missing required details. Payment refund requires support review.')
+          return
+        }
+        res.status(400).send('Booking is missing required details; the payment was refunded')
+        return
+      }
+      res.status(400).send('Booking is missing required details')
+      return
+    }
     if (err instanceof BookingConflictError) {
       if (!stripePaymentIntentId) {
         logger.error('[stripe.checkCheckoutSession] Paid session has no payment intent', req.params.sessionId)
