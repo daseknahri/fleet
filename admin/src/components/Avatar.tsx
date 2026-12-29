@@ -518,14 +518,14 @@ const Avatar = ({
       {avatar ? (
         readonly ? (
           type === bookcarsTypes.RecordType.Car ? (
-            <img style={carImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar)} alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
+            <img style={carImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
           )
             : type === bookcarsTypes.RecordType.Location ? (
-              <img style={locationImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar)} alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
+              <img style={locationImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
             )
               : type === bookcarsTypes.RecordType.Supplier ? (
                 <div className="supplier-avatar-readonly">
-                  <img src={bookcarsHelper.joinURL(cdn(), avatar)} alt={avatarRecord && (avatarRecord as bookcarsTypes.User).fullName} />
+                  <img src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.User).fullName} />
                 </div>
               ) : verified && avatarRecord && (avatarRecord as bookcarsTypes.User).verified ? (
                 <Badge
@@ -617,16 +617,16 @@ const Avatar = ({
             >
               {type === bookcarsTypes.RecordType.Car ? (
                 <div className="car-avatar">
-                  <img src={bookcarsHelper.joinURL(cdn(), avatar)} alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
+                  <img src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
                 </div>
               )
                 : type === bookcarsTypes.RecordType.Location ? (
                   <div className="car-avatar">
-                    <img src={bookcarsHelper.joinURL(cdn(), avatar)} alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
+                    <img src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
                   </div>
                 )
                   : type === bookcarsTypes.RecordType.Supplier ? (
-                    <img style={supplierImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar)} alt={avatarRecord && (avatarRecord as bookcarsTypes.User).fullName} />
+                    <img style={supplierImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.User).fullName} />
                   ) : (
                     <MaterialAvatar src={userAvatarUrl} alt={(avatarRecord as bookcarsTypes.User)?.fullName || ''} className={size ? `avatar-${size}` : 'avatar'} />
                   )}
