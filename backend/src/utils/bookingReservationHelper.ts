@@ -184,15 +184,29 @@ export const notTemporaryBookingFilter = () => ({
   $or: [{ expireAt: null }, { status: { $ne: bookcarsTypes.BookingStatus.Void } }],
 })
 
+export interface ConflictingBookingDetail {
+  reference: string
+  from: Date
+  to: Date
+}
+
 export class BookingConflictError extends Error {
   /** GA-PAR-10: the conflicting booking's id when the conflict is a
    * booking-vs-booking overlap (never set for maintenance conflicts). */
   conflictingBookingId?: string
+  /** R19 (gap-hunt #4): reference + window of the booking holding the
+   * car, so the operator 409 names WHO blocks the dates instead of
+   * sending staff hunting the calendar. Reference/dates only - never
+   * client name or phone (this message also reaches checkout). */
+  conflictingBooking?: ConflictingBookingDetail
 
-  constructor(conflictingBookingId?: string) {
-    super('The car is no longer available for the selected rental dates')
+  constructor(conflictingBookingId?: string, conflictingBooking?: ConflictingBookingDetail) {
+    super(conflictingBooking
+      ? `The car is no longer available for the selected rental dates - reserved by booking ${conflictingBooking.reference} from ${new Date(conflictingBooking.from).toISOString()} to ${new Date(conflictingBooking.to).toISOString()}. Choose other dates or another car.`
+      : 'The car is no longer available for the selected rental dates')
     this.name = 'BookingConflictError'
     this.conflictingBookingId = conflictingBookingId
+    this.conflictingBooking = conflictingBooking
   }
 }
 
@@ -502,7 +516,7 @@ export const checkBookingAvailability = async (
     // status still says (GAQ12B1: completed lifecycle + reserved status
     // blocked the car for its window indefinitely).
     lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] },
-  }).select('_id').lean()
+  }).select('_id reference from to').lean()
 
   if (session) {
     query.session(session)
@@ -515,7 +529,11 @@ export const checkBookingAvailability = async (
         || options.overlapExceptionConflictingBookingId === conflict._id.toString())) {
       options.onBookingConflict?.(conflict._id.toString())
     } else {
-      throw new BookingConflictError(conflict._id.toString())
+      throw new BookingConflictError(conflict._id.toString(), {
+        reference: conflict.reference || conflict._id.toString().slice(-8).toUpperCase(),
+        from: conflict.from,
+        to: conflict.to,
+      })
     }
   }
 }
@@ -637,7 +655,10 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
               options.onBookingConflict?.(otherId)
             }
           } else {
-            throw new BookingConflictError((second._id || first._id)?.toString())
+            const other = second._id ? second : first
+            throw new BookingConflictError(other._id?.toString(), other.reference
+              ? { reference: other.reference, from: other.from, to: other.to }
+              : undefined)
           }
         }
       }
@@ -814,6 +835,8 @@ export const findDueInWindowSchedule = async (
 
 export interface RestoreConflict {
   conflictingBookingId?: string
+  /** R19 (gap-hunt #4): the blocking booking's reference + window. */
+  conflictingBooking?: ConflictingBookingDetail
   /** A scheduled/in-progress maintenance work order covers the window. */
   maintenance?: boolean
   /** F7 / W3 M-4 — an overdue maintenance schedule blocks the car. */
@@ -884,7 +907,16 @@ export const findBookingConflictForRestore = async (booking: env.Booking): Promi
     to: { $gt: booking.from },
     $or: reservationStatusOr(now),
     lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] },
-  }).select('_id').lean()
+  }).select('_id reference from to').lean()
 
-  return conflict ? { conflictingBookingId: conflict._id.toString() } : {}
+  return conflict
+    ? {
+      conflictingBookingId: conflict._id.toString(),
+      conflictingBooking: {
+        reference: conflict.reference || conflict._id.toString().slice(-8).toUpperCase(),
+        from: conflict.from,
+        to: conflict.to,
+      },
+    }
+    : {}
 }

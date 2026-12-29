@@ -95,9 +95,9 @@ const UpdateCar = () => {
       insuranceProvider: '',
       insurancePolicyNumber: '',
       insuranceType: bookcarsTypes.CarInsuranceType.TousRisques,
-      franchiseAmount: '5000',
-      franchiseReducedAmount: '2000',
-      franchiseBuybackDailyRate: '70',
+      franchiseAmount: '',
+      franchiseReducedAmount: '',
+      franchiseBuybackDailyRate: '',
       supplier: undefined,
       minimumAge: String(env.MINIMUM_AGE),
       locations: [],
@@ -549,9 +549,9 @@ const UpdateCar = () => {
               setValue('insuranceProvider', _car.insuranceProvider || '')
               setValue('insurancePolicyNumber', _car.insurancePolicyNumber || '')
               setValue('insuranceType', _car.insuranceType || bookcarsTypes.CarInsuranceType.TousRisques)
-              setValue('franchiseAmount', _car.franchiseAmount !== undefined && _car.franchiseAmount !== null ? String(_car.franchiseAmount) : '5000')
-              setValue('franchiseReducedAmount', _car.franchiseReducedAmount !== undefined && _car.franchiseReducedAmount !== null ? String(_car.franchiseReducedAmount) : '2000')
-              setValue('franchiseBuybackDailyRate', _car.franchiseBuybackDailyRate !== undefined && _car.franchiseBuybackDailyRate !== null ? String(_car.franchiseBuybackDailyRate) : '70')
+              setValue('franchiseAmount', _car.franchiseAmount !== undefined && _car.franchiseAmount !== null ? String(_car.franchiseAmount) : '')
+              setValue('franchiseReducedAmount', _car.franchiseReducedAmount !== undefined && _car.franchiseReducedAmount !== null ? String(_car.franchiseReducedAmount) : '')
+              setValue('franchiseBuybackDailyRate', _car.franchiseBuybackDailyRate !== undefined && _car.franchiseBuybackDailyRate !== null ? String(_car.franchiseBuybackDailyRate) : '')
               // Scorecard #17: garage block load-back (this form is the
               // car-detail display of the block).
               if (_car.garage) {

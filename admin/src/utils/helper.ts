@@ -141,6 +141,11 @@ export const getDuplicateCreateError = (err: unknown): DuplicateCreateError | nu
 export const localizeConflictReason = (reason?: string): string => {
   const text = (reason || '').trim()
   if (!text) return ''
+  const named = /reserved by booking (\S+) from (\S+) to (\S+)\./.exec(text)
+  if (named) {
+    return paymentStrings.CONFLICT_CAR_UNAVAILABLE_NAMED
+      .replace('{reference}', named[1]).replace('{from}', named[2]).replace('{to}', named[3])
+  }
   if (/no longer available|Car unavailable|conflicts with an existing booking/i.test(text)) return paymentStrings.CONFLICT_CAR_UNAVAILABLE
   if (/maintenance/i.test(text)) return paymentStrings.CONFLICT_MAINTENANCE
   if (/expired document/i.test(text)) return paymentStrings.CONFLICT_DOCUMENT

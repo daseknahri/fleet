@@ -8,6 +8,8 @@ import ScrollToTop from '@/components/ScrollToTop'
 import OfflineBanner from '@/components/OfflineBanner'
 import NProgressIndicator from '@/components/NProgressIndicator'
 import ErrorBoundary from '@/components/ErrorBoundary'
+import PermissionGuard from '@/components/PermissionGuard'
+import { AgencyPermission } from '@/context/AgencyPermissionContext'
 
 const Header = lazy(() => import('@/components/Header'))
 const SignIn = lazy(() => import('@/pages/SignIn'))
@@ -111,12 +113,12 @@ const router = createBrowserRouter([
     { path: 'expenses', element: <Maintenance /> },
       { path: 'payments', element: <Payments /> },
       { path: 'whatsapp-payments', element: <WhatsAppPayments /> },
-      { path: 'caisse', element: <CashJournal /> },
+      { path: 'caisse', element: <PermissionGuard permission={AgencyPermission.ReadCash}><CashJournal /></PermissionGuard> },
       { path: 'team', element: <Team /> },
       { path: 'reports', element: <Reports /> },
       { path: 'approbations', element: <Approbations /> },
       { path: 'invoices', element: <Invoices /> },
-      { path: 'agents', element: <Agents /> },
+      { path: 'agents', element: <PermissionGuard permission={AgencyPermission.ReadAgents}><Agents /></PermissionGuard> },
       { path: 'reminders', element: <Reminders /> },
       { path: 'imports', element: <Imports /> },
       // GA-PAR-22: one trash page, three tabs (bookings / clients / cars).

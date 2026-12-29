@@ -97,6 +97,10 @@ const Agents = () => {
   const [settlements, setSettlements] = useState<bookcarsTypes.AgentSettlement[]>([])
 
   const load = useCallback(async () => {
+    if (agentsDenied) {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setLoadError(false)
     try {
@@ -111,7 +115,7 @@ const Agents = () => {
     } finally {
       setLoading(false)
     }
-  }, [supplierScope])
+  }, [supplierScope, agentsDenied])
 
   const onLoad = useCallback(() => {
     load()
@@ -261,8 +265,9 @@ const Agents = () => {
   }
 
   if (agentsDenied) {
+    // R19: no onLoad here - the denied state must not fire the page APIs.
     return (
-      <Layout strict onLoad={onLoad}>
+      <Layout strict>
         <AccessDenied />
       </Layout>
     )

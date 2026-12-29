@@ -2717,7 +2717,7 @@ export const updateAvatar = async (req: Request, res: Response) => {
         && user.supplier?.equals(sessionUser._id))
     )
     if (!canManageAvatar || !user) {
-      res.status(403).send('Forbidden: You cannot delete this avatar')
+      res.status(403).send('Forbidden: You cannot update this avatar')
       return
     }
 
@@ -2791,7 +2791,7 @@ export const deleteAvatar = async (req: Request, res: Response) => {
         && user.supplier?.equals(sessionUser._id))
     )
     if (!canManageAvatar || !user) {
-      res.status(403).send('Forbidden: You cannot update this avatar')
+      res.status(403).send('Forbidden: You cannot delete this avatar')
       return
     }
 

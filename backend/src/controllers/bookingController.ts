@@ -8818,7 +8818,9 @@ export const restoreBookings = async (req: Request, res: Response) => {
           ? booking.overlapException?.conflictingBooking?.toString()
           : undefined
         if (exceptedId !== conflict.conflictingBookingId) {
-          res.status(409).send(`OVERLAP: Booking ${booking._id.toString()} conflicts with booking ${conflict.conflictingBookingId} for the selected dates.`)
+          res.status(409).send(conflict.conflictingBooking
+            ? `OVERLAP: Booking ${booking.reference || booking._id.toString()} conflicts with booking ${conflict.conflictingBooking.reference} from ${new Date(conflict.conflictingBooking.from).toISOString()} to ${new Date(conflict.conflictingBooking.to).toISOString()} for the selected dates.`
+            : `OVERLAP: Booking ${booking._id.toString()} conflicts with booking ${conflict.conflictingBookingId} for the selected dates.`)
           return
         }
       }

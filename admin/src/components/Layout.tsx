@@ -24,6 +24,16 @@ const Layout = ({
 }: LayoutProps) => {
   const { user, userLoaded, setUnauthorized, unauthorized } = useUserContext() as UserContextType
   const [loading, setLoading] = useState(true)
+  // R19 (gap-hunt #7): user revalidation on navigation flips
+  // userLoaded false->true; hiding children for that window
+  // unmounted every page and remounted it (dashboard loaded its
+  // queues twice). Once loaded once, keep children mounted.
+  const [everLoaded, setEverLoaded] = useState(false)
+  useEffect(() => {
+    if (userLoaded) {
+      setEverLoaded(true)
+    }
+  }, [userLoaded])
 
   useEffect(() => {
     const currentUser = UserService.getCurrentUser()
@@ -71,7 +81,7 @@ const Layout = ({
     <>
       {((!user && !loading) || (user && user.verified) || !strict) && !unauthorized ? (
         <main className="content" style={style || {}}>
-          {userLoaded && children}
+          {(userLoaded || everLoaded) && children}
         </main>
       ) : (
         !loading && !unauthorized && (

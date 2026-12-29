@@ -158,8 +158,14 @@ const CashJournal = () => {
 
   const onLoad = useCallback(async (currentUser?: bookcarsTypes.User) => {
     if (!currentUser) {
- setLoading(false); return 
+ setLoading(false); return
 }
+    // R19 (gap-hunt #6): denied / permissions-pending staff never fire
+    // the cash APIs (route guard owns the denied screen).
+    if (cashDenied || (currentUser.type === bookcarsTypes.UserType.Staff && !agencyPermissions?.loaded)) {
+      setLoading(false)
+      return
+    }
     setUser(currentUser)
     // Admin pages must select an agency before mutating; reads stay unscoped
     // until the operator picks one so the list can show every agency.
@@ -265,7 +271,7 @@ const CashJournal = () => {
 } finally {
  setLoading(false) 
 }
-  }, [agencies.length, agencyId, accountFocus, from, to])
+  }, [agencies.length, agencyId, accountFocus, from, to, cashDenied, agencyPermissions?.loaded])
 
   useEffect(() => {
     if (user?.type === bookcarsTypes.RecordType.Admin && agencyId) {

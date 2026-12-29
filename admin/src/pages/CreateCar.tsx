@@ -102,13 +102,16 @@ const CreateCar = () => {
       insuranceProvider: '',
       insurancePolicyNumber: '',
       insuranceType: bookcarsTypes.CarInsuranceType.TousRisques,
-      franchiseAmount: '5000',
-      franchiseReducedAmount: '2000',
-      franchiseBuybackDailyRate: '70',
+      // R19 (gap-hunt #8): no unconfirmed money prefills - franchise
+      // trio starts blank (sent only when the operator types it),
+      // same class as the confirm-gated deposit suggestion below.
+      franchiseAmount: '',
+      franchiseReducedAmount: '',
+      franchiseBuybackDailyRate: '',
       supplier: undefined,
       minimumAge: '23',
       locations: [],
-      dailyPrice: '300',
+      dailyPrice: '', // R19: operator types the real price, no 300 prefill
       discountedDailyPrice: '',
       hourlyPrice: '',
       discountedHourlyPrice: '',
@@ -118,7 +121,7 @@ const CreateCar = () => {
       discountedWeeklyPrice: '',
       monthlyPrice: '',
       discountedMonthlyPrice: '',
-      deposit: '1500', // 5x the 300 MAD/day prefill, clamped 1,500-5,000 (HELP_DEPOSIT_DEFAULT)
+      deposit: '1500', // suggestion only, confirm-gated below (HELP_DEPOSIT_DEFAULT)
       // Publish gate: a new car starts OFF the public storefront;
       // the operator turns "Listed in search results" on when the
       // car (photos, price, papers) is ready to be booked.

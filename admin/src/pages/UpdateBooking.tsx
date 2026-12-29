@@ -969,10 +969,13 @@ const UpdateBooking = () => {
         : booking?.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
           ? 'complete'
           : null
+  // R19 (gap-hunt #8): the sticky bar only JUMPS to ContractOperations,
+  // whose own button carries the bare label (التسليم). Label the jump
+  // as the next step so the same bare word never shows twice.
   const nextActionLabel = nextAction === 'confirm' ? strings.CONFIRM_RESERVATION
-    : nextAction === 'handover' ? coStrings.HANDOVER
-    : nextAction === 'return' ? coStrings.RETURN
-    : nextAction === 'complete' ? coStrings.COMPLETE
+    : nextAction === 'handover' ? coStrings.STEP_HANDOVER_NEXT
+    : nextAction === 'return' ? coStrings.STEP_RETURN_NEXT
+    : nextAction === 'complete' ? coStrings.STEP_COMPLETE_NEXT
     : ''
   // 19 Dec ruling — hierarchy: the one next action lives in a sticky
   // bar (below), Cancel / no-show / Delete are demoted to a quiet

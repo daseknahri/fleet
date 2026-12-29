@@ -252,6 +252,11 @@ const defaultPrefs = (): WidgetPrefs => ({
   hidden: [],
 })
 
+// R19 (gap-hunt #7): see loadBookings - survives the Layout
+// double-mount so one dashboard load makes one queue call.
+interface DashboardBookingsResult { queueAgg: bookcarsTypes.DashboardQueue | null, rows: Booking[], partial: boolean }
+let dashboardBookingsCache: { key: string, at: number, promise: Promise<DashboardBookingsResult | null> } | null = null
+
 const Dashboard = () => {
   const agencyPermissions = useAgencyPermissions()
   const canManageBookings = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageBookings)
@@ -270,6 +275,14 @@ const Dashboard = () => {
   // list; the effect below runs them once it lands.
   const permissionsRef = useRef(agencyPermissions)
   const permLoadsDoneRef = useRef(false)
+  // R19 (gap-hunt #7): one queue call per dashboard load. Layout
+  // refires onLoad when the user object identity changes and the
+  // permission/supplier effects used to reload on top - 3 aggregate
+  // calls per load. onLoad now runs once per user, staff wait for
+  // permissions (correct supplier first time), and loadBookings
+  // dedupes concurrent calls for the same supplier set.
+  const onLoadStartedForRef = useRef<string>('')
+  const staffLoadDeferredRef = useRef(false)
 
   useEffect(() => {
     agencySupplierRef.current = agencyPermissions?.supplier || null
@@ -312,16 +325,31 @@ const Dashboard = () => {
   const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs>(defaultPrefs)
   const prefsLoadedForRef = useRef<string>('')
 
-  const loadBookings = useCallback(async (supplierIds: string[]) => {
+  const loadBookings = useCallback((supplierIds: string[]): Promise<void> => {
+    const key = supplierIds.join(',')
+    // Module-level (not a ref): Layout unmounts the page while the
+    // user revalidates on navigation, so refs reset and the remount
+    // loaded again. A 5s same-key cache makes the remount await the
+    // first load's answer instead of a second queue call; a failed
+    // load clears it so the retry buttons always refetch.
+    const applyResult = (result: DashboardBookingsResult | null) => {
+      if (!result) {
+        return
+      }
+      setQueueAgg(result.queueAgg)
+      setBookingsBlock({ status: 'ready', data: result.rows, partial: result.partial })
+    }
+    if (dashboardBookingsCache?.key === key && Date.now() - dashboardBookingsCache.at < 5000) {
+      return dashboardBookingsCache.promise.then(applyResult)
+    }
+    const promise = (async (): Promise<DashboardBookingsResult | null> => {
     setBookingsBlock((b) => ({ ...b, status: 'loading' }))
     try {
       // R16: server aggregate queue - exact counts + top rows in one
       // slim answer (~2.9 KB/row x every booking was the R14
       // residual). Shape-validated in the service.
       const data = await BookingService.getDashboardQueue(supplierIds)
-      setQueueAgg(data)
-      setBookingsBlock({ status: 'ready', data: [], partial: false })
-      return
+      return { queueAgg: data, rows: [], partial: false }
     } catch {
       // Fall through to the paged walk: an aggregate failure (old
       // backend, bad shape, timeout) must never render guessed
@@ -335,12 +363,20 @@ const Dashboard = () => {
         (page, size) => BookingService.getBookings({ suppliers: supplierIds, statuses }, page, size),
         PAGE_SIZE,
       )
-      setQueueAgg(null)
-      setBookingsBlock({ status: 'ready', data: rows, partial })
+      return { queueAgg: null, rows, partial }
     } catch (error) {
       setBookingsBlock((b) => ({ ...b, status: 'error' }))
       helper.error(error)
+      return null
     }
+    })()
+    dashboardBookingsCache = { key, at: Date.now(), promise }
+    void promise.then((result) => {
+      if (!result && dashboardBookingsCache?.promise === promise) {
+        dashboardBookingsCache = null
+      }
+    })
+    return promise.then(applyResult)
   }, [])
 
   const loadCars = useCallback(async (supplierIds: string[]) => {
@@ -494,6 +530,10 @@ const Dashboard = () => {
       setChargesBlock((b) => ({ ...b, status: 'error' }))
       return
     }
+    if (onLoadStartedForRef.current === u._id) {
+      return
+    }
+    onLoadStartedForRef.current = u._id || ''
     setUser(u)
     userRef.current = u
     isAdminRef.current = helper.admin(u)
@@ -503,6 +543,12 @@ const Dashboard = () => {
       permLoadsDoneRef.current = true
       void loadOverdue()
       void loadCharges()
+    } else {
+      // R19: staff bookings/cars/queue also wait - the first load
+      // used the staff member's own id as supplier and the correction
+      // effect then loaded everything a second time.
+      staffLoadDeferredRef.current = true
+      return
     }
     try {
       // F8 / W5 D6 — the supplier filter is the AGENCY id, never the
@@ -559,7 +605,17 @@ const Dashboard = () => {
     permLoadsDoneRef.current = true
     void loadOverdue()
     void loadCharges()
-    void loadQueue(supplierIdsRef.current)
+    if (staffLoadDeferredRef.current) {
+      // R19: the one staff load, with the real agency supplier id.
+      staffLoadDeferredRef.current = false
+      const supplierIds = [agencyPermissions.supplier || user._id || '']
+      supplierIdsRef.current = supplierIds
+      void loadBookings(supplierIds)
+      void loadCars(supplierIds)
+      void loadQueue(supplierIds)
+    } else {
+      void loadQueue(supplierIdsRef.current)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agencyPermissions, user])
 
