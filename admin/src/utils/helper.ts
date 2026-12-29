@@ -5,6 +5,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/cars'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { strings as paymentStrings } from '@/lang/payments'
 import env from '@/config/env.config'
 import * as UserService from '@/services/UserService'
 import { sanitizeApiErrorText } from '@/utils/formValidation'
@@ -130,6 +131,22 @@ export const getDuplicateCreateError = (err: unknown): DuplicateCreateError | nu
     return { code: 'EMAIL_ALREADY_EXISTS', field: 'email' }
   }
   return null
+}
+
+/**
+ * R16 i18n: conflictReason/holdDetail arrive as English backend prose
+ * inside otherwise-localized payment responses. Map the known shapes to
+ * localized operator text; unknown detail passes through for support.
+ */
+export const localizeConflictReason = (reason?: string): string => {
+  const text = (reason || '').trim()
+  if (!text) return ''
+  if (/no longer available|Car unavailable|conflicts with an existing booking/i.test(text)) return paymentStrings.CONFLICT_CAR_UNAVAILABLE
+  if (/maintenance/i.test(text)) return paymentStrings.CONFLICT_MAINTENANCE
+  if (/expired document/i.test(text)) return paymentStrings.CONFLICT_DOCUMENT
+  if (/held|unfinalisable|manual review/i.test(text) && !/provider|refund/i.test(text)) return paymentStrings.CONFLICT_HELD
+  if (/provider|refund/i.test(text)) return paymentStrings.CONFLICT_PROVIDER
+  return text
 }
 
 export const error = (err?: unknown, message?: string) => {

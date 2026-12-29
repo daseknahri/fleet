@@ -50,7 +50,7 @@ const Footer = () => {
           </ul>
         </div>
         <div className="main-section">
-          <div className="title">Contact</div>
+          <div className="title">{strings.CONTACT}</div>
           {brand.address && <p className="footer-address">{brand.address}</p>}
           <ul className="links">
             {brand.phoneHref && <li><Link href={brand.phoneHref} underline="hover" color="inherit">{brand.phoneDisplay}</Link></li>}

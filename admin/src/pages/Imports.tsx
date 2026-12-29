@@ -180,6 +180,7 @@ const Imports = () => {
                       <TableRow>
                         <TableCell>{strings.ROW}</TableCell>
                         <TableCell>{strings.FIELD}</TableCell>
+                        <TableCell>{strings.CODE}</TableCell>
                         <TableCell>{strings.MESSAGE}</TableCell>
                       </TableRow>
                     </TableHead>
@@ -188,6 +189,7 @@ const Imports = () => {
                         <TableRow key={`${err.row}-${idx}`}>
                           <TableCell>{err.row}</TableCell>
                           <TableCell>{err.field || '—'}</TableCell>
+                          <TableCell>{err.code || '—'}</TableCell>
                           <TableCell>{err.message}</TableCell>
                         </TableRow>
                       ))}

@@ -4724,6 +4724,8 @@ export enum ImportEntity {
 export interface ImportRowError {
   row: number
   field?: string
+  /** R16 i18n: stable machine code, rendered under a localized label. */
+  code?: string
   message: string
 }
 

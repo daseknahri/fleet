@@ -84,6 +84,8 @@ export type ImportEntity = 'cars' | 'clients' | 'bookings' | 'expenses'
 export interface ImportRowError {
   row: number
   field?: string
+  /** R16 i18n: stable machine code, rendered under a localized label. */
+  code?: string
   message: string
 }
 
@@ -667,25 +669,23 @@ const invokeHandler = async (
   return captured
 }
 
-const handlerErrorMessage = (result: CapturedResult, fallback: string): string => {
+// R16 i18n: structured API errors ({ message, code, field }) reach the
+// import report as separate field/code values, rendered under localized
+// labels - never glued onto the message as "(field / code)".
+const handlerError = (result: CapturedResult, fallback: string): { message: string, field?: string, code?: string } => {
   if (typeof result.body === 'string' && result.body.trim()) {
-    return result.body.trim()
+    return { message: result.body.trim() }
   }
-  // Structured API errors ({ message, code, field }) must reach the
-  // import report with the field named - the operator fixing the
-  // sheet needs "passportNumber", not a generic status line. The
-  // string-only shape dropped every sendApiError body to the fallback.
   if (result.body && typeof result.body === 'object') {
     const body = result.body as { message?: unknown, code?: unknown, field?: unknown }
     const message = typeof body.message === 'string' && body.message.trim() ? body.message.trim() : ''
     const field = typeof body.field === 'string' && body.field.trim() ? body.field.trim() : ''
     const code = typeof body.code === 'string' && body.code.trim() ? body.code.trim() : ''
     if (message || field || code) {
-      const named = [field, code].filter(Boolean).join(' / ')
-      return named ? `${message || fallback} (${named})` : message
+      return { message: message || fallback, ...(field ? { field } : {}), ...(code ? { code } : {}) }
     }
   }
-  return fallback
+  return { message: fallback }
 }
 
 // ---------------------------------------------------------------------------
@@ -1535,7 +1535,7 @@ export const runImport = async (
           }).select('_id').lean()
           recordCreated(candidate.row, stored?._id.toString())
         } else {
-          report.errors.push({ row: candidate.row, message: handlerErrorMessage(result, `Client could not be created (status ${result.status})`) })
+          report.errors.push({ row: candidate.row, ...handlerError(result, `Client could not be created (status ${result.status})`) })
           commitFailureRow = candidate.row
           break
         }
@@ -1560,7 +1560,7 @@ export const runImport = async (
           const id = (result.body as { _id?: unknown } | undefined)?._id
           recordCreated(candidate.row, id ? String(id) : undefined)
         } else {
-          report.errors.push({ row: candidate.row, message: handlerErrorMessage(result, `Expense could not be created (status ${result.status})`) })
+          report.errors.push({ row: candidate.row, ...handlerError(result, `Expense could not be created (status ${result.status})`) })
           commitFailureRow = candidate.row
           break
         }
@@ -1597,9 +1597,9 @@ export const runImport = async (
         } else {
           report.errors.push({
             row: candidate.row,
-            message: result.status === 409
-              ? 'Car unavailable for these dates: conflicts with an existing booking'
-              : handlerErrorMessage(result, `Booking could not be created (status ${result.status})`),
+            ...(result.status === 409
+              ? { field: 'from', code: 'BOOKING_CONFLICT', message: 'Car unavailable for these dates: conflicts with an existing booking' }
+              : handlerError(result, `Booking could not be created (status ${result.status})`)),
           })
           commitFailureRow = candidate.row
           break

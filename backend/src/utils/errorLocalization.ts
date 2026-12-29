@@ -17,7 +17,7 @@ import { resolveRequestLanguage } from './apiError'
 // Language resolution reuses R22's resolveRequestLanguage
 // (:language param, ?lang=, Accept-Language from the app language).
 
-type Lang = 'fr' | 'ar' | 'es'
+export type Lang = 'fr' | 'ar' | 'es'
 type Triple = [string, string, string] // fr, ar, es
 
 const LANG_INDEX: Record<Lang, number> = { fr: 0, ar: 1, es: 2 }
@@ -330,6 +330,22 @@ const EXACT: Record<string, Triple> = {
   'Payment currency mismatch': ['Devise de paiement différente.', 'عملة الدفع مختلفة.', 'Moneda de pago distinta.'],
   'Payment amount mismatch': ['Montant de paiement différent.', 'مبلغ الدفع مختلف.', 'Importe de pago distinto.'],
   'Odometer reading is required for this schedule': ['Relevé kilométrique requis pour ce planning.', 'قراءة العداد مطلوبة لهذا الجدول.', 'Lectura del odómetro requerida para este programa.'],
+  // R16 i18n: overlap 409 + import report/file messages.
+  'The car is no longer available for the selected rental dates': ['Le véhicule n’est plus disponible aux dates sélectionnées : une autre réservation ou un blocage occupe ces dates. Choisissez d’autres dates ou un autre véhicule.', 'السيارة لم تعد متاحة في التواريخ المختارة: حجز آخر أو حظر يشغل هذه التواريخ. اختر تواريخ أخرى أو سيارة أخرى.', 'El vehículo ya no está disponible en las fechas seleccionadas: otra reserva o un bloqueo ocupa esas fechas. Elige otras fechas u otro vehículo.'],
+  'Car unavailable for these dates: conflicts with an existing booking': ['Véhicule indisponible à ces dates : conflit avec une réservation existante.', 'السيارة غير متاحة في هذه التواريخ: تعارض مع حجز موجود.', 'Vehículo no disponible en estas fechas: conflicto con una reserva existente.'],
+  'Car unavailable for these dates: maintenance block': ['Véhicule indisponible à ces dates : blocage maintenance.', 'السيارة غير متاحة في هذه التواريخ: حظر صيانة.', 'Vehículo no disponible en estas fechas: bloqueo de mantenimiento.'],
+  'Invalid locations for supplier': ['Lieux invalides pour cette agence.', 'مواقع غير صالحة لهذه الوكالة.', 'Ubicaciones no válidas para esta agencia.'],
+  'Company name is required for company clients': ['Nom de société requis pour les clients entreprise.', 'اسم الشركة مطلوب لعملاء الشركات.', 'Nombre de empresa requerido para clientes empresa.'],
+  'Client is trashed and cannot be booked (CLIENT_TRASHED)': ['Client dans la corbeille : réservation impossible.', 'العميل في سلة المهملات: الحجز غير ممكن.', 'Cliente en la papelera: no se puede reservar.'],
+  'Client is blocked and cannot be booked (CLIENT_BLOCKED)': ['Client bloqué : réservation impossible.', 'العميل محظور: الحجز غير ممكن.', 'Cliente bloqueado: no se puede reservar.'],
+  'Possible duplicate: an expense with the same date, car (or general), category and amount already exists': ['Doublon possible : une dépense avec la même date, le même véhicule (ou générale), la même catégorie et le même montant existe déjà.', 'تكرار محتمل: توجد مصروفات بنفس التاريخ والسيارة (أو عامة) والفئة والمبلغ.', 'Posible duplicado: ya existe un gasto con la misma fecha, vehículo (o general), categoría e importe.'],
+  'Unknown import entity': ['Type d’import inconnu.', 'نوع استيراد غير معروف.', 'Tipo de importación desconocido.'],
+  'Template could not be generated': ['Le modèle n’a pas pu être généré.', 'تعذّر إنشاء القالب.', 'No se pudo generar la plantilla.'],
+  'No file uploaded (expected a multipart field named "file")': ['Aucun fichier envoyé (champ « file » attendu).', 'لم يُرفع أي ملف (الحقل file متوقع).', 'No se subió ningún archivo (se esperaba el campo file).'],
+  'Only .xlsx files are accepted': ['Seuls les fichiers .xlsx sont acceptés.', 'تُقبل ملفات .xlsx فقط.', 'Solo se aceptan archivos .xlsx.'],
+  'Import failed': ['Échec de l’import.', 'فشل الاستيراد.', 'Error de importación.'],
+  'The uploaded file is not a valid .xlsx workbook': ['Le fichier envoyé n’est pas un classeur .xlsx valide.', 'الملف المرفوع ليس مصنف .xlsx صالحاً.', 'El archivo subido no es un libro .xlsx válido.'],
+  'The workbook has no worksheet': ['Le classeur ne contient aucune feuille.', 'لا يحتوي المصنف على أي ورقة.', 'El libro no tiene hojas.'],
 }
 
 const VERBS: Record<string, Triple> = {
@@ -437,6 +453,50 @@ return `حقل مطلوب: ${label}.`
 // Templated messages: keep the interpolated value (plate, amount,
 // count...) — it is data, not English prose.
 const TEMPLATES: Array<[RegExp, Triple]> = [
+  // R16 i18n: overlap/maintenance/document conflicts + import rows.
+  // Field names stay raw: they are the spreadsheet column headers the
+  // operator must find in the file.
+  [/^The car has an overdue maintenance schedule \((.+)\) and cannot be booked until it is serviced$/, ['Maintenance en retard ($1) : le véhicule ne peut pas être réservé avant l’entretien.', 'صيانة متأخرة ($1): لا يمكن حجز السيارة قبل الصيانة.', 'Mantenimiento vencido ($1): el vehículo no puede reservarse hasta el servicio.']],
+  [/^The car has a maintenance schedule due during the rental \((.+)\) and cannot be booked until it is serviced$/, ['Maintenance due pendant la location ($1) : le véhicule ne peut pas être réservé avant l’entretien.', 'صيانة مستحقة أثناء الإيجار ($1): لا يمكن حجز السيارة قبل الصيانة.', 'Mantenimiento debido durante el alquiler ($1): el vehículo no puede reservarse hasta el servicio.']],
+  [/^The car has an expired document \((.+)\) and cannot be booked until it is renewed$/, ['Document expiré ($1) : le véhicule ne peut pas être réservé avant renouvellement.', 'وثيقة منتهية ($1): لا يمكن حجز السيارة قبل التجديد.', 'Documento caducado ($1): el vehículo no puede reservarse hasta renovarlo.']],
+  [/^(?:EXTENSION_CONFLICT: )?.*reserved by booking (\S+) from (\S+)\. Latest free return: (\S+)\.$/, ['Prolongation impossible : véhicule réservé par $1 à partir du $2. Retour libre au plus tard : $3.', 'التمديد غير ممكن: السيارة محجوزة بواسطة $1 ابتداءً من $2. آخر إرجاع حر: $3.', 'Prolongación no posible: vehículo reservado por $1 desde $2. Devolución libre más tardía: $3.']],
+  [/^Missing required field: (.+)$/, ['Champ requis manquant : $1.', 'حقل مطلوب مفقود: $1.', 'Falta el campo requerido: $1.']],
+  [/^Missing required column: (.+) \(columns found: (.+)\)$/, ['Colonne requise manquante : $1 (colonnes trouvées : $2).', 'عمود مطلوب مفقود: $1 (الأعمدة الموجودة: $2).', 'Falta la columna requerida: $1 (columnas encontradas: $2).']],
+  [/^File exceeds the maximum of (\d+) data rows(?: \(found (\d+)\))?; nothing was processed$/, ['Fichier trop grand : maximum $1 lignes de données. Rien n’a été traité.', 'الملف كبير جداً: الحد الأقصى $1 صف بيانات. لم يُعالج شيء.', 'Archivo demasiado grande: máximo $1 filas de datos. No se procesó nada.']],
+  [/^Invalid (.+?): "([^"]*)" \(allowed: (.+)\)$/, ['Valeur invalide pour $1 : « $2 » (valeurs permises : $3).', 'قيمة غير صالحة لـ $1: «$2» (القيم المسموحة: $3).', 'Valor no válido para $1: «$2» (valores permitidos: $3).']],
+  [/^Invalid date for (.+?): "([^"]*)" \(expected YYYY-MM-DD\)$/, ['Date invalide pour $1 : « $2 » (format attendu AAAA-MM-JJ).', 'تاريخ غير صالح لـ $1: «$2» (الصيغة المتوقعة YYYY-MM-DD).', 'Fecha no válida para $1: «$2» (formato esperado AAAA-MM-DD).']],
+  [/^Invalid date: "([^"]*)" \(expected YYYY-MM-DD\)$/, ['Date invalide : « $1 » (format attendu AAAA-MM-JJ).', 'تاريخ غير صالح: «$1» (الصيغة المتوقعة YYYY-MM-DD).', 'Fecha no válida: «$1» (formato esperado AAAA-MM-DD).']],
+  [/^Invalid date for (.+?): "([^"]*)"$/, ['Date invalide pour $1 : « $2 ».', 'تاريخ غير صالح لـ $1: «$2».', 'Fecha no válida para $1: «$2».']],
+  [/^Invalid (.+?): "([^"]*)" \(must be > 0 and within the maximum amount\)$/, ['Montant invalide pour $1 : « $2 » (doit être > 0 et sous le maximum).', 'مبلغ غير صالح لـ $1: «$2» (يجب أن يكون > 0 ودون الحد الأقصى).', 'Importe no válido para $1: «$2» (debe ser > 0 y estar bajo el máximo).']],
+  [/^Invalid (.+?): "([^"]*)" \(must be >= 0\)$/, ['Valeur invalide pour $1 : « $2 » (doit être >= 0).', 'قيمة غير صالحة لـ $1: «$2» (يجب أن تكون >= 0).', 'Valor no válido para $1: «$2» (debe ser >= 0).']],
+  [/^Invalid (.+?): "([^"]*)" \(expected true\/false\)$/, ['Valeur invalide pour $1 : « $2 » (true/false attendu).', 'قيمة غير صالحة لـ $1: «$2» (المتوقع true/false).', 'Valor no válido para $1: «$2» (se esperaba true/false).']],
+  [/^Invalid phone: "([^"]*)" \(.+\)$/, ['Téléphone invalide : « $1 » (9 à 15 chiffres, ex. 0612345678 ou +212612345678).', 'هاتف غير صالح: «$1» (9 إلى 15 رقماً، مثال 0612345678 أو +212612345678).', 'Teléfono no válido: «$1» (9 a 15 dígitos, ej. 0612345678 o +212612345678).']],
+  [/^Invalid status for import: "([^"]*)" \(.+\)$/, ['Statut invalide pour l’import : « $1 » (permis : reserved, pending — les statuts de paiement ne s’importent pas).', 'حالة غير صالحة للاستيراد: «$1» (المسموح: reserved, pending — حالات الدفع لا تُستورد).', 'Estado no válido para importar: «$1» (permitidos: reserved, pending — los estados de pago no se importan).']],
+  [/^Invalid (.+?): exceeds (\d+) characters$/, ['Valeur trop longue pour $1 : maximum $2 caractères.', 'قيمة طويلة جداً لـ $1: الحد الأقصى $2 حرفاً.', 'Valor demasiado largo para $1: máximo $2 caracteres.']],
+  [/^Invalid minimumAge: (.+) \(must be between 18 and 99\)$/, ['Âge minimum invalide : $1 (entre 18 et 99).', 'العمر الأدنى غير صالح: $1 (بين 18 و99).', 'Edad mínima no válida: $1 (entre 18 y 99).']],
+  [/^Invalid year: (.+) \(must be between 1900 and (\d+)\)$/, ['Année invalide : $1 (entre 1900 et $2).', 'سنة غير صالحة: $1 (بين 1900 و$2).', 'Año no válido: $1 (entre 1900 y $2).']],
+  [/^Invalid (.+?): "([^"]*)"$/, ['Valeur invalide pour $1 : « $2 ».', 'قيمة غير صالحة لـ $1: «$2».', 'Valor no válido para $1: «$2».']],
+  [/^Invalid (.+)$/, ['Valeur invalide : $1.', 'قيمة غير صالحة: $1.', 'Valor no válido: $1.']],
+  [/^Unknown location for this agency: "([^"]*)"$/, ['Lieu inconnu pour cette agence : « $1 ».', 'موقع غير معروف لهذه الوكالة: «$1».', 'Ubicación desconocida para esta agencia: «$1».']],
+  [/^Ambiguous location name for this agency: "([^"]*)"$/, ['Nom de lieu ambigu pour cette agence : « $1 ».', 'اسم موقع غامض لهذه الوكالة: «$1».', 'Nombre de ubicación ambiguo para esta agencia: «$1».']],
+  [/^Plate already exists for this agency: "([^"]*)"$/, ['Immatriculation déjà existante pour cette agence : « $1 ».', 'لوحة موجودة مسبقاً لهذه الوكالة: «$1».', 'Matrícula ya existente para esta agencia: «$1».']],
+  [/^Duplicate plate in file: "([^"]*)" \(first seen at row (\d+)\)$/, ['Immatriculation en double dans le fichier : « $1 » (première fois ligne $2).', 'لوحة مكررة في الملف: «$1» (أول مرة في الصف $2).', 'Matrícula duplicada en el archivo: «$1» (primera vez en la fila $2).']],
+  [/^Client email already exists for this agency: "([^"]*)"$/, ['E-mail client déjà existant pour cette agence : « $1 ».', 'بريد العميل موجود مسبقاً لهذه الوكالة: «$1».', 'Correo del cliente ya existente para esta agencia: «$1».']],
+  [/^Email is already registered: "([^"]*)"$/, ['E-mail déjà enregistré : « $1 ».', 'البريد مسجل مسبقاً: «$1».', 'Correo ya registrado: «$1».']],
+  [/^Duplicate email in file: "([^"]*)" \(first seen at row (\d+)\)$/, ['E-mail en double dans le fichier : « $1 » (première fois ligne $2).', 'بريد مكرر في الملف: «$1» (أول مرة في الصف $2).', 'Correo duplicado en el archivo: «$1» (primera vez en la fila $2).']],
+  [/^CIN already exists for this agency: "([^"]*)"$/, ['CIN déjà existante pour cette agence : « $1 ».', 'بطاقة الهوية موجودة مسبقاً لهذه الوكالة: «$1».', 'CIN ya existente para esta agencia: «$1».']],
+  [/^Duplicate CIN in file: "([^"]*)" \(first seen at row (\d+)\)$/, ['CIN en double dans le fichier : « $1 » (première fois ligne $2).', 'بطاقة هوية مكررة في الملف: «$1» (أول مرة في الصف $2).', 'CIN duplicada en el archivo: «$1» (primera vez en la fila $2).']],
+  [/^Unknown car plate for this agency: "([^"]*)"$/, ['Immatriculation inconnue pour cette agence : « $1 ».', 'لوحة سيارة غير معروفة لهذه الوكالة: «$1».', 'Matrícula desconocida para esta agencia: «$1».']],
+  [/^Unknown client email for this agency: "([^"]*)"$/, ['E-mail client inconnu pour cette agence : « $1 ».', 'بريد عميل غير معروف لهذه الوكالة: «$1».', 'Correo de cliente desconocido para esta agencia: «$1».']],
+  [/^Car unavailable for these dates: conflicts with row (\d+) of this file$/, ['Véhicule indisponible à ces dates : conflit avec la ligne $1 de ce fichier.', 'السيارة غير متاحة في هذه التواريخ: تعارض مع الصف $1 من هذا الملف.', 'Vehículo no disponible en estas fechas: conflicto con la fila $1 de este archivo.']],
+  [/^Car "([^"]*)" has no location; a booking cannot be created$/, ['Le véhicule « $1 » n’a aucun lieu : réservation impossible.', 'السيارة «$1» ليس لها موقع: الحجز غير ممكن.', 'El vehículo «$1» no tiene ubicación: no se puede crear la reserva.']],
+  [/^Invalid rental dates: "to" must be after "from"$/, ['Dates invalides : « to » doit être après « from ».', 'تواريخ غير صالحة: يجب أن يكون to بعد from.', 'Fechas no válidas: to debe ser después de from.']],
+  [/^paidAmount \((.+)\) exceeds amount \((.+)\)$/, ['paidAmount ($1) dépasse amount ($2).', 'paidAmount ($1) يتجاوز amount ($2).', 'paidAmount ($1) supera amount ($2).']],
+  [/^Vendor is too long \(max (\d+) characters\)$/, ['Fournisseur trop long (maximum $1 caractères).', 'المورّد طويل جداً (الحد الأقصى $1 حرفاً).', 'Proveedor demasiado largo (máximo $1 caracteres).']],
+  [/^Note is too long \(max (\d+) characters\)$/, ['Note trop longue (maximum $1 caractères).', 'الملاحظة طويلة جداً (الحد الأقصى $1 حرفاً).', 'Nota demasiado larga (máximo $1 caracteres).']],
+  [/^(Client|Expense|Booking|Car) could not be created(?:: (.+)| \(status (\d+)\))?$/, ['Création impossible ($1) : vérifiez la ligne puis réessayez.', 'تعذّر الإنشاء ($1): تحقق من الصف ثم أعد المحاولة.', 'No se pudo crear ($1): revisa la fila e inténtalo de nuevo.']],
+  [/^Import rolled back after a failure at row (\d+): (\d+) created row\(s\) removed - nothing from this file was kept$/, ['Import annulé après un échec ligne $1 : $2 ligne(s) créée(s) supprimée(s) — rien de ce fichier n’a été gardé.', 'أُلغي الاستيراد بعد فشل في الصف $1: حُذف $2 صف منشأ — لم يُحتفظ بشيء من هذا الملف.', 'Importación revertida tras un fallo en la fila $1: $2 fila(s) creada(s) eliminada(s) — no se guardó nada de este archivo.']],
+  [/^Rollback incomplete: (.+)$/, ['Annulation incomplète : $1.', 'الإلغاء غير مكتمل: $1.', 'Reversión incompleta: $1.']],
   [/^Another live car of this agency already uses license plate (.+)\.$/, ['Un autre véhicule actif de cette agence utilise déjà l’immatriculation $1.', 'سيارة نشطة أخرى في هذه الوكالة تستخدم لوحة الترقيم $1 مسبقا.', 'Otro vehículo activo de esta agencia ya usa la matrícula $1.']],
   [/^Maximum (\d+) gallery images$/, ['Maximum $1 images de galerie.', 'الحد الأقصى $1 صورة في المعرض.', 'Máximo $1 imágenes de galería.']],
   [/reason of 3 to 1000 characters/, ['Un motif de 3 à 1000 caractères est requis.', 'يلزم سبب من 3 إلى 1000 حرف.', 'Se requiere un motivo de 3 a 1000 caracteres.']],
@@ -567,6 +627,7 @@ const CODED: Record<string, Triple> = {
   DELIVERY_IN_PROGRESS: ['Cet envoi est déjà en cours. Attendez avant de réessayer.', 'هذا الإرسال جارٍ بالفعل. انتظر قبل إعادة المحاولة.', 'Este envío ya está en curso. Espera antes de reintentar.'],
   SIGN_NOT_SIGNABLE: ['Cette réservation ne peut pas être signée en ligne dans son état actuel.', 'هذا الحجز لا يمكن توقيعه عبر الإنترنت في حالته الحالية.', 'Esta reserva no se puede firmar en línea en su estado actual.'],
   SIGN_ALREADY_SIGNED: ['Cette réservation est déjà signée en ligne.', 'هذا الحجز موقّع مسبقا عبر الإنترنت.', 'Esta reserva ya está firmada en línea.'],
+  BOOKING_CONFLICT: ['Le véhicule n’est plus disponible aux dates sélectionnées : une autre réservation ou un blocage occupe ces dates. Choisissez d’autres dates ou un autre véhicule.', 'السيارة لم تعد متاحة في التواريخ المختارة: حجز آخر أو حظر يشغل هذه التواريخ. اختر تواريخ أخرى أو سيارة أخرى.', 'El vehículo ya no está disponible en las fechas seleccionadas: otra reserva o un bloqueo ocupa esas fechas. Elige otras fechas u otro vehículo.'],
 }
 
 export interface LocalizedError {

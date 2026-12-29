@@ -129,7 +129,7 @@ const ContactForm = ({ user, className }: ContactFormProps) => {
         </FormControl>
 
         <div className="buttons">
-          <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom btn" aria-label="Send" disabled={isSubmitting}>
+          <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom btn" aria-label={strings.SEND} disabled={isSubmitting}>
             {
               isSubmitting
                 ? <CircularProgress color="inherit" size={24} />

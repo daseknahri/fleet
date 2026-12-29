@@ -989,7 +989,7 @@ const Payments = () => {
             severity="warning"
             action={<Button size="small" disabled={refreshing} onClick={() => void handleRetryConfirmation()}>{strings.RETRY_CONFIRMATION}</Button>}
           >
-            {strings.REFRESH_CONFLICT.replace('{reason}', refreshConflict.reason)}
+            {strings.REFRESH_CONFLICT.replace('{reason}', helper.localizeConflictReason(refreshConflict.reason))}
           </Alert>
         )}
         <div className="agency-payments__summary">
@@ -1037,7 +1037,7 @@ const Payments = () => {
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_OVERDUE}</p></div>
           ) : visibleReceivableRows.map((row) => (
             <div className="agency-payments__row agency-payments__receivables-row" key={row.booking._id}>
-              <strong data-label={strings.CONTRACT}>{bookingLabel(row.booking)}{row.holdReason && (<><br /><small title={row.holdDetail || undefined}>{holdReasonLabel(row.holdReason)}</small></>)}</strong>
+              <strong data-label={strings.CONTRACT}>{bookingLabel(row.booking)}{row.holdReason && (<><br /><small title={row.holdDetail ? helper.localizeConflictReason(row.holdDetail) : undefined}>{holdReasonLabel(row.holdReason)}</small></>)}</strong>
               <span data-label={strings.CUSTOMER}>{customerName(row.booking)}</span>
               <span data-label={strings.VEHICLE}>{carName(row.booking)}</span>
               <strong data-label={strings.OUTSTANDING}>{formatAmount(row.outstandingBalance)}</strong>

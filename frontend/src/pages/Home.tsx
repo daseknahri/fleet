@@ -181,7 +181,7 @@ const Home = () => {
           <div className="home-cover">{coverText}</div>
           <div className="zho-hero-actions">
             {brand.whatsappHref && <Button variant="contained" className="btn-primary" href={brand.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp {brand.phoneDisplay}</Button>}
-            {brand.phoneHref && <Button variant="outlined" className="zho-call-btn" href={brand.phoneHref}>{language === 'en' ? 'Call us' : 'Nous appeler'}</Button>}
+            {brand.phoneHref && <Button variant="outlined" className="zho-call-btn" href={brand.phoneHref}>{strings.CALL_US}</Button>}
           </div>
           {/* <div className="home-subtitle">{strings.SUBTITLE}</div> */}
 

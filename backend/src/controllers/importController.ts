@@ -7,6 +7,8 @@ import {
   runImport,
 } from '../utils/importWorkbook'
 import * as logger from '../utils/logger'
+import { resolveRequestLanguage } from '../utils/apiError'
+import { localizeErrorMessage } from '../utils/errorLocalization'
 
 /**
  * GA-PAR-15 — Excel import endpoints (scorecard row #5).
@@ -83,6 +85,15 @@ export const importFile = async (req: Request, res: Response) => {
       user: req.user,
       agency: req.agency as { supplierId: string, role: string } | undefined,
     })
+    // R16 i18n: the report is a 200 body, so the error middleware never
+    // sees it - localize row messages here, same dictionary/codes.
+    const lang = resolveRequestLanguage(req)
+    if (lang !== 'en') {
+      report.errors = report.errors.map((err) => {
+        const localized = localizeErrorMessage(err.message, 400, lang)
+        return { ...err, message: localized.message, code: err.code || localized.code }
+      })
+    }
     res.json(report)
   } catch (err) {
     if (err instanceof ImportFileError) {

@@ -17,6 +17,7 @@ import { APPROVAL_SUBJECT_TYPES, isSelfApproval, selfDecisionAllowed, stampSelfA
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
 import { notifyApprovalCreated } from '../utils/approvalProducer'
+import { resolveRequestLanguage } from '../utils/apiError'
 import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { createInAppNotification } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
@@ -70,7 +71,18 @@ const withNames = async <T extends { requestedBy?: unknown, decidedBy?: unknown 
 // a raw ObjectId: the stored subject IS the record id by design, and
 // the label is display-only. Unknown or deleted subjects get no label
 // either, and the UI falls back to type + amount.
-const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unknown }>(rows: T[]): Promise<(T & { subjectUrl?: string, subjectLabel?: string })[]> => {
+// R16 i18n - subjectLabel is operator-facing (approvals queue heading);
+// it follows the request language like error bodies do. English stays
+// byte-identical to the pre-R16 labels.
+const SUBJECT_LABELS = {
+  en: { invoice: 'Invoice', invoiceFor: 'Invoice for', invoiceDraft: 'Invoice (draft)', charge: 'Charge', contractCharge: 'Contract charge', refund: 'Refund', rentalPayment: 'Rental payment', cancellation: 'Cancellation', bookingCancellation: 'Booking cancellation', cashClose: 'Cash session close', cash: 'Cash', bank: 'Bank' },
+  fr: { invoice: 'Facture', invoiceFor: 'Facture pour', invoiceDraft: 'Facture (brouillon)', charge: 'Frais', contractCharge: 'Frais de contrat', refund: 'Remboursement', rentalPayment: 'Paiement de location', cancellation: 'Annulation', bookingCancellation: 'Annulation de réservation', cashClose: 'Clôture de session de caisse', cash: 'Espèces', bank: 'Banque' },
+  ar: { invoice: 'فاتورة', invoiceFor: 'فاتورة لـ', invoiceDraft: 'فاتورة (مسودة)', charge: 'رسوم', contractCharge: 'رسوم العقد', refund: 'استرجاع', rentalPayment: 'دفع الإيجار', cancellation: 'إلغاء', bookingCancellation: 'إلغاء الحجز', cashClose: 'إغلاق جلسة الصندوق', cash: 'نقداً', bank: 'بنك' },
+  es: { invoice: 'Factura', invoiceFor: 'Factura para', invoiceDraft: 'Factura (borrador)', charge: 'Cargo', contractCharge: 'Cargo de contrato', refund: 'Reembolso', rentalPayment: 'Pago de alquiler', cancellation: 'Cancelación', bookingCancellation: 'Cancelación de reserva', cashClose: 'Cierre de sesión de caja', cash: 'Efectivo', bank: 'Banco' },
+} as const
+
+const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unknown }>(rows: T[], lang: keyof typeof SUBJECT_LABELS = 'en'): Promise<(T & { subjectUrl?: string, subjectLabel?: string })[]> => {
+  const L = SUBJECT_LABELS[lang] || SUBJECT_LABELS.en
   const invoiceIds = rows
     .filter((row) => row.subjectType === 'invoice' && mongoose.isValidObjectId(row.subject))
     .map((row) => String(row.subject))
@@ -119,7 +131,7 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
         return {
           ...row,
           subjectUrl: `/invoices?id=${row.subject}`,
-          subjectLabel: invoice.number ? `Invoice ${invoice.number}` : ref ? `Invoice for ${ref}` : 'Invoice (draft)',
+          subjectLabel: invoice.number ? `${L.invoice} ${invoice.number}` : ref ? `${L.invoiceFor} ${ref}` : L.invoiceDraft,
         }
       }
       return row
@@ -128,14 +140,14 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
       const charge = chargeById.get(String(row.subject))
       if (charge && charge.booking) {
         const ref = bookingRefById.get(String(charge.booking))
-        return { ...row, subjectUrl: `/update-booking?b=${charge.booking}`, subjectLabel: ref ? `Charge \u2014 ${ref}` : 'Contract charge' }
+        return { ...row, subjectUrl: `/update-booking?b=${charge.booking}`, subjectLabel: ref ? `${L.charge} \u2014 ${ref}` : L.contractCharge }
       }
     }
     if (row.subjectType === 'rental-payment') {
       const payment = paymentById.get(String(row.subject))
       if (payment && payment.booking) {
         const ref = bookingRefById.get(String(payment.booking))
-        return { ...row, subjectUrl: `/update-booking?b=${payment.booking}`, subjectLabel: ref ? `Refund \u2014 ${ref}` : 'Rental payment' }
+        return { ...row, subjectUrl: `/update-booking?b=${payment.booking}`, subjectLabel: ref ? `${L.refund} \u2014 ${ref}` : L.rentalPayment }
       }
     }
     if (row.subjectType === 'booking' && mongoose.isValidObjectId(row.subject)) {
@@ -147,7 +159,7 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
     // the action so the row does not read as a plain booking.
     if (row.subjectType === 'booking-cancel' && mongoose.isValidObjectId(row.subject)) {
       const ref = bookingRefById.get(String(row.subject))
-      return { ...row, subjectUrl: `/update-booking?b=${row.subject}`, subjectLabel: ref ? `Cancellation — ${ref}` : 'Booking cancellation' }
+      return { ...row, subjectUrl: `/update-booking?b=${row.subject}`, subjectLabel: ref ? `${L.cancellation} — ${ref}` : L.bookingCancellation }
     }
     // R11-N06 — a cash-session-close approval points at the cash
     // journal (no per-session page exists); the label is the session
@@ -157,8 +169,8 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
       if (session) {
         const opened = session.openedAt ? new Date(session.openedAt).toISOString().slice(0, 10) : ''
         const account = session.account ? String(session.account) : ''
-        const accountLabel = account ? `${account.charAt(0).toUpperCase()}${account.slice(1)} ` : ''
-        return { ...row, subjectUrl: '/caisse', subjectLabel: `Cash session close — ${accountLabel}${opened}`.trim() }
+        const accountLabel = account ? `${account === 'cash' ? L.cash : account === 'bank' ? L.bank : `${account.charAt(0).toUpperCase()}${account.slice(1)}`} ` : ''
+        return { ...row, subjectUrl: '/caisse', subjectLabel: `${L.cashClose} — ${accountLabel}${opened}`.trim() }
       }
     }
     return row
@@ -178,7 +190,7 @@ export const list = async (req: Request, res: Response) => {
       query.requestedBy = req.user?._id
     }
     const rows = await Approval.find(query).sort({ createdAt: -1 }).lean()
-    res.json(await withSubjectUrls(await withNames(rows)))
+    res.json(await withSubjectUrls(await withNames(rows), resolveRequestLanguage(req)))
   } catch (err) {
     logger.error('[approval.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
@@ -246,7 +258,7 @@ export const create = async (req: Request, res: Response) => {
     // premise), so it notifies via the same shared helper the producer
     // uses — one creation, one notification, whichever path created it.
     await notifyApprovalCreated(approval)
-    res.status(201).json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
+    res.status(201).json((await withSubjectUrls(await withNames([approval.toObject()]), resolveRequestLanguage(req)))[0])
   } catch (err) {
     // E2E-B: concurrent create for the same subject hits the
     // pending-subject unique index — same 409 as the pre-check.
@@ -455,7 +467,7 @@ res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner 
         logger.error('[approval.decide] booking payment status could not be refreshed', refreshErr)
       }
     }
-    res.json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
+    res.json((await withSubjectUrls(await withNames([approval.toObject()]), resolveRequestLanguage(req)))[0])
   } catch (err) {
  logger.error('[approval.decide]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }

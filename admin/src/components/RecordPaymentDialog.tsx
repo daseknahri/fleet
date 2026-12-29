@@ -103,13 +103,13 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
       })
       onClose()
       onRecorded(payment.statusRefresh?.conflict
-        ? strings.REFRESH_CONFLICT.replace('{reason}', payment.statusRefresh.conflictReason || '')
+        ? strings.REFRESH_CONFLICT.replace('{reason}', helper.localizeConflictReason(payment.statusRefresh.conflictReason))
         : feedbackStrings.PAYMENT_RECORDED.replace('{amount}', formatAmount(value)).replace('{reference}', bookingReference))
     } catch (err) {
       const conflict = (err as { response?: { data?: { statusRefresh?: { conflict?: boolean, conflictReason?: string } } } })?.response?.data?.statusRefresh
       if (conflict?.conflict) {
         onClose()
-        onRecorded(strings.REFRESH_CONFLICT.replace('{reason}', conflict.conflictReason || ''))
+        onRecorded(strings.REFRESH_CONFLICT.replace('{reason}', helper.localizeConflictReason(conflict.conflictReason)))
         return
       }
       const code = (err as { code?: string })?.code
