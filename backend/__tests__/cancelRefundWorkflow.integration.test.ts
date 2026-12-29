@@ -467,7 +467,7 @@ describe('F3 / W1 #18 — Cancelled is no longer a bare 400 dead-end', () => {
   it('updateStatus to Cancelled from Pending succeeds and sets lifecycle Cancelled', async () => {
     const fixture = await makeFixture('status-pending-cancel')
     const response = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
-      ids: [fixture.booking._id.toString()], status: bookcarsTypes.BookingStatus.Cancelled,
+      ids: [fixture.booking._id.toString()], status: bookcarsTypes.BookingStatus.Cancelled, reason: 'Pending cancel test',
     })
     expect(response.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()

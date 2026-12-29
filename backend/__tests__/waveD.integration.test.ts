@@ -205,7 +205,7 @@ describe('Wave D B26/B19/R14#5 — payment date, deadline, bulk cancel', () => {
     } as any))
     const token = await tokenFor(agency.staff)
     const res = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, token)
-      .send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Cancelled })
+      .send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Cancelled, reason: 'Bulk cancel test' })
     expect(res.status).toBe(409)
     expect(res.text).toContain('BULK_CANCEL_PAID')
   })
