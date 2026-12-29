@@ -14,6 +14,8 @@ import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
 import * as bookcarsTypes from ':bookcars-types'
 import strings from '@/lang/reports'
+import { strings as dashboardStrings } from '@/lang/dashboard'
+import { fetchAllPages } from '@/utils/fetchAllPages'
 import env from '@/config/env.config'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
@@ -63,6 +65,7 @@ const Reports = () => {
   const [customFrom, setCustomFrom] = useState(from)
   const [customTo, setCustomTo] = useState(to)
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
+  const [carsPartial, setCarsPartial] = useState(false)
   const [carId, setCarId] = useState('')
   const [groupBy, setGroupBy] = useState<bookcarsTypes.ReportGroupBy>(bookcarsTypes.ReportGroupBy.Car)
   const [scope, setScope] = useState<bookcarsTypes.ReportScope>(bookcarsTypes.ReportScope.All)
@@ -174,8 +177,10 @@ const Reports = () => {
       }
       setReport(await ReportService.summary(from, to, selectedSupplier))
       try {
-        const carResult = await CarService.getCars('', { suppliers: [selectedSupplier], includeAlreadyBookedCars: true, includeComingSoonCars: true }, 1, 1000)
-        setCars(carResult?.[0]?.resultData || [])
+        // R19: walk every page (was: silent 1,000-car cap).
+        const carResult = await fetchAllPages((page, size) => CarService.getCars('', { suppliers: [selectedSupplier], includeAlreadyBookedCars: true, includeComingSoonCars: true }, page, size))
+        setCars(carResult.rows || [])
+        setCarsPartial(carResult.partial)
       } catch {
         setCars([])
       }
@@ -385,6 +390,7 @@ const Reports = () => {
           </Box>
         </Box>
         {error && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(user || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.ERROR}</Alert>}
+        {carsPartial && <Alert severity="warning">{dashboardStrings.PARTIAL_DATA}</Alert>}
         {loading ? (
           <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /><Typography>{strings.LOADING}</Typography></Box>
         ) : !report ? <Typography sx={{ p: 3 }}>{strings.EMPTY}</Typography> : (

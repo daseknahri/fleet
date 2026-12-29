@@ -102,14 +102,23 @@ const pingRedis = async (): Promise<'ok' | 'error' | 'disabled'> => {
 routes.get('/health', async (_req, res) => {
   const [dbOk, redisState] = await Promise.all([databaseHelper.ping(), pingRedis()])
   const missing = databaseHelper.getMissingUniqueIndexes()
-  const indexes = missing === null ? 'unknown' : missing.length > 0 ? 'missing' : 'ok'
+  // R19: required perf indexes (Booking list/deadline/picker shapes)
+  // are ensured at boot and audited alongside the unique ones; a
+  // miss degrades /health by name instead of silently slowing
+  // every list/queue/picker query in prod.
+  const missingPerf = databaseHelper.getMissingPerfIndexes()
+  const missingAll = [...(missing || []), ...(missingPerf || [])]
+  const indexes = missing === null && missingPerf === null
+    ? 'unknown'
+    : missingAll.length > 0 ? 'missing' : 'ok'
   const ok = dbOk && redisState !== 'error' && indexes !== 'missing'
   const body = {
     status: ok ? 'ok' : 'degraded',
     db: dbOk ? 'ok' : 'error',
     redis: redisState,
     indexes,
-    missingIndexes: (missing || []).map((miss) => `${miss.model}.${miss.indexName}`),
+    missingIndexes: missingAll.map((miss) => `${miss.model}.${miss.indexName}`),
+    missingPerfIndexes: (missingPerf || []).map((miss) => `${miss.model}.${miss.indexName}`),
     version: await getVersion(),
     commit: getCommit(),
     // Round 6: mail state missing/catcher/ok, booleans only (no host,

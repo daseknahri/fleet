@@ -17,6 +17,8 @@ import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import { strings } from '@/lang/cash-journal'
 import { strings as maintStrings } from '@/lang/maintenance'
+import { strings as dashboardStrings } from '@/lang/dashboard'
+import { fetchAllPages } from '@/utils/fetchAllPages'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
@@ -142,6 +144,7 @@ const CashJournal = () => {
   const [successMessage, setSuccessMessage] = useState('')
   const [movementIdempotencyKey, setMovementIdempotencyKey] = useState('')
   const [, setPaperCars] = useState<bookcarsTypes.Car[]>([])
+  const [carsPartial, setCarsPartial] = useState(false)
   const canReadReports = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadReports)
 
   const isAdmin = user?.type === bookcarsTypes.RecordType.Admin
@@ -249,8 +252,10 @@ const CashJournal = () => {
           ? (scope ? [scope] : agencies.map((agency) => agency._id || '').filter(Boolean))
           : [currentUser._id || '']
         if (supplierIds.length) {
-          const carResult = await CarService.getCars('', { suppliers: supplierIds, includeAlreadyBookedCars: true, includeComingSoonCars: true }, 1, 1000)
-          setPaperCars(carResult?.[0]?.resultData || [])
+          // R19: walk every page (was: silent 1,000-car cap).
+          const carResult = await fetchAllPages((page, size) => CarService.getCars('', { suppliers: supplierIds, includeAlreadyBookedCars: true, includeComingSoonCars: true }, page, size))
+          setPaperCars(carResult.rows || [])
+          setCarsPartial(carResult.partial)
         }
       } catch {
         setPaperCars([])
@@ -649,6 +654,7 @@ const CashJournal = () => {
           </div>
         </div>
         {loadError && <Alert severity="error" className="agency-cash__alert" action={<Button color="inherit" size="small" onClick={() => void onLoad(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
+        {carsPartial && <Alert severity="warning" className="agency-cash__alert">{dashboardStrings.PARTIAL_DATA}</Alert>}
         {successMessage && <Alert severity="success" className="agency-cash__alert" onClose={() => setSuccessMessage('')}>{successMessage}</Alert>}
         {sessionError && <Alert severity="error" className="agency-cash__alert">{sessionErrorMessage || strings.SESSION_ERROR}</Alert>}
         {isAdmin && <div className="agency-cash__toolbar"><TextField select size="small" label={strings.AGENCY} value={agencyId} onChange={(event) => setAgencyId(event.target.value)}><MenuItem value="">{strings.ALL_AGENCIES}</MenuItem>{agencies.map((agency) => <MenuItem key={agency._id} value={agency._id || ''}>{agency.fullName}</MenuItem>)}</TextField>{!agencyId && <Typography variant="caption">{strings.AGENCY_REQUIRED}</Typography>}</div>}

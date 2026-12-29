@@ -1,6 +1,7 @@
 import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from './axiosInstance'
 import * as UserService from './UserService'
+import { fetchAllPages } from '@/utils/fetchAllPages'
 
 /**
  * Create a Booking.
@@ -171,6 +172,70 @@ export const getBookings = (payload: bookcarsTypes.GetBookingsPayload, page: num
  * guessed zero from a bad answer. 15s cap so a hung aggregate
  * settles into that fallback instead of an endless spinner.
  */
+/**
+ * R19 slim booking picker: paged/searchable contract rows
+ * (reference, driver, car, dates, balance figures) instead of
+ * walking every getBookings page at ~2.9 KB/row. Shape-validated
+ * like getDashboardQueue; 15s cap.
+ */
+export const getBookingPicker = (payload: bookcarsTypes.BookingPickerPayload): Promise<bookcarsTypes.BookingPickerResult> =>
+  axiosInstance
+    .post('/api/bookings/picker', payload, { withCredentials: true, timeout: 15000 })
+    .then((res) => {
+      const data = res.data as bookcarsTypes.BookingPickerResult
+      const valid = !!data && typeof data === 'object'
+        && Array.isArray(data.rows)
+        && typeof data.total === 'number'
+        && typeof data.partial === 'boolean'
+      if (!valid) {
+        throw new Error('BOOKING_PICKER_BAD_RESPONSE')
+      }
+      return data
+    })
+
+/**
+ * Walk every slim picker page (1,000/page, 20-page ceiling past
+ * which partial=true honestly). On any picker failure, fall back
+ * to the R14 getBookings walk - the picker never renders a
+ * guessed empty list because the slim endpoint is down.
+ */
+export const fetchBookingPickerAll = async (
+  suppliers: string[],
+  statuses: bookcarsTypes.BookingStatus[],
+): Promise<{ rows: bookcarsTypes.Booking[], total: number, partial: boolean }> => {
+  try {
+    const rows: bookcarsTypes.Booking[] = []
+    const seen = new Set<string>()
+    let total = 0
+    let partial = false
+    for (let page = 1; page <= 20; page += 1) {
+      // Sequential on purpose (2-CPU VPS), same rule as fetchAllPages.
+      const result = await getBookingPicker({ suppliers, statuses, page, size: 1000 })
+      total = result.total
+      for (const row of result.rows) {
+        const id = row._id ? String(row._id) : ''
+        if (id && seen.has(id)) {
+          continue
+        }
+        if (id) {
+          seen.add(id)
+        }
+        rows.push(row)
+      }
+      partial = total > rows.length
+      if (!result.partial || result.rows.length === 0) {
+        break
+      }
+    }
+    return { rows, total, partial }
+  } catch {
+    const fallback = await fetchAllPages(
+      (page, size) => getBookings({ suppliers, statuses }, page, size),
+    )
+    return { rows: fallback.rows, total: fallback.total, partial: fallback.partial }
+  }
+}
+
 export const getDashboardQueue = (suppliers: string[]): Promise<bookcarsTypes.DashboardQueue> =>
   axiosInstance
     .post('/api/dashboard/queue', { suppliers }, { withCredentials: true, timeout: 15000 })

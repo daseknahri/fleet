@@ -28,7 +28,8 @@ import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, MAX_MONEY_AMOUNT } from '@/utils/format'
 import { buildWhatsAppUrl, formatTemplate } from '@/utils/whatsapp'
-import { fetchAllPages } from '@/utils/fetchAllPages'
+import { strings as dashboardStrings } from '@/lang/dashboard'
+import BookingPickerAutocomplete from '@/components/BookingPickerAutocomplete'
 
 import '@/assets/css/payments.css'
 
@@ -136,6 +137,7 @@ const Payments = () => {
   const hasSecondaryActions = (row: ReceivableRow) => row.actions.canConfirm || row.actions.canCancel || row.actions.canMarkNoShow || canRetryConfirmation(row)
   const closeActionsMenu = () => { setActionsMenuAnchor(null); setActionsMenuRow(null) }
   const [bookings, setBookings] = useState<bookcarsTypes.Booking[]>([])
+  const [pickerPartial, setPickerPartial] = useState(false)
   const [payments, setPayments] = useState<bookcarsTypes.RentalPayment[]>([])
   const [collections, setCollections] = useState<bookcarsTypes.CollectionsSummary | null>(null)
   // F6 / W3 P-3 — the receivables table from the server's shared
@@ -286,8 +288,9 @@ const Payments = () => {
         ? bookcarsHelper.flattenSuppliers(await SupplierService.getAllSuppliers())
         : [user._id || '']
       const [bookingResult, paymentPage] = await Promise.all([
-        // R14: every server page, not just the first 1,000 bookings.
-        fetchAllPages((page, size) => BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, page, size)).then((r) => r.rows),
+        // R19: slim picker pages (was: walk every ~2.9 KB/row
+        // getBookings page); fallback walk inside the service.
+        BookingService.fetchBookingPickerAll(supplierIds, Object.values(bookcarsTypes.BookingStatus)),
         RentalPaymentService.list({
           page: Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1),
           size: PAGE_SIZE,
@@ -296,7 +299,8 @@ const Payments = () => {
             : 'exclude',
         }),
       ])
-      setBookings(bookingResult || [])
+      setBookings(bookingResult?.rows || [])
+      setPickerPartial(Boolean(bookingResult?.partial))
       // F6 / W3 X-1 — the table is server-paginated; the service returns
       // the envelope when page/size are given (a bare array only for the
       // legacy no-params call, which this page no longer makes).
@@ -983,6 +987,7 @@ const Payments = () => {
           {canRecordPayments && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => openNew()} disabled={!eligibleBookings.length}>{strings.ADD}</Button>}
         </div>
         {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void reload(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
+        {pickerPartial && <Alert severity="warning">{dashboardStrings.PARTIAL_DATA}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
         {refreshConflict && (
           <Alert
@@ -1252,11 +1257,13 @@ const Payments = () => {
         <DialogTitle>{editingPayment ? strings.EDIT_PAYMENT : strings.NEW}<HelpIcon text={`${helpStrings.HELP_RECORD_PAYMENT} ${helpStrings.HELP_PARTIAL_OVERPAY} ${helpStrings.HELP_CHARGE_KEPT_VS_CASH}`} /></DialogTitle>
         <DialogContent className="agency-payments__form">
           {formError && <Alert severity="error">{strings.SAVE_ERROR}</Alert>}
-          <TextField select fullWidth required label={strings.BOOKING} value={form.booking} onChange={setField('booking')}>
-            {dialogBookings.map((booking) => <MenuItem key={booking._id} value={booking._id}>
-              {bookingLabel(booking)} ·· {carName(booking)} ·· {customerName(booking)}
-            </MenuItem>)}
-          </TextField>
+          <BookingPickerAutocomplete
+            label={strings.BOOKING}
+            required
+            bookings={dialogBookings}
+            value={form.booking}
+            onChange={(bookingId) => setForm((prev) => ({ ...prev, booking: bookingId }))}
+          />
           <TextField select fullWidth required label={strings.PURPOSE_FIELD} value={form.purpose} onChange={setField('purpose')}>
             <MenuItem value={bookcarsTypes.RentalPaymentPurpose.Rent}>{purposeLabel(bookcarsTypes.RentalPaymentPurpose.Rent)}</MenuItem>
             <MenuItem value={bookcarsTypes.RentalPaymentPurpose.Deposit}>{purposeLabel(bookcarsTypes.RentalPaymentPurpose.Deposit)}</MenuItem>

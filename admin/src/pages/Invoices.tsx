@@ -31,6 +31,8 @@ import * as helper from '@/utils/helper'
 import { strings } from '@/lang/invoices'
 import { invoiceWhatsAppUrl } from '@/utils/whatsapp'
 import { fetchAllPages } from '@/utils/fetchAllPages'
+import { strings as dashboardStrings } from '@/lang/dashboard'
+import BookingPickerAutocomplete from '@/components/BookingPickerAutocomplete'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { strings as blStrings } from '@/lang/booking-list'
 import SupplierSelectList from '@/components/SupplierSelectList'
@@ -218,6 +220,7 @@ const Invoices = () => {
   const setTab = (value: 'invoices' | 'quotes' | 'fines') => updateParams({ tab: value === 'invoices' ? null : value })
   const [quotes, setQuotes] = useState<Quote[]>([])
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
+  const [pickerPartial, setPickerPartial] = useState(false)
   const [drivers, setDrivers] = useState<bookcarsTypes.User[]>([])
   const [quoteKeyword, setQuoteKeyword] = useState('')
   const [quoteStatusFilter, setQuoteStatusFilter] = useState('')
@@ -269,21 +272,25 @@ const Invoices = () => {
         : [agencyPermissions?.supplier || user._id || '']
       const [invoiceRows, bookingResult, paymentRows, approvalRows, quoteRows, carResult, driverResult] = await Promise.all([
         InvoiceService.list(),
-        // R14: every server page, not just the first 1,000 bookings.
-        fetchAllPages((page, size) => BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, page, size)).then((r) => r.rows),
+        // R19: slim picker pages (was: walk every ~2.9 KB/row
+        // getBookings page); fallback walk inside the service.
+        BookingService.fetchBookingPickerAll(supplierIds, Object.values(bookcarsTypes.BookingStatus)),
         canReadPayments ? RentalPaymentService.list() : Promise.resolve([] as bookcarsTypes.RentalPayment[]),
         ApprovalService.list().catch(() => [] as ApprovalService.Approval[]),
         QuoteService.list().catch(() => [] as Quote[]),
-        CarService.getCars('', { suppliers: supplierIds }, 1, 1000).catch(() => null),
-        UserService.getDrivers('', 1, 1000).catch(() => null),
+        // R19: walk every page - a car/driver past row 1,000 used
+        // to vanish from the quote pickers silently.
+        fetchAllPages((page, size) => CarService.getCars('', { suppliers: supplierIds }, page, size)).catch(() => null),
+        fetchAllPages((page, size) => UserService.getDrivers('', page, size)).catch(() => null),
       ])
       setInvoices(invoiceRows || [])
-      setBookings(bookingResult || [])
+      setBookings(bookingResult?.rows || [])
+      setPickerPartial(Boolean(bookingResult?.partial || carResult?.partial || driverResult?.partial))
       setPayments(Array.isArray(paymentRows) ? paymentRows : paymentRows?.rows || [])
       setApprovals(approvalRows || [])
       setQuotes(quoteRows || [])
-      setCars((carResult as unknown as Array<{ resultData?: bookcarsTypes.Car[] }>)?.[0]?.resultData || [])
-      setDrivers((driverResult as unknown as Array<{ resultData?: bookcarsTypes.User[] }>)?.[0]?.resultData || [])
+      setCars(carResult?.rows || [])
+      setDrivers(driverResult?.rows || [])
     } catch (error) {
       setLoadError(true)
       helper.error(error)
@@ -335,12 +342,6 @@ const Invoices = () => {
       && booking.status !== bookcarsTypes.BookingStatus.Void
       && booking.status !== bookcarsTypes.BookingStatus.Cancelled)
   }, [invoices, bookings])
-
-  const bookingOptionLabel = (booking: bookcarsTypes.Booking) => {
-    const driver = typeof booking.driver === 'string' ? '' : booking.driver?.fullName || ''
-    const car = typeof booking.car === 'string' ? '' : booking.car?.name || ''
-    return `${booking.reference || (booking._id || '').slice(-8).toUpperCase()}${driver ? ` · ${driver}` : ''}${car ? ` · ${car}` : ''}`
-  }
 
   const linkablePayments = (invoice: Invoice) => {
     const linkedIds = new Set<string>()
@@ -588,6 +589,7 @@ const Invoices = () => {
           </Tabs>
 
           {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(currentUser || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.ERROR}</Alert>}
+          {pickerPartial && <Alert severity="warning" sx={{ mb: 2 }}>{dashboardStrings.PARTIAL_DATA}</Alert>}
           {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
           {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
 
@@ -694,14 +696,13 @@ const Invoices = () => {
             <DialogTitle>{strings.CREATE_TITLE}</DialogTitle>
             <DialogContent className="agency-invoices__form">
               {bookableBookings.length === 0 ? <Typography>{strings.NO_BOOKING}</Typography> : (
-                <FormControl fullWidth size="small">
-                  <InputLabel>{strings.BOOKING}</InputLabel>
-                  <Select label={strings.BOOKING} value={createBooking} onChange={(e) => setCreateBooking(e.target.value)}>
-                    {bookableBookings.map((booking) => (
-                      <MenuItem key={booking._id} value={booking._id}>{bookingOptionLabel(booking)}</MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
+                <BookingPickerAutocomplete
+                  label={strings.BOOKING}
+                  size="small"
+                  bookings={bookableBookings}
+                  value={createBooking}
+                  onChange={setCreateBooking}
+                />
               )}
             </DialogContent>
             <DialogActions>
@@ -889,15 +890,14 @@ const Invoices = () => {
               ) : (
                 <TextField fullWidth size="small" label={strings.Q_CAR_LABEL} value={qCarLabel} onChange={(e) => setQCarLabel(e.target.value)} />
               )}
-              <FormControl fullWidth size="small">
-                <InputLabel>{strings.Q_BOOKING_OPTIONAL}</InputLabel>
-                <Select label={strings.Q_BOOKING_OPTIONAL} value={qBookingId} onChange={(e) => setQBookingId(e.target.value)}>
-                  <MenuItem value="">{strings.Q_NO_LINK}</MenuItem>
-                  {bookings.map((booking) => (
-                    <MenuItem key={booking._id} value={booking._id}>{bookingOptionLabel(booking)}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
+              <BookingPickerAutocomplete
+                label={strings.Q_BOOKING_OPTIONAL}
+                size="small"
+                clearable
+                bookings={bookings}
+                value={qBookingId}
+                onChange={setQBookingId}
+              />
               <TextField fullWidth size="small" type="number" label={strings.Q_DAYS} value={qDays} onChange={(e) => setQDays(e.target.value)} />
               <TextField fullWidth size="small" type="number" label={strings.Q_DAILY_RATE} value={qDailyRate} onChange={(e) => setQDailyRate(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <Typography variant="body2">{strings.Q_DAYS_RATE_HINT}</Typography>

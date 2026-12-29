@@ -441,6 +441,106 @@ export const setMissingUniqueIndexes = (missing: MissingUniqueIndex[] | null) =>
   missingUniqueIndexes = missing
 }
 
+/**
+ * R19 (R18 gap-hunt #3) - required NON-unique perf indexes. Boot
+ * createCollection() already calls model.createIndexes() for every
+ * registered model, but a per-model build failure is swallowed
+ * (logged, boot continues) and the audit below only checked UNIQUE
+ * indexes: the R14 Booking list index could be missing in prod with
+ * no signal anywhere - silent perf regression on every list/queue/
+ * picker query. These shapes are now ensured explicitly at boot
+ * (idempotent createIndex, matched by key shape so an index built
+ * by an earlier boot under its default name is recognised, never
+ * renamed into an IndexOptionsConflict) and audited into /health
+ * by friendly name, so omission is loud, not silent.
+ */
+export interface RequiredPerfIndex {
+  model: string
+  /** Friendly label reported on /health. */
+  label: string
+  key: Record<string, 1 | -1>
+  name?: string
+}
+
+export const REQUIRED_PERF_INDEXES: RequiredPerfIndex[] = [
+  {
+    model: 'Booking',
+    label: 'booking_supplier_status_deleted_created',
+    key: { supplier: 1, status: 1, deletedAt: 1, createdAt: -1, _id: 1 },
+  },
+  {
+    model: 'Booking',
+    label: 'booking_supplier_payment_due',
+    key: { supplier: 1, paymentDueBy: 1 },
+    name: 'booking_supplier_payment_due',
+  },
+  // No name: driver_1 already exists from the field-level index;
+  // a named same-key createIndex conflicts (R19 smoke). Key-shape
+  // matching recognises it; the label is only the /health name.
+  { model: 'Booking', label: 'booking_driver', key: { driver: 1 } },
+  { model: 'Booking', label: 'booking_car', key: { car: 1 }, name: 'booking_car' },
+]
+
+let missingPerfIndexes: MissingUniqueIndex[] | null = null
+export const getMissingPerfIndexes = (): MissingUniqueIndex[] | null => missingPerfIndexes
+export const setMissingPerfIndexes = (missing: MissingUniqueIndex[] | null) => {
+  missingPerfIndexes = missing
+}
+
+const modelByName = (name: string): Model<unknown> | undefined => (
+  models.find((m) => (m as Model<unknown>).modelName === name) as Model<unknown> | undefined
+)
+
+/** Idempotent: createIndex on an existing same-key index is a no-op. */
+export const ensureRequiredIndexes = async (): Promise<void> => {
+  for (const required of REQUIRED_PERF_INDEXES) {
+    const model = modelByName(required.model)
+    if (!model) {
+      logger.error(`[databaseHelper.ensureRequiredIndexes] Unknown model ${required.model} for ${required.label}`)
+      continue
+    }
+    try {
+      // No name for the R14 shape: an earlier boot may already hold
+      // it under the default name; naming it now would conflict.
+      await model.collection.createIndex(
+        required.key,
+        required.name ? { name: required.name, background: true } : { background: true },
+      )
+    } catch (err) {
+      logger.error(`[databaseHelper.ensureRequiredIndexes] Failed to ensure ${required.model}.${required.label}:`, err instanceof Error ? err.message : err)
+    }
+  }
+}
+
+export const auditPerfIndexes = async (): Promise<MissingUniqueIndex[]> => {
+  const missing: MissingUniqueIndex[] = []
+  for (const required of REQUIRED_PERF_INDEXES) {
+    const model = modelByName(required.model)
+    if (!model) {
+      continue
+    }
+    try {
+      const collections = await model.db.listCollections()
+      if (!collections.some((c) => c.name === model.collection.name)) {
+        continue
+      }
+      const live = await model.collection.indexes()
+      const found = live.some((idx) => JSON.stringify(idx.key) === JSON.stringify(required.key))
+      if (!found) {
+        missing.push({
+          model: required.model,
+          collection: model.collection.name,
+          indexName: required.label,
+          key: required.key,
+        })
+      }
+    } catch (err) {
+      logger.error(`[databaseHelper.auditPerfIndexes] Could not audit ${required.model}.${required.label}:`, err instanceof Error ? err.message : err)
+    }
+  }
+  return missing
+}
+
 export const auditUniqueIndexes = async (): Promise<MissingUniqueIndex[]> => {
   const missing: MissingUniqueIndex[] = []
   for (const model of models) {
@@ -541,6 +641,12 @@ export const initialize = async (createIndexes: boolean = true): Promise<boolean
     // the dedupe / idempotency indexes are load-bearing, and a miss
     // here is the earliest possible signal.
     //
+    // R19: ensure the required perf indexes explicitly (idempotent)
+    // before auditing, so a swallowed createIndexes() failure above
+    // is retried shape-by-shape and any remaining miss is reported.
+    if (createIndexes) {
+      await ensureRequiredIndexes()
+    }
     try {
       const missingUnique = await auditUniqueIndexes()
       setMissingUniqueIndexes(missingUnique)
@@ -550,6 +656,16 @@ export const initialize = async (createIndexes: boolean = true): Promise<boolean
     } catch (auditErr) {
       setMissingUniqueIndexes(null)
       logger.error('[databaseHelper] Unique-index audit failed:', auditErr instanceof Error ? auditErr.message : auditErr)
+    }
+    try {
+      const missingPerf = await auditPerfIndexes()
+      setMissingPerfIndexes(missingPerf)
+      for (const miss of missingPerf) {
+        logger.error(`[databaseHelper] MISSING PERF INDEX: model ${miss.model} collection ${miss.collection} index ${miss.indexName} - required perf index does not exist in the database`)
+      }
+    } catch (auditErr) {
+      setMissingPerfIndexes(null)
+      logger.error('[databaseHelper] Perf-index audit failed:', auditErr instanceof Error ? auditErr.message : auditErr)
     }
 
     //

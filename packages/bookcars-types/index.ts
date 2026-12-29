@@ -3327,6 +3327,24 @@ export interface DashboardQueueSection {
   rows: Booking[]
 }
 
+/** R19 slim booking picker - POST /api/bookings/picker (see backend bookingPickerController). */
+export interface BookingPickerPayload {
+  suppliers: string[]
+  statuses?: BookingStatus[]
+  query?: string
+  page?: number
+  size?: number
+}
+
+export interface BookingPickerResult {
+  rows: Booking[]
+  total: number
+  page: number
+  size: number
+  /** True when more rows exist beyond this page. */
+  partial: boolean
+}
+
 export interface DashboardQueue {
   generatedAt: string
   upcoming: DashboardQueueSection

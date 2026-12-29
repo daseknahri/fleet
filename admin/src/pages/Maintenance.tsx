@@ -91,6 +91,8 @@ import RecurringObligations from '@/components/RecurringObligations'
 import CarExpensesSection from '@/components/CarExpensesSection'
 import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
 import { strings as simpleStrings } from '@/lang/expense-simple'
+import { strings as dashboardStrings } from '@/lang/dashboard'
+import { fetchAllPages } from '@/utils/fetchAllPages'
 import {
   isExpenseKind,
   unpaidOneOffs,
@@ -532,6 +534,7 @@ const Maintenance = () => {
     && !agencyPermissions.can(AgencyPermission.ReadExpenses)
     && !agencyPermissions.can(AgencyPermission.ReadFleet)
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
+  const [carsPartial, setCarsPartial] = useState(false)
 
   const [expenses, setExpenses] = useState<bookcarsTypes.MaintenanceExpense[]>([])
 
@@ -813,7 +816,8 @@ dueParts.push(`${new Intl.NumberFormat(uiLocale()).format(dueKm)} km`)
       const deniedCall = () => Promise.reject(new Error('no-read-expenses'))
       const [carResult, expenseRows, scheduleRows, workOrderRows, reportData, categoryRows] = await Promise.allSettled([
 
-        CarService.getCars('', { suppliers: supplierIds, includeAlreadyBookedCars: true, includeComingSoonCars: true }, 1, 1000),
+        // R19: walk every page (was: silent 1,000-car cap).
+        fetchAllPages((page, size) => CarService.getCars('', { suppliers: supplierIds, includeAlreadyBookedCars: true, includeComingSoonCars: true }, page, size)),
 
         expensesAllowed ? MaintenanceExpenseService.list() : deniedCall(),
 
@@ -828,7 +832,8 @@ dueParts.push(`${new Intl.NumberFormat(uiLocale()).format(dueKm)} km`)
       ])
 
       if (carResult.status === 'fulfilled') {
-        setCars(carResult.value?.[0]?.resultData || [])
+        setCars(carResult.value?.rows || [])
+        setCarsPartial(Boolean(carResult.value?.partial))
       }
 
       if (expenseRows.status === 'fulfilled') {
@@ -2338,6 +2343,7 @@ return
 
 
         {loadError && <Alert severity="error" className="agency-maintenance__alert" action={<Button color="inherit" size="small" onClick={() => void onLoad(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
+        {carsPartial && <Alert severity="warning" className="agency-maintenance__alert">{dashboardStrings.PARTIAL_DATA}</Alert>}
 
         {completionFeedback && <Alert severity={completionFeedback.severity} className="agency-maintenance__alert" aria-live="polite" onClose={() => setCompletionFeedback(null)}>{completionFeedback.message}</Alert>}
 

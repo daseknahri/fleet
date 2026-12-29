@@ -26,6 +26,9 @@ const routes = {
   // payload fix for walking every booking page. ReadBookings, same
   // scoping/masking as getBookings.
   dashboardQueue: '/api/dashboard/queue',
+  // R19 slim picker: paged/searchable contract rows for the
+  // Payments/Invoices pickers (was: walk every getBookings page).
+  bookingPicker: '/api/bookings/picker',
   // Calendar truth endpoint 22 Dec 2026 — dedicated lightweight
   // scheduler projection (see controllers/calendarController.ts).
   getCalendarBookings: '/api/calendar-bookings',

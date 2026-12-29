@@ -775,10 +775,23 @@ bookingSchema.index({ 'supplier._id': 1, status: 1, expireAt: 1 })
 // trash view (`deletedAt: { $ne: null }`) per agency.
 bookingSchema.index({ supplier: 1, deletedAt: 1 })
 // R14 perf/list: the bookings list pre-match + sort (supplier scope,
-// status set, live rows, newest first) in one index. NOTE prod runs
-// with autoIndex off (databaseHelper), so this must be created
-// explicitly at deploy time - see the R14 perf record.
+// status set, live rows, newest first) in one index. R19: boot
+// ensureRequiredIndexes() (databaseHelper) builds/audits this shape
+// explicitly and /health reports it missing by name - prod
+// autoIndex is off, so nothing may rely on it. Matched by key shape,
+// never renamed: a same-key different-name createIndex conflicts
+// with the index an earlier boot already built.
 bookingSchema.index({ supplier: 1, status: 1, deletedAt: 1, createdAt: -1, _id: 1 })
+// R19 (R16 residual): dashboard payment-deadline candidate scan
+// (supplier scope + stored due before day-end).
+bookingSchema.index({ supplier: 1, paymentDueBy: 1 }, { name: 'booking_supplier_payment_due' })
+// R19 picker search resolves driver/car ids first, then matches the
+// raw ObjectId fields (the 'driver._id'/'car._id' indexes below are
+// dead - raw fields are ObjectIds, not subdocuments). Driver already
+// carries a field-level index:true (driver_1) - naming a second
+// same-key index conflicts at boot (caught in the R19 smoke), so
+// only the car shape is added here; both are audited by key shape.
+bookingSchema.index({ car: 1 }, { name: 'booking_car' })
 
 // Optional filters (can combine with the above depending on frequency)
 bookingSchema.index({ 'driver._id': 1 })
