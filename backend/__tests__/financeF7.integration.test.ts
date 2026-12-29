@@ -332,7 +332,7 @@ describe('F7 / W3 M-2 — paidAmount is backed by payment records', () => {
       amount: 100, vendor: 'F7 M2',
     })
     expect(created.status).toBe(201)
-    expect(created.body.paidAmount).toBeNull()
+    expect(created.body.paidAmount).toBe(0)
     expenseId = created.body._id
 
     const session = await post(ownerToken, '/api/cash/sessions', { account: types.CashAccountType.Cash, openingBalance: 100, openingDifferenceReason: 'F7 fixture' })
