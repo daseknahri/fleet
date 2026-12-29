@@ -12,10 +12,20 @@ const schema = new Schema({
   decidedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   decidedAt: Date,
   reason: { type: String, maxlength: 1000, trim: true },
+  // R21 (gap-hunt #9) - structured system reason beside the prose:
+  // reasonCode + reasonParams render localized in the queue (see
+  // approvalPolicy APPROVAL_REASON_CODES). Absent on manual/legacy
+  // rows, which keep rendering the prose.
+  reasonCode: { type: String, maxlength: 64, trim: true },
+  reasonParams: { type: Schema.Types.Mixed },
   // R13-ADM-03 — the decider's note. decide() used to overwrite `reason`
   // (the requester's justification) with the decision note; both are
   // kept now: `reason` is the request, `decisionReason` the decision.
   decisionReason: { type: String, maxlength: 1000, trim: true },
+  // R21 - same structure for system decision stamps (owner
+  // self-approval, charge recovery/void, damage hold release).
+  decisionReasonCode: { type: String, maxlength: 64, trim: true },
+  decisionReasonParams: { type: Schema.Types.Mixed },
   // R16 P3-6 — an approval is single-use for the gated action it
   // authorised (quote conversion): consuming it stamps who/when and
   // the consuming record, and the gate refuses a consumed approval.

@@ -383,6 +383,8 @@ export const create = async (req: Request, res: Response) => {
           amount: cumulativeRefundAfter,
           currency: payment.currency,
           requestedBy: user._id,
+          reasonCode: 'rental-refund',
+          reasonParams: { amount, currency: payment.currency, cumulative: cumulativeRefundAfter, cumulativeCurrency: payment.currency, note: reason },
           reason: `Manual refund ${amount} ${payment.currency} on booking ${payload.booking} (cumulative refunds ${cumulativeRefundAfter} ${payment.currency}): ${reason}`,
         })
       } catch (producerErr) {
@@ -553,6 +555,14 @@ export const confirm = async (req: Request, res: Response) => {
           amount: cumulativeRefund,
           currency: APPROVAL_CURRENCY,
           requestedBy: user._id,
+          reasonCode: 'rental-refund',
+          reasonParams: {
+            amount: payment.amount, currency: payment.currency, cumulative: cumulativeRefund, cumulativeCurrency: APPROVAL_CURRENCY,
+            topUpApprovedAmount: gate.amount || 0, topUpApprovedCurrency: gate.currency || payment.currency,
+            topUpShortfallAmount: Number.isFinite(gateAmountMad) ? cumulativeRefund - gateAmountMad : cumulativeRefund,
+            topUpShortfallCurrency: APPROVAL_CURRENCY,
+            ...(Number.isFinite(gateAmountMad) ? {} : { unconvertible: true }),
+          },
           reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${gate.currency || payment.currency} (${Number.isFinite(gateAmountMad) ? `${gateAmountMad} MAD` : 'unconvertible, no rate'}), shortfall ${Number.isFinite(gateAmountMad) ? `${cumulativeRefund - gateAmountMad} MAD` : `${cumulativeRefund} MAD`} against cumulative refunds of ${cumulativeRefund} MAD`,
         })
         res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${gate.currency || payment.currency} but the cumulative refund is ${cumulativeRefund} MAD — a top-up approval request has been opened.`); return
@@ -633,6 +643,8 @@ export const reverse = async (req: Request, res: Response) => {
             amount: cumulativeRefund,
             currency: APPROVAL_CURRENCY,
             requestedBy: user._id,
+            reasonCode: 'rental-reversal',
+            reasonParams: { amount: Number(payment.amount || 0), currency: payment.currency, cumulative: cumulativeRefund, ...(note ? { note } : {}) },
             reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} ${payment.purpose || ''} credit on booking ${payment.booking} (cumulative refunds ${cumulativeRefund} MAD)${note ? `: ${note}` : ''}`,
           })
           res.status(409).send('This reversal needs an approval request first — a request has been opened in /approbations')
@@ -664,6 +676,14 @@ export const reverse = async (req: Request, res: Response) => {
             amount: cumulativeRefund,
             currency: APPROVAL_CURRENCY,
             requestedBy: user._id,
+            reasonCode: 'rental-reversal',
+            reasonParams: {
+              amount: Number(payment.amount || 0), currency: payment.currency, cumulative: cumulativeRefund,
+              topUpApprovedAmount: gate.amount || 0, topUpApprovedCurrency: gate.currency || payment.currency,
+              topUpShortfallAmount: Number.isFinite(gateAmountMad) ? cumulativeRefund - gateAmountMad : cumulativeRefund,
+              topUpShortfallCurrency: APPROVAL_CURRENCY,
+              ...(Number.isFinite(gateAmountMad) ? {} : { unconvertible: true }),
+            },
             reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${gate.currency || payment.currency} (${Number.isFinite(gateAmountMad) ? `${gateAmountMad} MAD` : 'unconvertible, no rate'}), shortfall ${Number.isFinite(gateAmountMad) ? `${cumulativeRefund - gateAmountMad} MAD` : `${cumulativeRefund} MAD`} against cumulative refunds of ${cumulativeRefund} MAD`,
           })
           res.status(409).send(`Reversal approval is insufficient: approved for ${gate.amount || 0} ${gate.currency || payment.currency} but the cumulative refund is ${cumulativeRefund} MAD — a top-up approval request has been opened.`)

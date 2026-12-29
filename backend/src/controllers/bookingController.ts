@@ -6218,6 +6218,8 @@ async function voidUnsettledChargesForTerminalCancel(
         subject: charge._id.toString(),
         status: bookcarsTypes.ApprovalDecision.Rejected,
         decidedBy: actorId,
+        reasonCode: 'charge-voided',
+        reasonParams: { context, reference: booking.reference || booking._id.toString() },
         reason: `Voided by ${context} of booking ${booking.reference || booking._id.toString()}.`,
       })
     } catch (mirrorErr) {
@@ -6360,6 +6362,11 @@ async function guardTerminalCancel(
           amount: gateAmount,
           currency: plan.currency,
           requestedBy: new mongoose.Types.ObjectId(actorId),
+          reasonCode: refundDecision === 'none' ? 'booking-cancel-keep' : 'booking-cancel-refund',
+          reasonParams: {
+            reference: booking.reference || booking._id.toString(), amount: gateAmount, currency: plan.currency,
+            ...(insufficient ? { topUpApprovedAmount: gate.amount || 0, topUpApprovedCurrency: plan.currency, topUpShortfallAmount: gateAmount - (gate.amount || 0), topUpShortfallCurrency: plan.currency } : {}),
+          },
           reason: insufficient
             ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: ${refundDecision === 'none' ? `keep ${gateAmount} ${plan.currency} beyond the D2 allowance (${refundDecision})` : `refund ${gateAmount} ${plan.currency} (${refundDecision})`} — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${gateAmount - (gate.amount || 0)} ${plan.currency}`
             : `Staff cancel of booking ${booking.reference || booking._id.toString()}: ${refundDecision === 'none' ? `keep ${gateAmount} ${plan.currency} beyond the D2 allowance (${refundDecision})` : `refund ${gateAmount} ${plan.currency} (${refundDecision})`}`,
@@ -8234,6 +8241,11 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
           amount: noShowGateAmount,
           currency: plan.currency,
           requestedBy: new mongoose.Types.ObjectId(actorId),
+          reasonCode: 'booking-noshow',
+          reasonParams: {
+            reference: booking.reference || booking._id.toString(), refundAmount: refundTotal, keepAmount: forfeitedAmount, currency: plan.currency,
+            ...(insufficient ? { topUpApprovedAmount: gate.amount || 0, topUpApprovedCurrency: plan.currency, topUpShortfallAmount: noShowGateAmount - (gate.amount || 0), topUpShortfallCurrency: plan.currency } : {}),
+          },
           reason: `No-show of booking ${booking.reference || booking._id.toString()}: refund ${refundTotal} ${plan.currency} (rent above the first day + deposit remainder) and keep ${forfeitedAmount} ${plan.currency} of the deposit toward the first day${insufficient ? ` — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${noShowGateAmount - (gate.amount || 0)} ${plan.currency}` : ''}`,
         })
       }
@@ -9856,6 +9868,7 @@ const settleDamageLocked = async (req: Request, res: Response) => {
             subject: charge._id.toString(),
             status: charge.status,
             decidedBy: scope.sessionUser._id,
+            reasonCode: 'damage-hold-released',
             reason: charge.decisionNote,
           })
         } catch (mirrorErr) {

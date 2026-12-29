@@ -5,6 +5,7 @@ import * as env from '../config/env.config'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { createInAppNotification, resolveReminderRecipients } from './reminderNotify'
+import { ApprovalReasonCode, ApprovalReasonParams, isApprovalReasonCode, sanitizeApprovalReasonParams } from './approvalPolicy'
 
 /**
  * Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02).
@@ -31,6 +32,10 @@ export interface ProduceApprovalInput {
   currency?: string
   requestedBy?: mongoose.Types.ObjectId | string
   reason?: string
+  // R21 - structured system reason (see approvalPolicy). Unknown
+  // codes / malformed params are dropped, never thrown.
+  reasonCode?: ApprovalReasonCode
+  reasonParams?: ApprovalReasonParams
 }
 
 /**
@@ -111,6 +116,9 @@ export const produceApprovalRequest = async (input: ProduceApprovalInput) => {
       status: bookcarsTypes.ApprovalDecision.Pending,
       requestedBy: input.requestedBy,
       reason: input.reason,
+      ...(isApprovalReasonCode(input.reasonCode)
+        ? { reasonCode: input.reasonCode, reasonParams: sanitizeApprovalReasonParams(input.reasonParams) }
+        : {}),
     })
     // R13-ADM-04 — notify only on CREATE (see notifyApprovalCreated).
     await notifyApprovalCreated(created)
@@ -147,6 +155,10 @@ export const mirrorApprovalDecision = async (input: {
   status: bookcarsTypes.ApprovalDecision
   decidedBy?: mongoose.Types.ObjectId | string
   reason?: string
+  // R21 - structured system decision reason; absent clears any
+  // stale code from a previous decision on the same row.
+  reasonCode?: ApprovalReasonCode
+  reasonParams?: ApprovalReasonParams
   // 2026-12-23: a rejected charge recovered to Approved mirrors onto
   // its rejected queue record too, so queue and charge never diverge.
   recoverRejected?: boolean
@@ -170,6 +182,13 @@ export const mirrorApprovalDecision = async (input: {
   // R13-ADM-03 — the decision note goes to decisionReason; `reason`
   // keeps the requester's justification forever.
   approval.decisionReason = (input.reason || '').trim() || undefined
+  if (isApprovalReasonCode(input.reasonCode)) {
+    approval.decisionReasonCode = input.reasonCode
+    approval.decisionReasonParams = sanitizeApprovalReasonParams(input.reasonParams)
+  } else {
+    approval.decisionReasonCode = undefined
+    approval.decisionReasonParams = undefined
+  }
   await approval.save()
   return approval
 }

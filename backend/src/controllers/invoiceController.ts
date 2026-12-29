@@ -399,6 +399,8 @@ export const issue = async (req: Request, res: Response) => {
           amount: invoice.total,
           currency: invoice.currency,
           requestedBy: req.user?._id,
+          reasonCode: 'invoice-issued',
+          reasonParams: { amount: invoice.total, currency: invoice.currency },
           reason: `Invoice ${invoice._id.toString()} issued`,
         })
       } catch (producerErr) {
@@ -606,6 +608,8 @@ export const voidInvoice = async (req: Request, res: Response) => {
             amount: invoice.total,
             currency: invoice.currency,
             requestedBy: req.user?._id,
+            reasonCode: 'invoice-void',
+            reasonParams: { number: invoice.number || '', amount: invoice.total, currency: invoice.currency, note: reason },
             reason: `Void invoice ${invoice.number || invoice._id.toString()}: total ${invoice.total} ${invoice.currency} — ${reason}`,
           })
         }
@@ -739,6 +743,12 @@ export const recordPayment = async (req: Request, res: Response) => {
         amount: invoice.total,
         currency: invoice.currency,
         requestedBy: req.user?._id,
+        reasonCode: 'invoice-payment',
+        reasonParams: {
+          number: invoice.number || '', amount: invoice.total, currency: invoice.currency,
+          topUpApprovedAmount: gate.amount || 0, topUpApprovedCurrency: invoice.currency,
+          topUpShortfallAmount: invoice.total - (gate.amount || 0), topUpShortfallCurrency: invoice.currency,
+        },
         reason: `Record payment on invoice ${invoice.number || invoice._id.toString()}: total ${invoice.total} ${invoice.currency} — top-up: approved for ${gate.amount || 0} ${invoice.currency}, shortfall ${invoice.total - (gate.amount || 0)} ${invoice.currency}`,
       })
       res.status(409).send(`Invoice approval is insufficient: approved for ${gate.amount || 0} ${invoice.currency}, invoice total ${invoice.total} ${invoice.currency}. A top-up request has been opened in /approbations`)

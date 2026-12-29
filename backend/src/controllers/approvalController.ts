@@ -252,6 +252,9 @@ export const create = async (req: Request, res: Response) => {
     if (existing) {
  res.status(409).send('A pending approval already exists for this subject'); return 
 }
+    // R21 - manual create is operator prose only: no reasonCode is
+    // accepted from the client, so a caller cannot dress free text
+    // up as a system template. The queue renders the prose as-is.
     const approval = await Approval.create({ supplier: supplierId, subject, subjectType, amount, currency: req.body?.currency || undefined, status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: user._id, reason })
     // R13-ADM-04 — the manual endpoint creates directly (it does NOT
     // route through produceApprovalRequest, despite the Wave B spec §19
@@ -333,6 +336,12 @@ res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner 
     const decisionReason = stampSelfApprovalNote(trimmedReason, selfDecision && decision === 'approved')
     if (decisionReason) {
       decisionUpdate.decisionReason = decisionReason
+    }
+    // R21 - the self-approval stamp is structured too, so the queue
+    // renders it localized; the operator note rides in params.note.
+    if (selfDecision && decision === 'approved') {
+      decisionUpdate.decisionReasonCode = 'owner-self-approval'
+      decisionUpdate.decisionReasonParams = { note: trimmedReason }
     }
     const approval = await Approval.findOneAndUpdate(
       { _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending },

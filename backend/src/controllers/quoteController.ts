@@ -579,6 +579,8 @@ export const convert = async (req: Request, res: Response) => {
             amount: diff,
             currency: quoteCurrency,
             requestedBy: req.user?._id,
+            reasonCode: 'quote-convert',
+            reasonParams: { number: quote.number || '', quoteTotal: quote.total || 0, bookingTotal, diff, currency: quoteCurrency },
             reason: `Quote ${quote.number} total ${quote.total} ${quoteCurrency} differs from booking total ${bookingTotal} ${receivable.currency} by ${diff} ${quoteCurrency} on conversion`,
           })
         }

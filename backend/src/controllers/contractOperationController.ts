@@ -36,7 +36,7 @@ import { BookingConflictError, checkBookingAvailability } from '../utils/booking
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { emailCustomer } from '../utils/autoReminders'
-import { CHARGE_AUTO_APPROVAL_STAMP, CHARGE_RECOVERY_STAMP, chargeAutoApprovalAllowed, chargeAutoApprovalAllowedForAmount, isSelfApproval, selfDecisionAllowed, stampSelfApprovalNote } from '../utils/approvalPolicy'
+import { CHARGE_AUTO_APPROVAL_STAMP, CHARGE_RECOVERY_STAMP, chargeAutoApprovalAllowed, chargeAutoApprovalAllowedForAmount, decisionReasonCodeForNote, isSelfApproval, selfDecisionAllowed, stampSelfApprovalNote } from '../utils/approvalPolicy'
 import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { trashedMessage } from '../utils/trash'
@@ -1048,6 +1048,8 @@ export const createCharge = async (req: Request, res: Response) => {
           amount,
           currency,
           requestedBy: actor,
+          reasonCode: 'contract-charge',
+          reasonParams: { chargeType: type, amount, currency, note: reason },
           reason: `Contract charge ${type} on booking ${booking._id}: ${reason}`,
         })
       } catch (producerErr) {
@@ -1121,6 +1123,8 @@ export const decideCharge = async (req: Request, res: Response) => {
           status: charge.status,
           decidedBy: charge.decidedBy,
           reason: charge.decisionNote,
+          reasonCode: decisionReasonCodeForNote(charge.decisionNote)?.code,
+          reasonParams: decisionReasonCodeForNote(charge.decisionNote)?.params,
         })
       } catch (mirrorErr) {
         logger.error('[contractOperations.decideCharge] approval mirror failed', mirrorErr)
@@ -1196,6 +1200,12 @@ export const decideCharge = async (req: Request, res: Response) => {
         status: charge.status,
         decidedBy: actor,
         reason: decisionNote,
+        reasonCode: recovering
+          ? 'charge-recovered'
+          : selfDecision && decision === bookcarsTypes.ApprovalDecision.Approved ? 'owner-self-approval' : undefined,
+        reasonParams: recovering
+          ? { note, selfApproved: selfDecision && decision === bookcarsTypes.ApprovalDecision.Approved }
+          : selfDecision && decision === bookcarsTypes.ApprovalDecision.Approved ? { note } : undefined,
         recoverRejected: recovering,
       })
     } catch (mirrorErr) {
@@ -2632,6 +2642,8 @@ export const complete = async (req: Request, res: Response) => {
               amount: receivableBefore.overpaidAmount,
               currency,
               requestedBy: req.user?._id,
+              reasonCode: 'contract-overpaid-keep',
+              reasonParams: { reference: booking!.reference || booking!._id.toString(), amount: receivableBefore.overpaidAmount, currency, note: overpaidReason },
               reason: `Keep overpayment of ${receivableBefore.overpaidAmount} ${currency} on contract ${booking!.reference || booking!._id.toString()} (reason: ${overpaidReason})`,
             })
           }
@@ -2674,6 +2686,11 @@ export const complete = async (req: Request, res: Response) => {
               amount: outstandingMajor,
               currency,
               requestedBy: req.user?._id,
+              reasonCode: 'contract-close-balance',
+              reasonParams: {
+                reference: booking!.reference || booking!._id.toString(), amount: outstandingMajor, currency, note: reason,
+                ...(insufficient ? { topUpApprovedAmount: gate.amount || 0, topUpApprovedCurrency: currency, topUpShortfallAmount: outstandingMajor - (gate.amount || 0), topUpShortfallCurrency: currency } : {}),
+              },
               reason: insufficient
                 ? `Close contract ${booking!.reference || booking!._id.toString()} with outstanding balance ${outstandingMajor} ${currency} (reason: ${reason}) — top-up: approved for ${gate.amount || 0} ${currency}, shortfall ${outstandingMajor - (gate.amount || 0)} ${currency}`
                 : `Close contract ${booking!.reference || booking!._id.toString()} with outstanding balance ${outstandingMajor} ${currency} (reason: ${reason})`,

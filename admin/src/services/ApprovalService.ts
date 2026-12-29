@@ -21,9 +21,15 @@ export interface Approval {
   decidedByName?: string
   decidedAt?: string
   reason?: string
+  // R21 - structured system reason beside the English audit prose;
+  // the queue renders the localized template from code + params.
+  reasonCode?: string
+  reasonParams?: Record<string, string | number | boolean>
   // R13-ADM-03 — the decider's note; `reason` keeps the requester's
   // justification forever.
   decisionReason?: string
+  decisionReasonCode?: string
+  decisionReasonParams?: Record<string, string | number | boolean>
   createdAt?: string
   updatedAt?: string
 }

@@ -607,6 +607,8 @@ export const createMovement = async (req: Request, res: Response) => {
           amount,
           currency: session.currency,
           requestedBy: user._id,
+          reasonCode: 'cash-movement-out',
+          reasonParams: { amount, currency: session.currency, note },
           reason: `Manual cash-out of ${amount} ${session.currency}: ${note}`,
         })
       } catch (producerErr) {
@@ -953,6 +955,8 @@ export const close = async (req: Request, res: Response) => {
             amount: absDiscrepancy,
             currency: session.currency,
             requestedBy: user._id,
+            reasonCode: 'cash-session-discrepancy',
+            reasonParams: { amount: discrepancy, currency: session.currency, note: discrepancyReason },
             reason: `Cash session close discrepancy of ${discrepancy.toFixed(2)} ${session.currency} needs an Owner/Manager approval: ${discrepancyReason}`,
           })
           throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} needs an Owner/Manager approval — an approval request has been opened`)
@@ -971,6 +975,12 @@ export const close = async (req: Request, res: Response) => {
             amount: absDiscrepancy,
             currency: session.currency,
             requestedBy: user._id,
+            reasonCode: 'cash-session-discrepancy',
+            reasonParams: {
+              amount: discrepancy, currency: session.currency,
+              topUpApprovedAmount: discrepancyGate.amount || 0, topUpApprovedCurrency: session.currency,
+              topUpShortfallAmount: absDiscrepancy - (discrepancyGate.amount || 0), topUpShortfallCurrency: session.currency,
+            },
             reason: `Cash session close discrepancy of ${discrepancy.toFixed(2)} ${session.currency}: top-up — approved for ${discrepancyGate.amount || 0} ${session.currency}, shortfall ${absDiscrepancy - (discrepancyGate.amount || 0)} ${session.currency}`,
           })
           throw new Error(`Closing discrepancy approval is insufficient: approved for ${discrepancyGate.amount || 0} ${session.currency} but the discrepancy is ${absDiscrepancy} ${session.currency} — a top-up approval request has been opened.`)

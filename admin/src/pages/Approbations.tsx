@@ -40,7 +40,12 @@ const subjectTypeLabel = (subjectType: string) => (subjectType === 'invoice'
     : subjectType === 'rental-payment' ? strings.TYPE_RENTAL_PAYMENT
       : subjectType === 'booking' ? strings.TYPE_BOOKING
         : subjectType === 'cash-session-close' ? strings.TYPE_CASH_SESSION_CLOSE
-          : subjectType === 'booking-cancel' ? strings.TYPE_BOOKING_CANCEL : subjectType)
+          : subjectType === 'booking-cancel' ? strings.TYPE_BOOKING_CANCEL
+            : subjectType === 'cash-movement' ? strings.TYPE_CASH_MOVEMENT
+              : subjectType === 'invoice-void' ? strings.TYPE_INVOICE_VOID
+                : subjectType === 'quote-convert' ? strings.TYPE_QUOTE_CONVERT
+                  : subjectType === 'contract-overpaid-keep' ? strings.TYPE_OVERPAID_KEEP
+                    : subjectType === 'contract-close-balance' ? strings.TYPE_CLOSE_BALANCE : subjectType)
 
 // R9-22 — the stored subject IS the record id; a bare ObjectId must
 // never headline the queue. The backend resolves subjectLabel
@@ -55,6 +60,106 @@ const subjectHeading = (approval: ApprovalService.Approval) => {
 // ("Invoice 6b04cce6… issued"); collapse bare ObjectIds to the
 // short id the rest of the admin already uses as an identifier.
 const scrubIds = (text?: string) => (text || '').replace(/\b[0-9a-f]{24}\b/g, (id) => id.slice(-8).toUpperCase())
+
+// R21 (gap-hunt #9) - structured approval reasons. System producers
+// store reasonCode + reasonParams beside the English audit prose;
+// render the localized template, then the top-up/unconvertible
+// sentences, then the operator's own note (params.note, never
+// translated). Rows without a code (manual requests, legacy) render
+// their prose as before, except known English decision stamps,
+// which localize from the prose itself. A template whose params are
+// missing falls back to the prose - never a half-filled sentence.
+const REASON_TEMPLATES: Record<string, string> = {
+  'booking-cancel-refund': strings.REASON_BOOKING_CANCEL_REFUND,
+  'booking-cancel-keep': strings.REASON_BOOKING_CANCEL_KEEP,
+  'booking-noshow': strings.REASON_BOOKING_NOSHOW,
+  'cash-movement-out': strings.REASON_CASH_MOVEMENT_OUT,
+  'cash-session-discrepancy': strings.REASON_CASH_SESSION_DISCREPANCY,
+  'contract-charge': strings.REASON_CONTRACT_CHARGE,
+  'contract-overpaid-keep': strings.REASON_CONTRACT_OVERPAID_KEEP,
+  'contract-close-balance': strings.REASON_CONTRACT_CLOSE_BALANCE,
+  'invoice-issued': strings.REASON_INVOICE_ISSUED,
+  'invoice-void': strings.REASON_INVOICE_VOID,
+  'invoice-payment': strings.REASON_INVOICE_PAYMENT,
+  'quote-convert': strings.REASON_QUOTE_CONVERT,
+  'rental-refund': strings.REASON_RENTAL_REFUND,
+  'rental-reversal': strings.REASON_RENTAL_REVERSAL,
+  'owner-self-approval': strings.DECISION_OWNER_SELF_APPROVAL,
+  'charge-recovered': strings.DECISION_CHARGE_RECOVERED,
+  'charge-auto-approved': strings.DECISION_CHARGE_AUTO_APPROVED,
+  'charge-voided': strings.DECISION_CHARGE_VOIDED,
+  'damage-hold-released': strings.DECISION_DAMAGE_HOLD_RELEASED,
+}
+
+const CHARGE_TYPE_LABELS: Record<string, string> = {
+  damage: strings.CHARGE_TYPE_DAMAGE, fee: strings.CHARGE_TYPE_FEE,
+  extraKm: strings.CHARGE_TYPE_EXTRA_KM, fuel: strings.CHARGE_TYPE_FUEL,
+  wash: strings.CHARGE_TYPE_WASH, fine: strings.CHARGE_TYPE_FINE,
+}
+
+const CONTEXT_LABELS: Record<string, string> = {
+  'staff cancellation': strings.CONTEXT_STAFF_CANCELLATION,
+  'no-show': strings.CONTEXT_NO_SHOW,
+  'status flip': strings.CONTEXT_STATUS_FLIP,
+}
+
+const fillTemplate = (template: string, params: Record<string, string | number | boolean>): string | null => {
+  let missing = false
+  const filled = template.replace(/\{(\w+)\}/g, (_match, key: string) => {
+    const value = params[key]
+    if (value === undefined || value === '') {
+      missing = true
+      return ''
+    }
+    if (key === 'chargeType') return CHARGE_TYPE_LABELS[String(value)] || String(value)
+    if (key === 'context') return CONTEXT_LABELS[String(value)] || String(value)
+    return String(value)
+  })
+  return missing ? null : filled
+}
+
+const LEGACY_STAMPS: Array<[string, string]> = [
+  ['[Auto-approved: owner/manager creator]', strings.DECISION_CHARGE_AUTO_APPROVED],
+  ['[Recovered after rejection]', strings.DECISION_CHARGE_RECOVERED],
+  ['[Owner self-approval]', strings.DECISION_OWNER_SELF_APPROVAL],
+  ['Damage hold released', strings.DECISION_DAMAGE_HOLD_RELEASED],
+]
+
+const renderReason = (
+  code: string | undefined,
+  params: Record<string, string | number | boolean> | undefined,
+  prose: string | undefined,
+): string => {
+  const template = code ? REASON_TEMPLATES[code] : undefined
+  if (template) {
+    const filled = fillTemplate(template, params || {})
+    if (filled) {
+      const parts = [filled]
+      if (params?.topUpApprovedAmount !== undefined) {
+        const topUp = fillTemplate(strings.REASON_TOPUP, params)
+        if (topUp) parts.push(topUp)
+      }
+      if (params?.unconvertible) parts.push(strings.REASON_UNCONVERTIBLE)
+      if (params?.selfApproved) parts.push(strings.SELF_APPROVED_LABEL)
+      const note = typeof params?.note === 'string' ? params.note.trim() : ''
+      if (note) parts.push(scrubIds(note))
+      return parts.join(' ')
+    }
+  }
+  const text = (prose || '').trim()
+  for (const [stamp, label] of LEGACY_STAMPS) {
+    if (text === stamp || text.startsWith(`${stamp} `)) {
+      const rest = text.slice(stamp.length).trim()
+      const inner = LEGACY_STAMPS.find(([s]) => rest === s || rest.startsWith(`${s} `))
+      if (inner) {
+        const innerRest = rest.slice(inner[0].length).trim()
+        return [label, inner[1], innerRest && scrubIds(innerRest)].filter(Boolean).join(' ')
+      }
+      return [label, rest && scrubIds(rest)].filter(Boolean).join(' ')
+    }
+  }
+  return scrubIds(text)
+}
 
 const Approbations = () => {
   const { user } = useUserContext() as UserContextType
@@ -269,6 +374,11 @@ const Approbations = () => {
                 <MenuItem value="booking">{strings.TYPE_BOOKING}</MenuItem>
                 <MenuItem value="cash-session-close">{strings.TYPE_CASH_SESSION_CLOSE}</MenuItem>
                 <MenuItem value="booking-cancel">{strings.TYPE_BOOKING_CANCEL}</MenuItem>
+                <MenuItem value="cash-movement">{strings.TYPE_CASH_MOVEMENT}</MenuItem>
+                <MenuItem value="invoice-void">{strings.TYPE_INVOICE_VOID}</MenuItem>
+                <MenuItem value="quote-convert">{strings.TYPE_QUOTE_CONVERT}</MenuItem>
+                <MenuItem value="contract-overpaid-keep">{strings.TYPE_OVERPAID_KEEP}</MenuItem>
+                <MenuItem value="contract-close-balance">{strings.TYPE_CLOSE_BALANCE}</MenuItem>
               </Select>
             </FormControl>
             <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => load(user || undefined)}>{strings.REFRESH}</Button>
@@ -316,8 +426,8 @@ const Approbations = () => {
                         ? strings.WAITING_OWNER_MANAGER_OWN : strings.WAITING_OWNER_MANAGER}
                     </Alert>
                   )}
-                  {approval.reason && <Typography variant="body2">{`${strings.REASON}: ${scrubIds(approval.reason)}`}</Typography>}
-                  {approval.decisionReason && <Typography variant="body2">{`${strings.DECISION_REASON}: ${scrubIds(approval.decisionReason)}`}</Typography>}
+                  {(approval.reason || approval.reasonCode) && <Typography variant="body2">{`${strings.REASON}: ${renderReason(approval.reasonCode, approval.reasonParams, approval.reason)}`}</Typography>}
+                  {(approval.decisionReason || approval.decisionReasonCode) && <Typography variant="body2">{`${strings.DECISION_REASON}: ${renderReason(approval.decisionReasonCode, approval.decisionReasonParams, approval.decisionReason)}`}</Typography>}
                   {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && approval.requestedBy && user?._id && approval.requestedBy === user._id && (
                     <Alert severity="info" sx={{ mt: 1 }}>{isOwnerPrincipal ? strings.OWNER_SELF_APPROVE : strings.SELF_APPROVE}</Alert>
                   )}

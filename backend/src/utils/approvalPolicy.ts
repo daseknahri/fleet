@@ -145,3 +145,103 @@ export const stampSelfApprovalNote = (note: string | undefined, selfApproved: bo
   const trimmed = (note || '').trim()
   return trimmed ? `${OWNER_SELF_APPROVAL_STAMP} ${trimmed}` : OWNER_SELF_APPROVAL_STAMP
 }
+
+/**
+ * R21 (gap-hunt #9) - structured approval reason codes. System
+ * producers used to store only English prose in `reason`, so an
+ * Arabic/French queue read raw English. Producers now also store a
+ * reasonCode + reasonParams; the admin queue renders the localized
+ * template (admin/src/lang/approvals.ts REASON_ and DECISION_ keys) and
+ * appends params.note (the operator's own words, never translated)
+ * plus the top-up sentence when topUp* params are present. The
+ * English prose stays stored byte-identical: it is the audit text
+ * notifications quote, and legacy rows without a code keep rendering
+ * it (known decision stamps are localized by the UI from the prose).
+ * Manual create stays prose-only: an operator-written reason has no
+ * system template.
+ */
+export const APPROVAL_REASON_CODES = [
+  'booking-cancel-refund',
+  'booking-cancel-keep',
+  'booking-noshow',
+  'cash-movement-out',
+  'cash-session-discrepancy',
+  'contract-charge',
+  'contract-overpaid-keep',
+  'contract-close-balance',
+  'invoice-issued',
+  'invoice-void',
+  'invoice-payment',
+  'quote-convert',
+  'rental-refund',
+  'rental-reversal',
+  'owner-self-approval',
+  'charge-recovered',
+  'charge-auto-approved',
+  'charge-voided',
+  'damage-hold-released',
+] as const
+export type ApprovalReasonCode = (typeof APPROVAL_REASON_CODES)[number]
+
+export type ApprovalReasonParams = Record<string, string | number | boolean>
+
+export const isApprovalReasonCode = (value: unknown): value is ApprovalReasonCode => (
+  typeof value === 'string' && (APPROVAL_REASON_CODES as readonly string[]).includes(value)
+)
+
+/**
+ * Params are display data only: primitives, bounded count/length.
+ * Anything else is dropped, never thrown - a producer must not fail a
+ * domain flow because its display params were malformed (the prose
+ * reason still carries the full audit text).
+ */
+export const sanitizeApprovalReasonParams = (params?: ApprovalReasonParams | null): ApprovalReasonParams | undefined => {
+  if (!params || typeof params !== 'object') {
+    return undefined
+  }
+  const out: ApprovalReasonParams = {}
+  for (const [key, value] of Object.entries(params).slice(0, 12)) {
+    if (!/^[A-Za-z][A-Za-z0-9]{0,39}$/.test(key)) {
+      continue
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim().slice(0, 1000)
+      if (trimmed) out[key] = trimmed
+    } else if (typeof value === 'number' && Number.isFinite(value)) {
+      out[key] = value
+    } else if (typeof value === 'boolean' && value) {
+      out[key] = true
+    }
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/**
+ * Map a stored decision stamp prose back to its code (charge
+ * auto-approval / recovery / owner self-approval mirrors, where the
+ * domain record only carries the stamped note). The remainder after
+ * the stamp is the operator note.
+ */
+export const decisionReasonCodeForNote = (
+  note?: string | null,
+): { code: ApprovalReasonCode, params?: ApprovalReasonParams } | undefined => {
+  const text = (note || '').trim()
+  const stamps: Array<[string, ApprovalReasonCode]> = [
+    [CHARGE_AUTO_APPROVAL_STAMP, 'charge-auto-approved'],
+    [CHARGE_RECOVERY_STAMP, 'charge-recovered'],
+    [OWNER_SELF_APPROVAL_STAMP, 'owner-self-approval'],
+  ]
+  for (const [stamp, code] of stamps) {
+    if (text === stamp || text.startsWith(`${stamp} `)) {
+      const rest = text.slice(stamp.length).trim()
+      // A recovery stamp can wrap a self-approval stamp; keep that
+      // fact structured instead of leaking the English stamp as note.
+      if (code === 'charge-recovered' && rest.startsWith(OWNER_SELF_APPROVAL_STAMP)) {
+        const inner = rest.slice(OWNER_SELF_APPROVAL_STAMP.length).trim()
+        return { code, params: sanitizeApprovalReasonParams({ note: inner, selfApproved: true }) }
+      }
+      return { code, params: sanitizeApprovalReasonParams({ note: rest }) }
+    }
+  }
+  return undefined
+}
