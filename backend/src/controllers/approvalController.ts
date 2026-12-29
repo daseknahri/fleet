@@ -17,6 +17,7 @@ import { APPROVAL_SUBJECT_TYPES, isSelfApproval, selfDecisionAllowed, stampSelfA
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
 import { notifyApprovalCreated } from '../utils/approvalProducer'
+import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { createInAppNotification } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
 
@@ -438,9 +439,17 @@ res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner 
     if (approval.status === bookcarsTypes.ApprovalDecision.Approved
       && approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
       try {
-        const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).select('booking').lean()
+        const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).lean()
         if (charge?.booking) {
           await refreshBookingPaymentStatus(charge.booking)
+          // R7: a queue approval is an approval - the driver email
+          // decideCharge sends (R10-C03) must not be skipped here.
+          // Deduped per charge, best-effort like the refresh.
+          const chargeBooking = await Booking.findById(charge.booking)
+            .select('_id reference supplier car driver').lean()
+          if (chargeBooking) {
+            await emailChargeApproved(chargeBooking, charge)
+          }
         }
       } catch (refreshErr) {
         logger.error('[approval.decide] booking payment status could not be refreshed', refreshErr)

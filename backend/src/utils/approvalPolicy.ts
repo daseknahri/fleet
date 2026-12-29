@@ -119,6 +119,22 @@ export const chargeAutoApprovalAllowed = (role: unknown) => (
   role === 'owner' || role === 'manager'
 )
 
+/**
+ * R7 (2026-12-29) - auto-approval stops at the approvals threshold.
+ * The 2026-12-23 ruling was a 100 MAD damage fee the owner could not
+ * approve; read without a ceiling it also auto-approved every
+ * Owner/Manager charge at or above 10,000 MAD, so the threshold
+ * producer never fired (createCharge gated it on !autoApproved),
+ * a Manager silently self-approved large charges (four-eyes dead),
+ * and decideCharge then 404'd on the already-Approved row. At or
+ * above the threshold a charge stays Pending, the queue request is
+ * produced, and a second person (or the owner, explicitly, stamped)
+ * decides it - exactly like an invoice or a refund at threshold.
+ */
+export const chargeAutoApprovalAllowedForAmount = (role: unknown, amount: number, currency?: string) => (
+  chargeAutoApprovalAllowed(role) && !approvalRequiredFor(amount, currency)
+)
+
 export const CHARGE_AUTO_APPROVAL_STAMP = '[Auto-approved: owner/manager creator]'
 export const CHARGE_RECOVERY_STAMP = '[Recovered after rejection]'
 

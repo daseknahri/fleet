@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import {
   chargeAutoApprovalAllowed,
+  chargeAutoApprovalAllowedForAmount,
   CHARGE_AUTO_APPROVAL_STAMP,
   CHARGE_RECOVERY_STAMP,
 } from '../src/utils/approvalPolicy'
@@ -20,6 +21,18 @@ describe('charge auto-approval 2026-12-23', () => {
     expect(chargeAutoApprovalAllowed(undefined)).toBe(false)
   })
 
+  it('auto-approval stops at the 10,000 MAD threshold (R7 producer fix)', () => {
+    // Below threshold: the 2026-12-23 ruling stands.
+    expect(chargeAutoApprovalAllowedForAmount('owner', 100, 'MAD')).toBe(true)
+    expect(chargeAutoApprovalAllowedForAmount('manager', 9999.99, 'MAD')).toBe(true)
+    // At/above threshold: Pending + queue request + second person,
+    // for owner and manager alike - no silent self-approval.
+    expect(chargeAutoApprovalAllowedForAmount('owner', 10000, 'MAD')).toBe(false)
+    expect(chargeAutoApprovalAllowedForAmount('manager', 12000, 'MAD')).toBe(false)
+    expect(chargeAutoApprovalAllowedForAmount('counterAgent', 100, 'MAD')).toBe(false)
+    expect(chargeAutoApprovalAllowedForAmount(undefined, 100, 'MAD')).toBe(false)
+  })
+
   it('stamps record auto-approval and recovery', () => {
     expect(CHARGE_AUTO_APPROVAL_STAMP).toContain('Auto-approved')
     expect(CHARGE_RECOVERY_STAMP).toContain('Recovered after rejection')
@@ -28,13 +41,19 @@ describe('charge auto-approval 2026-12-23', () => {
   it('create auto-approves with who/when; decide recovers rejected with reason', () => {
     const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), '__tests__', rel), 'utf8')
     const controller = read('../src/controllers/contractOperationController.ts')
-    expect(controller).toContain('chargeAutoApprovalAllowed(req.agency?.role)')
+    expect(controller).toContain('chargeAutoApprovalAllowedForAmount(req.agency?.role, amount, currency)')
     expect(controller).toContain('decidedBy: actor, decidedAt: new Date(), decisionNote: CHARGE_AUTO_APPROVAL_STAMP')
-    expect(controller).toContain('ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Rejected')
+    // R7: threshold charges produce a queue request; an already-
+    // Approved charge decides idempotently instead of 404ing.
+    expect(controller).toContain('if (approvalRequired) {')
+    expect(controller).toContain('CHARGE_ALREADY_DECIDED')
+    expect(controller).toContain('emailChargeApproved(booking, charge)')
     expect(controller).toContain('CHARGE_RECOVERY_REASON')
     expect(controller).toContain('recoverRejected: recovering')
-    // counter own charge still blocked from self-approval
-    expect(controller).toContain('the owner or manager must decide')
+    // manager/counter own charge still blocked from self-approval:
+    // self-decision is owner-only, not the creation auto-approve rule
+    expect(controller).toContain('selfDecisionAllowed(req.agency?.role, decision, req.user?.type)')
+    expect(controller).toContain('the owner must decide')
   })
 
   it('UI: self-approved label only on Approved, rejected recover button, Arabic strings', () => {

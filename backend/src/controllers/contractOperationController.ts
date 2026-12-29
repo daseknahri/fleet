@@ -36,7 +36,8 @@ import { BookingConflictError, checkBookingAvailability } from '../utils/booking
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { emailCustomer } from '../utils/autoReminders'
-import { CHARGE_AUTO_APPROVAL_STAMP, CHARGE_RECOVERY_STAMP, chargeAutoApprovalAllowed, isSelfApproval, stampSelfApprovalNote } from '../utils/approvalPolicy'
+import { CHARGE_AUTO_APPROVAL_STAMP, CHARGE_RECOVERY_STAMP, chargeAutoApprovalAllowed, chargeAutoApprovalAllowedForAmount, isSelfApproval, selfDecisionAllowed, stampSelfApprovalNote } from '../utils/approvalPolicy'
+import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { trashedMessage } from '../utils/trash'
 import { contractSnapshotQrPayload, generateContractQrPng, renderContractSnapshotPdf } from '../utils/contractSnapshotPdf'
@@ -1009,7 +1010,11 @@ export const createCharge = async (req: Request, res: Response) => {
     const actor = req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined
     // 2026-12-23 owner ruling: Owner/Manager-created charges are
     // auto-approved (who/when stamped); Counter/staff stay Pending.
-    const autoApproved = chargeAutoApprovalAllowed(req.agency?.role)
+    // R7: only below the approvals threshold - at or above it the
+    // charge stays Pending and the queue request below is produced
+    // (see chargeAutoApprovalAllowedForAmount).
+    const approvalRequired = approvalRequiredFor(amount, currency)
+    const autoApproved = chargeAutoApprovalAllowedForAmount(req.agency?.role, amount, currency)
     let charge: InstanceType<typeof ContractCharge>
     try {
       charge = await ContractCharge.create({ supplier: booking.supplier, booking: booking._id, inspection: req.body?.inspection, type: type as bookcarsTypes.ContractChargeType, reason, amount, currency, status: autoApproved ? bookcarsTypes.ApprovalDecision.Approved : bookcarsTypes.ApprovalDecision.Pending, requestedBy: actor, ...(autoApproved ? { decidedBy: actor, decidedAt: new Date(), decisionNote: CHARGE_AUTO_APPROVAL_STAMP } : {}), ...(idempotencyKey !== '' ? { idempotencyKey } : {}) })
@@ -1034,7 +1039,7 @@ export const createCharge = async (req: Request, res: Response) => {
     // are mirrored both ways so the two never diverge.
     // R13-ADM-01 — currency is the booking base here (400 above), so the
     // gate reads MAD.
-    if (!autoApproved && approvalRequiredFor(amount, currency)) {
+    if (approvalRequired) {
       try {
         await produceApprovalRequest({
           supplier: booking.supplier,
@@ -1054,6 +1059,13 @@ export const createCharge = async (req: Request, res: Response) => {
         await refreshBookingPaymentStatus(booking._id)
       } catch (refreshErr) {
         logger.error('[contractOperations.createCharge] booking payment status could not be refreshed', refreshErr)
+      }
+      // R7: auto-approval is an approval - the driver email that
+      // decideCharge sends must not be skipped on this path.
+      try {
+        await emailChargeApproved(booking, charge)
+      } catch (mailErr) {
+        logger.error('[contractOperations.createCharge] charge-approved email failed', mailErr)
       }
     }
     res.status(201).json(charge)
@@ -1080,10 +1092,51 @@ export const decideCharge = async (req: Request, res: Response) => {
  res.status(400).send('Invalid charge decision'); return 
 }
     const actor = req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined
-    const charge = await ContractCharge.findOne({ _id: req.params.chargeId, booking: booking._id, supplier: booking.supplier, status: { $in: [bookcarsTypes.ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Rejected] } })
+    // R7: look the charge up by identity, not by decidable status.
+    // The old Pending/Rejected filter answered 404 for an existing
+    // Approved charge - the normal state of an Owner/Manager charge
+    // auto-approved at creation - so every client that created then
+    // decided (and the whole f4/wave2 decide family) read a missing
+    // resource where the charge was in fact approved. A foreign or
+    // nonexistent charge still 404s; an Approved one is answered
+    // truthfully below.
+    const charge = await ContractCharge.findOne({ _id: req.params.chargeId, booking: booking._id, supplier: booking.supplier })
     if (!charge) {
  res.sendStatus(404); return 
 }
+    if (charge.status === bookcarsTypes.ApprovalDecision.Approved) {
+      if (decision !== bookcarsTypes.ApprovalDecision.Approved) {
+        res.status(409).send('CHARGE_ALREADY_DECIDED: This contract charge was already decided.'); return
+      }
+      // Idempotent re-decide: the approval already stands (auto-
+      // approved at creation, decided in the queue, or a double-tap).
+      // Heal the mirrors the first path may have skipped - queue
+      // record, booking payment status, driver email (deduped) -
+      // without re-stamping who/when decided it.
+      try {
+        await mirrorApprovalDecision({
+          supplier: booking.supplier,
+          subjectType: 'contract-charge',
+          subject: charge._id.toString(),
+          status: charge.status,
+          decidedBy: charge.decidedBy,
+          reason: charge.decisionNote,
+        })
+      } catch (mirrorErr) {
+        logger.error('[contractOperations.decideCharge] approval mirror failed', mirrorErr)
+      }
+      try {
+        await refreshBookingPaymentStatus(booking._id)
+      } catch (refreshErr) {
+        logger.error('[contractOperations.decideCharge] booking payment status could not be refreshed', refreshErr)
+      }
+      try {
+        await emailChargeApproved(booking, charge)
+      } catch (mailErr) {
+        logger.error('[contractOperations.decideCharge] charge-approved email failed', mailErr)
+      }
+      res.json(charge); return
+    }
     // 2026-12-23: a Rejected charge is recoverable to Approved by
     // Owner/Manager (route DecideInvoices) with a recorded reason -
     // the 'jant' 100 MAD charge was rejected and had no way back.
@@ -1106,11 +1159,15 @@ export const decideCharge = async (req: Request, res: Response) => {
     // is their second person). Self-reject is allowed for any
     // decider: withdrawing your own mistake needs no second person.
     const selfDecision = isSelfApproval(charge.requestedBy, actor)
-    // Owner/Manager may approve their own charge (auto-approved at
-    // creation now; legacy Pending rows decide here). Counter/staff
-    // own charges still need Owner/Manager; self-reject = withdraw.
-    if (selfDecision && decision === bookcarsTypes.ApprovalDecision.Approved && !chargeAutoApprovalAllowed(req.agency?.role)) {
-      res.status(403).send('You cannot approve your own contract charge - the owner or manager must decide'); return
+    // R7: self-approval is the OWNER's alone (2026-12-22 ruling
+    // above). The old check reused chargeAutoApprovalAllowed
+    // (owner OR manager - the creation auto-approve rule), so a
+    // Manager could approve their own Pending charge here, e.g. a
+    // threshold charge that now correctly stays Pending. Manager /
+    // counter / platform-admin own charges need a second person;
+    // self-reject = withdraw, allowed for any decider.
+    if (selfDecision && decision === bookcarsTypes.ApprovalDecision.Approved && !selfDecisionAllowed(req.agency?.role, decision, req.user?.type)) {
+      res.status(403).send('You cannot approve your own contract charge - the owner must decide'); return
     }
     if (selfDecision && decision === bookcarsTypes.ApprovalDecision.Approved && !recovering && note.length < 3) {
       res.status(400).send('SELF_APPROVAL_REASON: Approving your own charge requires a reason (3 to 1000 characters), recorded in history.'); return
@@ -1155,32 +1212,11 @@ export const decideCharge = async (req: Request, res: Response) => {
         logger.error('[contractOperations.decideCharge] booking payment status could not be refreshed', refreshErr)
       }
     }
-    // R10-C03 — an approved charge reaches the driver by email
-    // (amount, reason, booking): the approval used to be silent,
-    // so even B14’s driver never learned the charge existed.
-    // Best-effort: the decision already succeeded. One email per
-    // charge (dedupe key), so a replayed decide cannot double-mail.
+    // R10-C03 - an approved charge reaches the driver by email
+    // (shared helper; deduped, best-effort: the decision succeeded).
     if (charge.status === bookcarsTypes.ApprovalDecision.Approved) {
       try {
-        const owner = await User.findById(booking.supplier)
-        const driver = await User.findById(booking.driver)
-        const car = await Car.findById(booking.car).select('name licensePlate').lean()
-        await emailCustomer(booking.supplier.toString(), owner || undefined, driver, {
-          templateKey: 'auto.chargeApproved' as bookcarsTypes.NotificationTemplateKey,
-          kind: 'chargeApproved',
-          subjectType: 'booking',
-          subjectId: String(booking._id),
-          dedupeKey: `charge-approved:${charge._id}`,
-          vars: {
-            reference: booking.reference || String(booking._id),
-            car: car?.licensePlate ? `${car.name} (${car.licensePlate})` : car?.name || '?',
-            driver: driver?.fullName || '?',
-            amount: charge.amount,
-            currency: charge.currency,
-            reason: charge.reason,
-            type: charge.type,
-          },
-        }, `charge-approved:${charge._id}`)
+        await emailChargeApproved(booking, charge)
       } catch (mailErr) {
         logger.error('[contractOperations.decideCharge] charge-approved email failed', mailErr)
       }
