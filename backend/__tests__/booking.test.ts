@@ -690,7 +690,7 @@ describe('POST /api/checkout', () => {
       email: testHelper.GetRandomEmail(),
       fullName: 'Addtional Driver',
       birthDate: new Date(1980, 2, 25),
-      phone: '01010101',
+      phone: '0601010101',
     }
     res = await request(app)
       .post('/api/checkout')

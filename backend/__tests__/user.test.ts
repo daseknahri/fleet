@@ -95,7 +95,7 @@ describe('POST /api/sign-up', () => {
       fullName: 'user1',
       language: testHelper.LANGUAGE,
       birthDate: new Date(1992, 5, 25),
-      phone: '09090909',
+      phone: '0609090909',
       avatar: AVATAR1,
     }
     let res = await request(app)
@@ -201,7 +201,7 @@ describe.skip('POST /api/admin-sign-up', () => {
       fullName: 'admin',
       language: testHelper.LANGUAGE,
       birthDate: new Date(1992, 5, 25),
-      phone: '09090909',
+      phone: '0609090909',
     }
     const res = await request(app)
       .post('/api/admin-sign-up')
@@ -259,7 +259,7 @@ describe('POST /api/create-user', () => {
       fullName: 'user2',
       language: testHelper.LANGUAGE,
       birthDate: new Date(1992, 5, 25),
-      phone: '09090909',
+      phone: '0609090909',
       location: 'location',
       bio: 'bio',
       avatar: AVATAR1,
@@ -296,7 +296,7 @@ describe('POST /api/create-user', () => {
       fullName: 'supplier',
       language: testHelper.LANGUAGE,
       birthDate: new Date(1992, 5, 25),
-      phone: '09090909',
+      phone: '0609090909',
       location: 'location',
       bio: 'bio',
       avatar: AVATAR1,
@@ -331,7 +331,7 @@ describe('POST /api/create-user', () => {
       fullName: 'admin',
       language: testHelper.LANGUAGE,
       birthDate: new Date(1992, 5, 25),
-      phone: '09090909',
+      phone: '0609090909',
       location: 'location',
       bio: 'bio',
       avatar: AVATAR1,
@@ -1325,7 +1325,7 @@ describe('POST /api/update-user', () => {
       _id: USER1_ID,
       fullName: 'user1-1',
       birthDate: new Date(1993, 5, 25),
-      phone: '09090908',
+      phone: '0609090908',
       location: 'location1-1',
       bio: 'bio1-1',
       type: bookcarsTypes.UserType.Supplier,
@@ -2337,7 +2337,7 @@ describe('POST /api/delete-users', () => {
     const additionalDriver = new AdditionalDriver({
       email: testHelper.GetRandomEmail(),
       fullName: 'additional-driver',
-      phone: '01010101',
+      phone: '0601010101',
       birthDate: new Date(1990, 2, 3),
     })
     await additionalDriver.save()
