@@ -625,6 +625,9 @@ const Dashboard = () => {
     const rent = new Map<string, number>()
     const charge = new Map<string, number>()
     const deposit = new Map<string, number>()
+    // B2 — Charge credits kept from the deposit, apart from
+    // ChargeCash: only the kept leg reduces the caution still held.
+    const depositKept = new Map<string, number>()
     for (const payment of paymentsBlock.data) {
       if (payment.status && payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) continue
       const purpose = payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
@@ -634,15 +637,28 @@ const Dashboard = () => {
       const map = purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? deposit
         : purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash ? charge : rent
       map.set(bookingId, round2((map.get(bookingId) || 0) + signed))
+      if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+        depositKept.set(bookingId, round2((depositKept.get(bookingId) || 0) + signed))
+      }
     }
-    return { rent, charge, deposit }
+    return { rent, charge, deposit, depositKept }
   }, [paymentsBlock.data])
   const postedRentByBooking = postedByPurpose.rent
   const bookingMoneyRemaining = useCallback((booking: Booking) => {
     const id = booking._id || ''
     const outstanding = Math.max(0, rentalTotalOf(booking)
       - (postedByPurpose.rent.get(id) || 0) - (postedByPurpose.charge.get(id) || 0))
-    const depositDue = Math.max(0, Number(booking.financialSnapshot?.depositAmount || 0) - (postedByPurpose.deposit.get(id) || 0))
+    // B2 — same deposit truth as the server derivation: after
+    // settlement the net Deposit leg equals the kept amount, so
+    // refundable - net would tell staff to collect the returned
+    // caution again. Settled/disposed/completed/cancelled owe no
+    // deposit; cash to collect is then the rent balance only.
+    const depositTerminal = Boolean(booking.depositSettlement || booking.depositDisposition)
+      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+    const depositDue = depositTerminal
+      ? 0
+      : Math.max(0, Number(booking.financialSnapshot?.depositAmount || 0) - (postedByPurpose.deposit.get(id) || 0))
     return { outstanding, depositDue, cashToCollect: round2(outstanding + depositDue) }
   }, [postedByPurpose])
 
@@ -898,7 +914,12 @@ const Dashboard = () => {
     unlinkedCount: null,
     receivablesToday: paymentDeadlines.length,
     tomorrowPickups: tomorrowQueue.tomorrowPickups.length,
-    depositsHeldCount: liveBookings.filter((b) => !isCompleted(b) && (postedByPurpose.deposit.get(b._id || '') || 0) > 0.005).length,
+    // B2 — count cautions still refundable-held (net Deposit minus
+    // kept Charge credits), never a settled/disposed/completed one.
+    depositsHeldCount: liveBookings.filter((b) => !isCompleted(b)
+      && !b.depositSettlement && !b.depositDisposition
+      && b.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled
+      && ((postedByPurpose.deposit.get(b._id || '') || 0) - Math.max(0, postedByPurpose.depositKept.get(b._id || '') || 0)) > 0.005).length,
   }), [cashBlock.status, openCashSessions, paymentDeadlines, tomorrowQueue, liveBookings, postedByPurpose])
   // UI compact 2026-12-26: summary count for the collapsed
   // evening-closing line. Unknown (null) is never counted as done.
@@ -1383,6 +1404,8 @@ const Dashboard = () => {
     const lifecycleCompleted = booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
     const depositDue = booking.status === bookcarsTypes.BookingStatus.Paid
       && !booking.depositSettlement
+      && !booking.depositDisposition
+      && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled
       && !lifecycleCompleted
       && Number(booking.financialSnapshot?.depositAmount || 0) > Number(booking.depositPaid || 0)
     if (lifecycleCompleted || booking.status === bookcarsTypes.BookingStatus.PaidInFull) {

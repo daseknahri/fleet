@@ -1057,6 +1057,9 @@ export interface Booking {
   outstandingBalance?: number
   whatsappPayment?: WhatsAppPaymentInfo
   depositHeld?: number
+  /** B2 — caution still to collect (shared derivation, attached by
+   * getBooking): 0 once settled/disposed/completed/cancelled. */
+  depositDue?: number
   balanceDueAt?: Date
   balanceOverdue?: boolean
   ledgerVersion?: number
@@ -3019,7 +3022,10 @@ export interface CollectionsSummary {
   // R18 — net posted RENT only (purpose rent/legacy null), base
   // currency only, bookings not Void/Cancelled, debits negative.
   postedNetTotal: number
-  // R18 — net posted deposits held, same universe; never in rent total.
+  // R18 — deposits held, same universe; never in rent total. B2:
+  // cautions still refundable-held per booking (settled/disposed/
+  // cancelled hold 0, manual keeps reduce held), not the raw net
+  // Deposit leg, which equals the kept amount after settlement.
   depositsHeldTotal: number
 }
 
@@ -4058,10 +4064,12 @@ export interface CashJournalResponse {
 export interface OverdueReceivableRow {
   booking: Booking
   outstandingBalance: number
-  /** Wave 1.6 — the deposit STILL TO COLLECT (refundableDeposit minus
-   * posted deposit). Renamed from `depositHeld`: the old name meant the
-   * opposite in getClientBalances (deposit actually in hand). The two
-   * meanings must never share a field name again. */
+  /** Wave 1.6 — the deposit STILL TO COLLECT. Renamed from
+   * `depositHeld`: the old name meant the opposite in
+   * getClientBalances (deposit actually in hand). The two meanings
+   * must never share a field name again. B2 — shared derivation:
+   * 0 once settled/disposed/completed/cancelled, never the returned
+   * part of a settled caution. */
   depositDue: number
   dueAt?: Date
   overdue: boolean

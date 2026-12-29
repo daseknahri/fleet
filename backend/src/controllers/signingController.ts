@@ -432,7 +432,7 @@ export const getSigningSummary = async (req: Request, res: Response) => {
       depositAmount: booking.financialSnapshot?.depositAmount ?? 0,
       currency: booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY,
       paidAmount: receivable.postedPayments + receivable.depositPayments,
-      balanceDue: receivable.outstandingBalance + Math.max(0, receivable.refundableDeposit - receivable.depositPayments),
+      balanceDue: receivable.outstandingBalance + receivable.depositDue,
       pickupLocation: pickupLocationName,
     }
     res.json(summary)

@@ -1530,6 +1530,7 @@ export interface Booking extends Document {
   /** GH-38c(ii) - ledger-derived balance, attached by getBooking after the ownership check. */
   outstandingBalance?: number
   depositHeld?: number
+  depositDue?: number
   balanceDueAt?: Date
   balanceOverdue?: boolean
   ledgerVersion?: number

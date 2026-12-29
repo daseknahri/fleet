@@ -14,7 +14,7 @@ import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
 import { getPendingWireRefundAmount, getRentDebitsSince, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, isDuplicateKeyError, isReplayOf, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
-import { getContractReceivable, getContractReceivables } from '../utils/contractReceivable'
+import { deriveDepositFigures, getContractReceivable, getContractReceivables } from '../utils/contractReceivable'
 import { isWhatsAppClaimStale } from '../utils/whatsappClaim'
 import { isPostedStatus, postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
@@ -875,7 +875,7 @@ export const overdue = async (req: Request, res: Response) => {
       // can surface it on the live-bookings row (a paid-but-
       // unconfirmed Pending hold triages from this queue, not the
       // Void loop).
-      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail closeWithBalance')
+      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail closeWithBalance depositSettlement depositDisposition')
       .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
       .sort({ to: 1 })
       .lean()
@@ -941,8 +941,11 @@ export const overdue = async (req: Request, res: Response) => {
         ? (closeWithBalance?.recordedAt ? new Date(closeWithBalance.recordedAt) : new Date(booking.to))
         : undefined
       const receivable = await getContractReceivable(booking as unknown as Parameters<typeof getContractReceivable>[0], completionAt)
-      const depositDue = Math.max(0, round2(receivable.refundableDeposit - receivable.depositPayments))
-      const depositHeld = round2(receivable.depositPayments)
+      // B2 — shared deposit truth: a settled caution is neither due
+      // nor held, however the net Deposit leg reads after the return
+      // reversals / kept Charge credits.
+      const depositDue = round2(receivable.depositDue)
+      const depositHeld = round2(receivable.depositHeld)
       const dueAt = receivable.dueAt ? new Date(receivable.dueAt) : undefined
       const daysOverdue = receivable.overdue && dueAt
         ? Math.max(0, Math.floor((casablancaDayStart(now).getTime() - casablancaDayStart(dueAt).getTime()) / 86400000))
@@ -1082,7 +1085,7 @@ export const overdue = async (req: Request, res: Response) => {
       deletedAt: null,
     })
       // R5-05 — the hold reason the sweeper stamped at defuse time.
-      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail')
+      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail depositSettlement depositDisposition')
       .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
       .sort({ to: 1 })
       .lean()
@@ -1117,6 +1120,7 @@ export const overdue = async (req: Request, res: Response) => {
       row.depositHeld = round2(row.depositHeld + legs.deposit)
       row.depositDue = Math.max(0, round2(Number(snapshot?.depositAmount || 0) - row.depositHeld))
       row.outstandingBalance = Math.max(0, round2(row.outstandingBalance - legs.rent))
+      row.cashToCollect = round2(row.outstandingBalance + row.depositDue)
       row.paidInFull = row.outstandingBalance <= 0 && row.depositDue <= 0
       // R5-05 / R6-21 — the hold reason rides the row from the
       // builder now; the Void loop no longer copies it after the
@@ -2080,7 +2084,7 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       // AND headline collected; their posted rent is reported
       // separately as trashedCollected (reconciliation only).
       deletedAt: null,
-    }).select('_id supplier price financialSnapshot').lean()
+    }).select('_id supplier price financialSnapshot lifecycle depositSettlement depositDisposition').lean()
     const bookingIds = bookings.map((b) => b._id)
     // OpFix25 A: the payment match still reads trashed bookings so
     // trashedCollected can be reported, but headline collected /
@@ -2196,7 +2200,50 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       },
     ]) : []
     const postedNetTotal = round2(Number((netRows as Array<{ _id: string, total: number }>).find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.Rent)?.total || 0))
-    const depositsHeldTotal = round2(Number((netRows as Array<{ _id: string, total: number }>).find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.Deposit)?.total || 0))
+    // B2 — depositsHeldTotal is cautions still refundable-held, not
+    // the raw net Deposit leg: after a partial keep that net equals
+    // the kept amount (charge income, not held), and a disposition
+    // leaves the net untouched while nothing is held. Same live,
+    // base-currency universe as postedNetTotal, derived per booking
+    // with the shared rule (settled/disposed/cancelled hold 0; an
+    // unsettled manual keep reduces held by the Charge credits).
+    const heldRows = bookingIds.length > 0 ? await RentalPayment.aggregate([
+      {
+        $match: {
+          booking: { $in: bookingIds },
+          currency: baseCurrency,
+          purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Deposit, bookcarsTypes.RentalPaymentPurpose.Charge] },
+          $or: postedStatusOr,
+        },
+      },
+      {
+        $group: {
+          _id: { booking: '$booking', purpose: '$purpose' },
+          total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } },
+        },
+      },
+    ]) : []
+    const depositNetByBooking = new Map<string, number>()
+    const keptByBooking = new Map<string, number>()
+    for (const row of heldRows as Array<{ _id: { booking: mongoose.Types.ObjectId, purpose: string }, total: number }>) {
+      const key = row._id.booking.toString()
+      if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
+        depositNetByBooking.set(key, Number(row.total || 0))
+      } else {
+        keptByBooking.set(key, Number(row.total || 0))
+      }
+    }
+    const depositsHeldTotal = round2(bookings.reduce((sum, booking) => {
+      const key = booking._id.toString()
+      return sum + deriveDepositFigures({
+        lifecycle: booking.lifecycle,
+        depositSettlement: booking.depositSettlement,
+        depositDisposition: booking.depositDisposition,
+        refundableDeposit: Number(booking.financialSnapshot?.depositAmount || 0),
+        depositPayments: Number(depositNetByBooking.get(key) || 0),
+        depositKept: Number(keptByBooking.get(key) || 0),
+      }).depositHeld
+    }, 0))
     res.json({
       metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
       currency: env.BASE_CURRENCY.toUpperCase(),

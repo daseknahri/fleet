@@ -464,7 +464,7 @@ const Booking = () => {
             const rec = _booking as unknown as Record<string, unknown>
             setRentPaid(await PaymentService.convertPrice(Number(rec.postedPayments || 0)))
             setCautionHeld(await PaymentService.convertPrice(Number(_booking.depositHeld || 0)))
-            setCautionDue(await PaymentService.convertPrice(Math.max(0, Number(rec.refundableDeposit || 0) - Number(_booking.depositHeld || 0))))
+            setCautionDue(await PaymentService.convertPrice(typeof _booking.depositDue === 'number' ? _booking.depositDue : Math.max(0, Number(rec.refundableDeposit || 0) - Number(_booking.depositHeld || 0))))
             setRentDue(await PaymentService.convertPrice(Number(_booking.outstandingBalance || 0)))
             // R2-A06 - invoice summary for the customer; 401/403/204 -> null (no invoice available).
             InvoiceService.getByBooking(_booking._id as string).then(setInvoice).catch(() => setInvoice(null))

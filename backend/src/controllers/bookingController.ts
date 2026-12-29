@@ -4581,11 +4581,15 @@ export const getBooking = async (req: Request, res: Response) => {
       // GH-38c(ii) - ledger-derived balance, attached only after the
       // ownership check above (no balance leak to other callers).
       booking.outstandingBalance = receivable.outstandingBalance
-      // R6-31 — depositHeld is what is actually held (the net posted
-      // deposit), not the refundable figure: a booking with a 2,000
-      // deposit and 0 collected holds 0, and the contract view is the
-      // place that shows the refundable figure (GH-39 W2 2.2).
-      booking.depositHeld = receivable.depositPayments
+      // R6-31 — depositHeld is what is actually held, not the
+      // refundable figure: a booking with a 2,000 deposit and 0
+      // collected holds 0, and the contract view is the place that
+      // shows the refundable figure (GH-39 W2 2.2). B2 — the shared
+      // derivation: after settlement the net Deposit leg equals the
+      // kept amount, which is no longer held; depositDue rides along
+      // so clients never recompute it from held.
+      booking.depositHeld = receivable.depositHeld
+      booking.depositDue = receivable.depositDue
       booking.balanceDueAt = receivable.dueAt
       booking.balanceOverdue = receivable.overdue
       // R13-CX-02 — the receipt's "already paid" row (rent paid +
@@ -7941,7 +7945,7 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
       resultData.push({
         booking: row as unknown as bookcarsTypes.Booking,
         outstandingBalance: receivable.outstandingBalance,
-        depositDue: Math.max(0, Math.round((receivable.refundableDeposit - receivable.depositPayments) * 100) / 100),
+        depositDue: receivable.depositDue,
         currency: receivable.currency,
         confirmedAt,
         daysSinceConfirmation,

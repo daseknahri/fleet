@@ -408,7 +408,7 @@ const BookingList = ({
           // differs from the pill's text. The pill label mirrors
           // BookingStatus: completed wins, then the deposit-due
           // variant, then the plain status label.
-          const depositDue = value === bookcarsTypes.BookingStatus.Paid && !row.depositSettlement && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed && Number(row.financialSnapshot?.depositAmount || 0) > Number(row.depositPaid || 0)
+          const depositDue = value === bookcarsTypes.BookingStatus.Paid && !row.depositSettlement && !row.depositDisposition && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed && row.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled && Number(row.financialSnapshot?.depositAmount || 0) > Number(row.depositPaid || 0)
           // Ruling 21 Dec 2026 — a car can go out with the rent unpaid
           // (deposit collected): say so on the row, with the amount,
           // instead of a green-looking deposit pill alone.

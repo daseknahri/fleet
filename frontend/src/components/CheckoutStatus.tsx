@@ -81,7 +81,9 @@ const CheckoutStatus = (
         setRentPaid(await PaymentService.convertPrice(_postedPayments))
         setCautionHeld(await PaymentService.convertPrice(_depositHeld))
         setOutstanding(await PaymentService.convertPrice(Number(_booking.outstandingBalance || 0)))
-        setDepositDue(await PaymentService.convertPrice(Math.max(0, _refundableDeposit - _depositHeld)))
+        // B2 — server depositDue (0 once settled); refundable-held
+        // would re-bill the returned part of a settled caution.
+        setDepositDue(await PaymentService.convertPrice(typeof _booking.depositDue === 'number' ? _booking.depositDue : Math.max(0, _refundableDeposit - _depositHeld)))
         setOneWayFee(await PaymentService.convertPrice(Number(_booking.oneWayFee || 0)))
         // R2-A06 - invoice summary, only for a signed-in customer (a guest
         // has no session; the invoice becomes available after activation
@@ -159,7 +161,7 @@ const CheckoutStatus = (
   const refundableDeposit = Number((booking as unknown as Record<string, unknown>)?.refundableDeposit || 0)
   const depositHeld = Number(booking?.depositHeld || 0)
   const paidBase = postedPayments + depositHeld
-  const depositDueBase = Math.max(0, refundableDeposit - depositHeld)
+  const depositDueBase = typeof booking?.depositDue === 'number' ? booking.depositDue : Math.max(0, refundableDeposit - depositHeld)
 
   return booking && (
     <div className={`checkout-status ${className || ''}`}>

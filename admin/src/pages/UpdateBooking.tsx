@@ -216,7 +216,7 @@ const UpdateBooking = () => {
   const [completedOutstanding, setCompletedOutstanding] = useState<{ amount: number, currency: string } | null>(null)
   // R15 — money figures for the state strip (paid / remaining /
   // deposit held), from the same receivables source as Payments.
-  const [moneyRow, setMoneyRow] = useState<{ outstanding: number, paidRent: number, depositHeld: number, depositDue: number, cashToCollect: number, contractTotal: number, currency: string, chargeCash: number, overpaidAmount: number } | null>(null)
+  const [moneyRow, setMoneyRow] = useState<{ outstanding: number, paidRent: number, depositHeld: number, depositKept: number, depositDue: number, cashToCollect: number, contractTotal: number, currency: string, chargeCash: number, overpaidAmount: number } | null>(null)
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null)
   const [actionSuccess, setActionSuccess] = useState('')
@@ -841,12 +841,13 @@ const UpdateBooking = () => {
               RentalPaymentService.overdue()
                 .then((res) => {
                   const allRows = [...(res.rows || []), ...(((res as unknown as { paidInFullRows?: unknown[] }).paidInFullRows || []) as typeof res.rows)]
-                  const row = allRows.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id) as (typeof res.rows[number] & { paidRent?: number, depositHeld?: number, contractTotal?: number, cashToCollect?: number, chargeCash?: number, overpaidAmount?: number }) | undefined
+                  const row = allRows.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id) as (typeof res.rows[number] & { paidRent?: number, depositHeld?: number, depositKept?: number, contractTotal?: number, cashToCollect?: number, chargeCash?: number, overpaidAmount?: number }) | undefined
                   setCompletedOutstanding(row ? { amount: Number(row.outstandingBalance || 0), currency: row.currency } : { amount: 0, currency: commonStrings.CURRENCY })
                   setMoneyRow(row ? {
                     outstanding: Number(row.outstandingBalance || 0),
                     paidRent: Number(row.paidRent || 0),
                     depositHeld: Number(row.depositHeld || 0),
+                    depositKept: Number(row.depositKept || 0),
                     depositDue: Number(row.depositDue || 0),
                     cashToCollect: Number(row.cashToCollect ?? (row.outstandingBalance + Number(row.depositDue || 0))),
                     contractTotal: Number(row.contractTotal || _booking.financialSnapshot?.rentalTotal || _booking.price || 0),
@@ -1897,7 +1898,7 @@ const UpdateBooking = () => {
               actions next, signing + car card collapsed below. */}
           {!isAccountant && (
           <div className="col-1">
-            <ContractOperations bookingId={booking._id!} carOdometerKm={typeof booking.car !== 'string' ? booking.car?.odometerKm : undefined} carLastReading={booking.carLastReading} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} plannedDepositAmount={booking.financialSnapshot?.depositAmount ?? (moneyRow ? moneyRow.depositHeld + moneyRow.depositDue : undefined)} depositDispositionKind={booking.depositDisposition?.kind} money={moneyRow} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
+            <ContractOperations bookingId={booking._id!} carOdometerKm={typeof booking.car !== 'string' ? booking.car?.odometerKm : undefined} carLastReading={booking.carLastReading} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow ? moneyRow.depositHeld + moneyRow.depositKept : undefined} plannedDepositAmount={booking.financialSnapshot?.depositAmount ?? (moneyRow ? moneyRow.depositHeld + moneyRow.depositKept + moneyRow.depositDue : undefined)} depositDispositionKind={booking.depositDisposition?.kind} money={moneyRow} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
               // GA-PAR-23: contract send — driver phone arrives via getBooking
               // (backend populates driver with phone since this item).
               phone: typeof booking.driver !== 'string' ? booking.driver?.phone : undefined,

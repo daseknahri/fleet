@@ -11,6 +11,11 @@ import { resolveVatRatePercent, vatAmountMinor } from './fiscal'
 import { postedStatusOr } from './postedStatus'
 import Car from '../models/Car'
 import { clampDeposit } from './depositDefaults'
+import { deriveDepositFigures } from './depositState'
+import type { DepositStateInput } from './depositState'
+
+export { deriveDepositFigures, isDepositSettled } from './depositState'
+export type { DepositStateInput } from './depositState'
 
 export interface ContractReceivable {
   currency: string
@@ -27,6 +32,12 @@ export interface ContractReceivable {
   // charges, depositKept = deposit reclassification (purpose Charge).
   chargeCash: number
   depositKept: number
+  // Deposit truth after settlement (2026-12-28 B2): depositHeld is the
+  // caution still refundable in hand, depositDue the caution still to
+  // collect. Both are 0 once the deposit is settled/disposed; the raw
+  // net posted Deposit leg stays in depositPayments for ledger gates.
+  depositHeld: number
+  depositSettled: boolean
   depositDue: number
   contractDue: number
   cashToCollect: number
@@ -108,7 +119,7 @@ export const isOverdue = (outstandingBalance: number, dueAt: Date | undefined, n
   outstandingBalance > 0 && !!dueAt && dueAt.getTime() <= now.getTime()
 
 export const getContractReceivable = async (
-  booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & { supplier?: env.Booking['supplier'], status?: bookcarsTypes.BookingStatus | string, car?: env.Booking['car'] },
+  booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & DepositStateInput & { supplier?: env.Booking['supplier'], status?: bookcarsTypes.BookingStatus | string, car?: env.Booking['car'] },
   completionAt?: Date,
   // R8-32 — the `now` the due date is resolved against. Callers that
   // run a pass over a fixed instant (autoReminders) pass it, so a
@@ -245,6 +256,29 @@ export const getContractReceivable = async (
   // once the due date has passed. A balance with no known due date is
   // outstanding, never overdue.
   const dueAt = outstandingBalance > 0 ? resolveDueAt(booking, completionAt, now) : undefined
+  // B2 — many callers select without the settlement fields; without
+  // them a partial keep reads the returned part as still due. Load
+  // the terminal deposit record when the caller did not carry it
+  // (an explicitly-present field, even null, is trusted as-is).
+  let depositState: DepositStateInput = booking
+  if (!('depositSettlement' in booking) || !('depositDisposition' in booking)) {
+    const stored = await Booking.findById(booking._id)
+      .select('lifecycle depositSettlement depositDisposition').lean()
+    if (stored) {
+      depositState = {
+        lifecycle: booking.lifecycle ?? stored.lifecycle,
+        depositSettlement: booking.depositSettlement ?? stored.depositSettlement,
+        depositDisposition: booking.depositDisposition ?? stored.depositDisposition,
+      }
+    }
+  }
+  const depositFigures = deriveDepositFigures({
+    ...depositState,
+    refundableDeposit,
+    depositPayments,
+    depositKept,
+    exponent,
+  })
 
   return {
     currency,
@@ -256,9 +290,11 @@ export const getContractReceivable = async (
     chargeCredits: Number(chargeCredits.toFixed(exponent)),
     chargeCash: Number(chargeCash.toFixed(exponent)),
     depositKept: Number(depositKept.toFixed(exponent)),
-    depositDue: Number(Math.max(0, refundableDeposit - depositPayments).toFixed(exponent)),
+    depositHeld: depositFigures.depositHeld,
+    depositSettled: depositFigures.depositSettled,
+    depositDue: depositFigures.depositDue,
     contractDue: Number((rentalTotalInclVat + approvedCharges).toFixed(exponent)),
-    cashToCollect: Number((outstandingBalance + Math.max(0, refundableDeposit - depositPayments)).toFixed(exponent)),
+    cashToCollect: Number((outstandingBalance + depositFigures.depositDue).toFixed(exponent)),
     vatRate,
     vatAmount: Number(vatAmount.toFixed(exponent)),
     rentalTotalInclVat,
@@ -343,7 +379,7 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
     status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
     // GA-PAR-22: trashed bookings leave the live balance due (§2.5).
     deletedAt: null,
-  }).select('_id driver supplier price financialSnapshot to lifecycle').lean()
+  }).select('_id driver supplier price financialSnapshot to lifecycle depositSettlement depositDisposition').lean()
 
   const bookingIds = bookings.map((booking) => booking._id)
 
@@ -402,7 +438,10 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
   const depositByBooking = new Map<string, number>()
   // Wave 2.4 — posted Charge credits per booking (kept deposit
   // settling approved charges); they reduce the outstanding balance.
+  // B2 — kept (Charge) is also tracked apart from ChargeCash: only
+  // the kept leg reduces the caution still held.
   const chargeByBooking = new Map<string, number>()
+  const keptByBooking = new Map<string, number>()
   for (const row of paymentRows) {
     const key = row._id.booking.toString()
     if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
@@ -412,6 +451,9 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
     } else if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
       || row._id.purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
       chargeByBooking.set(key, Number(chargeByBooking.get(key) || 0) + Number(row.total || 0))
+      if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+        keptByBooking.set(key, Number(row.total || 0))
+      }
     }
   }
   const chargesByBooking = new Map<string, { currency: string, total: number }[]>()
@@ -473,7 +515,19 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
     if (isOverdueRow) {
       row.overdue = Number((row.overdue + outstanding).toFixed(exponent))
     }
-    row.depositHeld = Number((row.depositHeld + depositPayments).toFixed(exponent))
+    // B2 — held is the shared derivation, not the raw net: after a
+    // partial keep the net equals the kept amount, which is income
+    // applied to charges, not a caution still held for this client.
+    const { depositHeld } = deriveDepositFigures({
+      lifecycle: booking.lifecycle,
+      depositSettlement: booking.depositSettlement,
+      depositDisposition: booking.depositDisposition,
+      refundableDeposit: Number(booking.financialSnapshot?.depositAmount || 0),
+      depositPayments,
+      depositKept: Number(keptByBooking.get(key) || 0),
+      exponent,
+    })
+    row.depositHeld = Number((row.depositHeld + depositHeld).toFixed(exponent))
     row.bookings += 1
     result.set(driverId, row)
   }
@@ -491,7 +545,7 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
  * aggregate and one charges aggregate for the whole set. Duplicate
  * booking ids in the input collapse to one entry in the result map.
  */
-export interface ReceivableBookingInput {
+export interface ReceivableBookingInput extends DepositStateInput {
   _id: mongoose.Types.ObjectId | string
   price?: number
   financialSnapshot?: env.Booking['financialSnapshot']
@@ -574,6 +628,21 @@ export const getContractReceivables = async (
     const cars = await Car.find({ _id: { $in: carIds.map((id) => new mongoose.Types.ObjectId(id)) } }).select('deposit').lean()
     for (const car of cars) {
       depositByCar.set(car._id.toString(), clampDeposit(Number(car.deposit || 0)))
+    }
+  }
+
+  // B2 — same settlement threading as getContractReceivable: rows
+  // whose caller did not select the terminal deposit record get it
+  // in one batched read, so a settled caution never reads as due.
+  const depositStateByBooking = new Map<string, DepositStateInput>()
+  const missingStateIds = rows
+    .filter((booking) => !('depositSettlement' in booking) || !('depositDisposition' in booking))
+    .map((booking) => new mongoose.Types.ObjectId(booking._id))
+  if (missingStateIds.length > 0) {
+    const stored = await Booking.find({ _id: { $in: missingStateIds } })
+      .select('lifecycle depositSettlement depositDisposition').lean()
+    for (const row of stored) {
+      depositStateByBooking.set(row._id.toString(), row)
     }
   }
 
@@ -665,6 +734,16 @@ export const getContractReceivables = async (
     )
     const overpaidAmount = terminalNoReceivable ? 0 : overpaidMinor / (10 ** exponent)
     const dueAt = outstandingBalance > 0 ? resolveDueAt(booking, undefined, now) : undefined
+    const storedState = depositStateByBooking.get(key)
+    const depositFigures = deriveDepositFigures({
+      lifecycle: booking.lifecycle ?? storedState?.lifecycle,
+      depositSettlement: booking.depositSettlement ?? storedState?.depositSettlement,
+      depositDisposition: booking.depositDisposition ?? storedState?.depositDisposition,
+      refundableDeposit,
+      depositPayments,
+      depositKept,
+      exponent,
+    })
     result.set(key, {
       currency,
       rentalTotal: Number(rentalTotal.toFixed(exponent)),
@@ -675,9 +754,11 @@ export const getContractReceivables = async (
       chargeCredits: Number(chargeCredits.toFixed(exponent)),
       chargeCash: Number(chargeCash.toFixed(exponent)),
       depositKept: Number(depositKept.toFixed(exponent)),
-      depositDue: Number(Math.max(0, refundableDeposit - depositPayments).toFixed(exponent)),
+      depositHeld: depositFigures.depositHeld,
+      depositSettled: depositFigures.depositSettled,
+      depositDue: depositFigures.depositDue,
       contractDue: Number((rentalTotal + vatAmount + approvedCharges).toFixed(exponent)),
-      cashToCollect: Number((outstandingBalance + Math.max(0, refundableDeposit - depositPayments)).toFixed(exponent)),
+      cashToCollect: Number((outstandingBalance + depositFigures.depositDue).toFixed(exponent)),
       vatRate,
       vatAmount: Number(vatAmount.toFixed(exponent)),
       rentalTotalInclVat: Number((rentalTotal + vatAmount).toFixed(exponent)),
