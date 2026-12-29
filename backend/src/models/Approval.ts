@@ -35,5 +35,8 @@ const schema = new Schema({
 }, { timestamps: true, strict: true, collection: 'Approval' })
 
 schema.index({ supplier: 1, subjectType: 1, status: 1 })
+// R27 (residual #4) - the paginated queue's pending/status pages:
+// agency + status, newest first, without scanning decided history.
+schema.index({ supplier: 1, status: 1, createdAt: -1 })
 schema.index({ supplier: 1, subject: 1, subjectType: 1 }, { name: 'approval_pending_subject', unique: true, partialFilterExpression: { status: bookcarsTypes.ApprovalDecision.Pending } })
 export default model('Approval', schema)

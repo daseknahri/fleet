@@ -18,7 +18,8 @@ import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
 import { notifyApprovalCreated } from '../utils/approvalProducer'
 import { approvalDecidedNotification, escapeApprovalNotificationHtml } from '../utils/approvalNotification'
-import { resolveRequestLanguage } from '../utils/apiError'
+import { resolveRequestLanguage, sendApiError } from '../utils/apiError'
+import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { createInAppNotification } from '../utils/reminderNotify'
 import { voidInvoiceSet } from '../utils/invoiceVoid'
@@ -179,20 +180,107 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
   })
 }
 
+// R27 (residual #4) - subject types the queue filter accepts: the
+// manual-create types plus every system-producer type the admin
+// filter offers. Anything else is a caller bug, answered 400 like
+// the other finance list filters instead of a silent empty page.
+const APPROVAL_LIST_SUBJECT_TYPES = [
+  'invoice', 'contract-charge', 'rental-payment', 'booking',
+  'cash-session-close', 'booking-cancel', 'cash-movement',
+  'invoice-void', 'quote-convert', 'contract-overpaid-keep',
+  'contract-close-balance',
+]
+
 export const list = async (req: Request, res: Response) => {
   try {
-    // F8 / W5 A3 — requesters (ReadApprovals without DecideInvoices)
+    // R27 (residual #4) - server-side pagination, pending first.
+    // The queue used to return the whole history and enrich every
+    // row; the admin page filtered client-side, so cost grew with
+    // history exactly when the queue mattered. Now every call is
+    // one bounded page (house paged shape + pendingTotal for the
+    // queue heading / dashboard count), status / subjectType /
+    // subject / supplier filters run in the query, and enrichment
+    // (names, subject URLs/labels) touches the page only.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    // F8 / W5 A3 - requesters (ReadApprovals without DecideInvoices)
     // see only their own requests; deciders and the platform admin see
     // the whole queue. Seeing is not deciding: decide still requires
     // DecideInvoices and still 403s the requester (A4/H-010 gated).
-    const query: Record<string, unknown> = scope(req)
+    // The scoping stays inside the query, under every filter.
+    const baseQuery: Record<string, unknown> = scope(req)
     if (req.user?.type !== bookcarsTypes.UserType.Admin
       && req.agency
       && !hasAgencyPermission(req.agency, AgencyPermission.DecideInvoices)) {
-      query.requestedBy = req.user?._id
+      baseQuery.requestedBy = req.user?._id
     }
-    const rows = await Approval.find(query).sort({ createdAt: -1 }).lean()
-    res.json(await withSubjectUrls(await withNames(rows), resolveRequestLanguage(req)))
+    if (typeof req.query.subjectType === 'string' && req.query.subjectType) {
+      if (!APPROVAL_LIST_SUBJECT_TYPES.includes(req.query.subjectType)) {
+        res.status(400).send('Invalid approval subject type filter')
+        return
+      }
+      baseQuery.subjectType = req.query.subjectType
+    }
+    if (typeof req.query.subject === 'string' && req.query.subject) {
+      if (req.query.subject.length > 200) {
+        res.status(400).send('Invalid approval subject filter')
+        return
+      }
+      baseQuery.subject = req.query.subject
+    }
+    // Agency filter is the platform admin's selector (the admin UI
+    // agency dropdown); a staff/supplier caller's scope above is
+    // already pinned to their own agency and a foreign selector
+    // must never widen it, so it is honoured for Admin only.
+    if (req.user?.type === bookcarsTypes.UserType.Admin
+      && typeof req.query.supplier === 'string' && req.query.supplier) {
+      if (!mongoose.isValidObjectId(req.query.supplier)) {
+        res.status(400).send('Invalid approval agency filter')
+        return
+      }
+      baseQuery.supplier = req.query.supplier
+    }
+    const query: Record<string, unknown> = { ...baseQuery }
+    if (typeof req.query.status === 'string' && req.query.status) {
+      if (!Object.values(bookcarsTypes.ApprovalDecision).includes(req.query.status as bookcarsTypes.ApprovalDecision)) {
+        res.status(400).send('Invalid approval status filter')
+        return
+      }
+      query.status = req.query.status
+    }
+    // Aggregation does not cast like find(): the supplier /
+    // requestedBy ids in the scope are strings, so pin them to
+    // ObjectIds or the match silently returns nothing.
+    const match = { ...query }
+    for (const key of ['supplier', 'requestedBy']) {
+      const value = match[key]
+      if (value !== undefined && mongoose.isValidObjectId(value as string)) {
+        match[key] = new mongoose.Types.ObjectId(String(value))
+      }
+    }
+    const [total, pendingTotal, rows] = await Promise.all([
+      Approval.countDocuments(query),
+      // Pending count under the same scope/filters except status:
+      // the queue heading and the dashboard widget need it even
+      // while the operator browses decided history.
+      Approval.countDocuments({ ...baseQuery, status: bookcarsTypes.ApprovalDecision.Pending }),
+      Approval.aggregate([
+        { $match: match },
+        // Pending first, newest first inside each band; _id breaks
+        // createdAt ties so pages cannot overlap or skip a row.
+        { $addFields: { _pendingRank: { $cond: [{ $eq: ['$status', bookcarsTypes.ApprovalDecision.Pending] }, 0, 1] } } },
+        { $sort: { _pendingRank: 1, createdAt: -1, _id: -1 } },
+        { $skip: paginationSkip(pagination) },
+        { $limit: pagination.size },
+        { $project: { _pendingRank: 0 } },
+      ] as mongoose.PipelineStage[]),
+    ])
+    const enriched = await withSubjectUrls(await withNames(rows), resolveRequestLanguage(req))
+    res.json({ ...pagedResponse(enriched, total, pagination), pendingTotal })
   } catch (err) {
     logger.error('[approval.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }

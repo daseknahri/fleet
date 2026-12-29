@@ -75,10 +75,10 @@ describe('Approvals end-to-end (manual producer, agency scoped)', () => {
 
     const listA = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
     expect(listA.status).toBe(200)
-    expect(listA.body.some((row: any) => row._id === id1)).toBe(true)
+    expect(listA.body.rows.some((row: any) => row._id === id1)).toBe(true)
     const listB = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenB)
     expect(listB.status).toBe(200)
-    expect(listB.body.some((row: any) => row._id === id1)).toBe(false)
+    expect(listB.body.rows.some((row: any) => row._id === id1)).toBe(false)
 
     const foreignDecide = await appRequest(app).post(`/api/approvals/${id1}/decide`).set(env.X_ACCESS_TOKEN, tokenB)
       .send({ decision: 'approved', reason: 'foreign attempt' })
@@ -107,8 +107,8 @@ describe('Approvals end-to-end (manual producer, agency scoped)', () => {
     expect(rejected.body.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
 
     const finalList = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
-    const row1 = finalList.body.find((row: any) => row._id === id1)
-    const row2 = finalList.body.find((row: any) => row._id === created2.body._id)
+    const row1 = finalList.body.rows.find((row: any) => row._id === id1)
+    const row2 = finalList.body.rows.find((row: any) => row._id === created2.body._id)
     expect(row1?.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
     expect(row2?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
   })

@@ -1,7 +1,7 @@
 import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
-import { csvDocument, escapeCsvCell as escapeCsv } from '../utils/csv'
+import { CSV_BOM, CSV_EOL, escapeCsvCell as escapeCsv } from '../utils/csv'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
@@ -2505,8 +2505,26 @@ export const contractCosts = async (req: Request, res: Response) => {
 // bookingTrashed + bookingDeletedAt columns either way.
 
 export const exportPaymentsCsv = async (req: Request, res: Response) => {
+  // R27 (residual #4) - streamed, never truncated: this export is
+  // the accountant's completeness artifact, so there is no row cap.
+  // The old handler loaded every matching payment with populates
+  // and built the whole document in memory; now an aggregation
+  // cursor (batch 500) resolves booking/car/driver by $lookup and
+  // each row is written as it arrives, with drain backpressure and
+  // cursor close on client disconnect. Memory is bounded by the
+  // batch, not the ledger. Header, column order, escaping, BOM and
+  // CRLF endings are byte-identical to the old csvDocument output;
+  // sort keeps date/createdAt desc with _id as the tiebreak the
+  // old sort left undefined, so no row can repeat or vanish
+  // between batches. The trashed universe is decided per row in
+  // the pipeline (same scope rule as trashedBookingScope: admin =
+  // every trashed booking, staff = their agency's), so the export
+  // no longer loads the whole trashed-id set either.
+  let cursor: { close: () => Promise<void> } | undefined
+  let streaming = false
   try {
-    const filter: Record<string, unknown> = { ...getScope(req) }
+    const scope = getScope(req)
+    const filter: Record<string, unknown> = { ...scope }
     if (typeof req.query.status === 'string' && req.query.status) {
       if (!Object.values(bookcarsTypes.RentalPaymentStatus).includes(req.query.status as bookcarsTypes.RentalPaymentStatus)) {
         res.status(400).send('Invalid payment status filter')
@@ -2521,7 +2539,7 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
       }
       filter.purpose = req.query.purpose
     }
-    // R6-14 — a date-only `to` is the end of the Casablanca wall day,
+    // R6-14 - a date-only `to` is the end of the Casablanca wall day,
     // so the whole `to` day is listed/exported instead of only its midnight.
     const { from, to, invalid } = parseDateRange(
       typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined,
@@ -2539,32 +2557,140 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
       res.status(400).send('Invalid trashed filter')
       return
     }
-    const { filter: trashedFilter, trashedIds } = await trashedBookingScope(req, trashedMode)
-    Object.assign(filter, trashedFilter)
-    const deletedAtById = await trashedDeletedAtById(req)
-    const payments = await RentalPayment.find(filter).sort({ date: -1, createdAt: -1 }).populate(populatedPaths).lean()
+    // Aggregation does not cast like find(): pin the scope supplier
+    // to an ObjectId or the match silently returns nothing.
+    if (typeof filter.supplier === 'string' && mongoose.isValidObjectId(filter.supplier)) {
+      filter.supplier = new mongoose.Types.ObjectId(filter.supplier)
+    }
+    const scopeSupplier = typeof scope.supplier === 'string' && mongoose.isValidObjectId(scope.supplier)
+      ? new mongoose.Types.ObjectId(scope.supplier)
+      : null
+    const trashedExpr = {
+      $and: [
+        { $ne: [{ $ifNull: ['$_bookingDoc.deletedAt', null] }, null] },
+        ...(scopeSupplier ? [{ $eq: ['$_bookingDoc.supplier', scopeSupplier] }] : []),
+      ],
+    }
+    const pipeline: mongoose.PipelineStage[] = [
+      { $match: filter },
+      { $sort: { date: -1, createdAt: -1, _id: -1 } },
+      {
+        $lookup: {
+          from: 'Booking',
+          localField: 'booking',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, reference: 1, car: 1, driver: 1, supplier: 1, deletedAt: 1 } }],
+          as: '_booking',
+        },
+      },
+      { $addFields: { _bookingDoc: { $first: '$_booking' } } },
+      ...(trashedMode === 'only'
+        ? [{ $match: { $expr: trashedExpr } } as mongoose.PipelineStage]
+        : trashedMode === 'exclude'
+          ? [{ $match: { $expr: { $not: [trashedExpr] } } } as mongoose.PipelineStage]
+          : []),
+      {
+        $lookup: {
+          from: 'Car',
+          localField: '_bookingDoc.car',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, name: 1, licensePlate: 1 } }],
+          as: '_car',
+        },
+      },
+      {
+        $lookup: {
+          from: 'User',
+          localField: '_bookingDoc.driver',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, fullName: 1 } }],
+          as: '_driver',
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          date: 1,
+          purpose: 1,
+          status: 1,
+          direction: 1,
+          amount: 1,
+          currency: 1,
+          booking: 1,
+          bookingReference: '$_bookingDoc.reference',
+          bookingDocId: '$_bookingDoc._id',
+          bookingSupplier: '$_bookingDoc.supplier',
+          bookingDeletedAt: '$_bookingDoc.deletedAt',
+          carName: { $first: '$_car.name' },
+          carPlate: { $first: '$_car.licensePlate' },
+          driverName: { $first: '$_driver.fullName' },
+        },
+      },
+    ]
     const header = 'date,bookingReference,clientName,car,purpose,status,direction,amount,currency,bookingTrashed,bookingDeletedAt'
-    const lines = (payments as unknown as Array<Record<string, unknown>>).map((payment) => {
-      const booking = (payment.booking && typeof payment.booking === 'object' ? payment.booking : {}) as { reference?: string, _id?: unknown, car?: { name?: string, licensePlate?: string }, driver?: { fullName?: string } }
-      const carLabel = booking.car ? (booking.car.licensePlate ? `${booking.car.name || ''} (${booking.car.licensePlate})` : booking.car.name || '') : ''
-      const labelled = labelTrashedPayment(payment, trashedIds, deletedAtById)
-      return [
+    cursor = RentalPayment.aggregate(pipeline).cursor({ batchSize: 500 })
+    res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-payments.csv"')
+    streaming = true
+    const write = async (chunk: string): Promise<boolean> => {
+      if (res.writableEnded || res.destroyed) {
+        return false
+      }
+      if (res.write(chunk)) {
+        return true
+      }
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          res.removeListener('drain', done)
+          res.removeListener('close', done)
+          resolve()
+        }
+        res.once('drain', done)
+        res.once('close', done)
+      })
+      return !res.writableEnded && !res.destroyed
+    }
+    if (!await write(CSV_BOM + header + CSV_EOL)) {
+      await cursor.close()
+      return
+    }
+    for await (const payment of cursor as unknown as AsyncIterable<Record<string, unknown>>) {
+      const carLabel = payment.carName || payment.carPlate
+        ? (payment.carPlate ? `${payment.carName || ''} (${payment.carPlate})` : String(payment.carName || ''))
+        : ''
+      const bookingTrashed = payment.bookingDeletedAt != null
+        && (!scopeSupplier || String(payment.bookingSupplier || '') === String(scopeSupplier))
+      const line = [
         payment.date ? new Date(payment.date as string).toISOString() : '',
-        booking.reference || (booking._id ? String(booking._id) : String(payment.booking || '')),
-        booking.driver?.fullName || '',
+        payment.bookingReference || (payment.bookingDocId ? String(payment.bookingDocId) : String(payment.booking || '')),
+        payment.driverName || '',
         carLabel,
         payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent,
         payment.status || '',
         payment.direction || '',
         Number(payment.amount || 0).toFixed(2),
         payment.currency || '',
-        labelled.bookingTrashed ? 'true' : 'false',
-        labelled.bookingDeletedAt ? new Date(labelled.bookingDeletedAt).toISOString() : '',
+        bookingTrashed ? 'true' : 'false',
+        bookingTrashed && payment.bookingDeletedAt ? new Date(payment.bookingDeletedAt as string).toISOString() : '',
       ].map(escapeCsv).join(',')
-    })
-    res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-payments.csv"').send(csvDocument([header, ...lines]))
+      if (!await write(line + CSV_EOL)) {
+        await cursor.close()
+        return
+      }
+    }
+    res.end()
   } catch (err) {
     logger.error(`[rentalPayment.exportPaymentsCsv] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    if (cursor) {
+      await cursor.close().catch(() => undefined)
+    }
+    if (streaming || res.headersSent) {
+      // Headers (and possibly rows) are already on the wire: a JSON
+      // error body would corrupt the CSV. Destroying the response
+      // is the honest signal that the export is incomplete - the
+      // accountant must never mistake a cut file for a complete one.
+      res.destroy(err instanceof Error ? err : undefined)
+    } else {
+      sendCaughtError(res, err, i18n.t('ERROR'))
+    }
   }
 }

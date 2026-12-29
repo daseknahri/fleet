@@ -290,7 +290,7 @@ describe('R11-N06 — approval rows for cash-session-close + booking-cancel carr
     })
     const response = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
     expect(response.status).toBe(200)
-    const rows = response.body as any[]
+    const rows = response.body.rows as any[]
     const cancelRow = rows.find((r) => r.subjectType === 'booking-cancel' && String(r.subject) === fixture.booking._id.toString())
     expect(cancelRow).toBeDefined()
     expect(cancelRow.subjectUrl).toBe(`/update-booking?b=${fixture.booking._id.toString()}`)

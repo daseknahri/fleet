@@ -282,7 +282,14 @@ const Invoices = () => {
         // walk inside the service if the slim endpoint fails.
         BookingService.searchBookingPicker(supplierIds, Object.values(bookcarsTypes.BookingStatus), ''),
         canReadPayments ? RentalPaymentService.list() : Promise.resolve([] as bookcarsTypes.RentalPayment[]),
-        ApprovalService.list().catch(() => [] as ApprovalService.Approval[]),
+        // R27 (residual #4) - bounded page, pending first: the
+        // blocking (pending) invoice approvals are the ones this
+        // surface must never miss; decided state also rides on
+        // invoice.approvalDecision itself, so history past this
+        // page cannot hide a live block.
+        ApprovalService.list({ subjectType: 'invoice', page: 1, size: 100 })
+          .then((page) => page.rows)
+          .catch(() => [] as ApprovalService.Approval[]),
         QuoteService.list().catch(() => [] as Quote[]),
         // R19: walk every page - a car/driver past row 1,000 used
         // to vanish from the quote pickers silently.

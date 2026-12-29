@@ -19,8 +19,11 @@ const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/
  * export with a non-ASCII name opened garbled. CRLF endings, one
  * trailing CRLF. Every export send site goes through here.
  */
+export const CSV_BOM = '\uFEFF'
+export const CSV_EOL = '\r\n'
+
 export const csvDocument = (lines: string[]): string =>
-  '\uFEFF' + lines.join('\r\n') + '\r\n'
+  CSV_BOM + lines.join(CSV_EOL) + CSV_EOL
 
 export const escapeCsvCell = (v: unknown): string => {
   const text = String(v ?? '')
