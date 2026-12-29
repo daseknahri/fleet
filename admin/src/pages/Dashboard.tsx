@@ -1425,14 +1425,7 @@ const Dashboard = () => {
         resumeBody(fleetStatus, (
           <>
             <Typography component="p" className="agency-dashboard__metric-value">{String(fleetTotal)}</Typography>
-            <Typography className="agency-dashboard__metric-detail">{fleetTotal === 0 ? strings.FLEET_EMPTY : strings.FLEET_DETAIL}</Typography>
-          </>
-        )))}
-      {resumeCard('available', strings.AVAILABLE_CARS, <EventAvailableRoundedIcon />, 'mint', '/cars',
-        resumeBody(fleetStatus, (
-          <>
-            <Typography component="p" className="agency-dashboard__metric-value">{String(fleetAvailable)}</Typography>
-            <Typography className="agency-dashboard__metric-detail">{strings.READY_TO_RENT}</Typography>
+            <Typography className="agency-dashboard__metric-detail">{fleetTotal === 0 ? strings.FLEET_EMPTY : `${fleetAvailable} ${strings.AVAILABLE_CARS}`}</Typography>
           </>
         )))}
       {resumeCard('on-rent', strings.ON_RENT, <KeyRoundedIcon />, 'amber', '/bookings',
@@ -1515,28 +1508,28 @@ const Dashboard = () => {
             </div>
             <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap className="agency-dashboard__queue-actions">
               {(queue.status === 'loading' || (queue.approvals ?? 0) > 0) && (
-                <Button className={queue.approvals ? undefined : 'agency-dashboard__queue-zero'} variant={queue.approvals ? 'contained' : 'outlined'} color={queue.approvals ? 'warning' : 'inherit'} onClick={() => navigate('/approbations')}>{`${strings.PENDING_APPROVALS}: ${queue.status === 'loading' ? '…' : queue.approvals ?? '—'}`}</Button>
+                <Button className={queue.approvals ? undefined : 'agency-dashboard__queue-zero'} variant="outlined" color={queue.approvals ? 'warning' : 'inherit'} onClick={() => navigate('/approbations')}>{`${strings.PENDING_APPROVALS}: ${queue.status === 'loading' ? '…' : queue.approvals ?? '—'}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.cancels ?? 0) > 0) && (
-                <Button className={queue.cancels ? undefined : 'agency-dashboard__queue-zero'} variant={queue.cancels ? 'contained' : 'outlined'} color={queue.cancels ? 'warning' : 'inherit'} onClick={() => navigate('/cancel-requests')}>{`${strings.CANCEL_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.cancels ?? '—'}`}</Button>
+                <Button className={queue.cancels ? undefined : 'agency-dashboard__queue-zero'} variant="outlined" color={queue.cancels ? 'warning' : 'inherit'} onClick={() => navigate('/cancel-requests')}>{`${strings.CANCEL_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.cancels ?? '—'}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.amends ?? 0) > 0) && (
-                <Button className={queue.amends ? undefined : 'agency-dashboard__queue-zero'} variant={queue.amends ? 'contained' : 'outlined'} color={queue.amends ? 'warning' : 'inherit'} onClick={() => navigate('/amend-requests')}>{`${strings.AMEND_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.amends ?? '—'}`}</Button>
+                <Button className={queue.amends ? undefined : 'agency-dashboard__queue-zero'} variant="outlined" color={queue.amends ? 'warning' : 'inherit'} onClick={() => navigate('/amend-requests')}>{`${strings.AMEND_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.amends ?? '—'}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.refunds ?? 0) > 0) && (
-                <Button className={queue.refunds ? undefined : 'agency-dashboard__queue-zero'} variant={queue.refunds ? 'contained' : 'outlined'} color={queue.refunds ? 'error' : 'inherit'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
+                <Button className={queue.refunds ? undefined : 'agency-dashboard__queue-zero'} variant="outlined" color={queue.refunds ? 'error' : 'inherit'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
               )}
               {/* Full-SAAS 2026-12-24 (Track D): awaiting-confirmation
                   queue — staff must confirm every website reservation,
                   paid or not; it must not depend on memory. */}
               {awaitingCount > 0 && awaitingRows.length > 0 && (
-                <Button variant="contained" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingRows[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingCount}${bookingsBlock.partial ? '+' : ''}`}</Button>
+                <Button variant="outlined" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingRows[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingCount}${bookingsBlock.partial ? '+' : ''}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.whatsapp ?? 0) > 0) && (
-                <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>
+                <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant="outlined" color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.customers ?? 0) > 0) && (
-                <Button className={queue.customers ? undefined : 'agency-dashboard__queue-zero'} variant={queue.customers ? 'contained' : 'outlined'} color={queue.customers ? 'warning' : 'inherit'} onClick={() => navigate('/clients?attention=1')}>{`${strings.CUSTOMERS_ATTENTION}: ${queue.status === 'loading' ? '…' : queue.customers ?? '—'}`}</Button>
+                <Button className={queue.customers ? undefined : 'agency-dashboard__queue-zero'} variant="outlined" color={queue.customers ? 'warning' : 'inherit'} onClick={() => navigate('/clients?attention=1')}>{`${strings.CUSTOMERS_ATTENTION}: ${queue.status === 'loading' ? '…' : queue.customers ?? '—'}`}</Button>
               )}
             </Stack>
             {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && !queue.customers && awaitingCount === 0 && (
@@ -1610,6 +1603,12 @@ const Dashboard = () => {
           </Box>
         )}
 
+        {/* Lane D daily-simple: period figures, KPIs, attention and
+            latest contracts are reference, not the day. One fold,
+            closed by default; customize mode forces it open so the
+            block controls stay reachable. Nothing removed. */}
+        <details className="agency-dashboard__more" open={customizeMode ? true : undefined}>
+          <summary className="agency-dashboard__closing-summary">{strings.MORE_FIGURES}</summary>
         <Box className="agency-dashboard__period-bar">
           <Typography className="agency-dashboard__period-label">{strings.PERIOD_FIGURES_ONLY}</Typography>
           <Stack direction="row" spacing={0.75} flexWrap="wrap" className="agency-dashboard__period-buttons">
@@ -1653,6 +1652,8 @@ const Dashboard = () => {
             {orderedVisible('lists').filter((id) => id === 'latest').map((id) => widgetRenderers[id]())}
           </div>
         </Box>
+
+        </details>
 
         {/* Car-Pro R2 operator: Customize is rare - one quiet door at
             the bottom, never competing with New booking in the head. */}

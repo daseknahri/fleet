@@ -48,7 +48,7 @@
 
 .agency-dashboard__metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -977,7 +977,7 @@
    Cards are real buttons (one door each), 44px+ targets. */
 .agency-dashboard__resume {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -1011,4 +1011,26 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
+}
+
+/* Lane D daily-simple: secondary figures fold. */
+.agency-dashboard__more {
+  margin-top: 16px;
+  border: 1px solid var(--ga-border, #e7eceb);
+  border-radius: 10px;
+  background: #f8fbf9;
+  padding: 0 12px 12px;
+}
+.agency-dashboard__more > .agency-dashboard__closing-summary {
+  min-height: 44px;
+  padding-inline: 0;
+}
+.agency-dashboard__more[open] > .agency-dashboard__closing-summary::after {
+  transform: rotate(90deg);
+}
+[dir="rtl"] .agency-dashboard__more[open] > .agency-dashboard__closing-summary::after {
+  transform: scaleX(-1) rotate(90deg);
+}
+.agency-dashboard__more:not([open]) > :not(summary) {
+  display: none;
 }
