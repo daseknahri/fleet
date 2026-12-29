@@ -59,12 +59,33 @@ export interface SetupProgress {
   /** Done/total over setup steps only (excl. first-success steps). */
   setupDoneCount: number
   setupTotal: number
+  /** Done/total over the 3 essential steps (location, car, WhatsApp/RIB). */
+  essentialDoneCount: number
+  essentialTotal: number
   /** Steps that could not be read (permission/error) — never done, never "missing". */
   unknownCount: number
   total: number
   complete: boolean
   nextStepId: SetupStepId | null
 }
+
+/**
+ * First-time simplification (29 Dec 2026, lane B vs Car-Pro short
+ * forms): a new agency faces 3 essential steps, not 9 equal ones.
+ * Essential = exactly the ready-to-receive set, in dependency order
+ * (pickup location before the car that needs it, money contact
+ * last). Later = fiscal profile, go-live check, manager login --
+ * needed before real money/publish, never before the first car.
+ * First success = outcomes (client, cash, completed contract),
+ * not setup prerequisites. Done rules are unchanged.
+ */
+export const ESSENTIAL_STEP_IDS: SetupStepId[] = ['locations', 'cars', 'whatsapp-rib']
+export const LATER_STEP_IDS: SetupStepId[] = ['profile', 'go-live', 'logins']
+export const FIRST_SUCCESS_STEP_IDS: SetupStepId[] = ['clients', 'cash', 'first-contract']
+/** Next-action order: essential first, manager login last (solo owner). */
+export const NEXT_STEP_ORDER: SetupStepId[] = [
+  ...ESSENTIAL_STEP_IDS, 'profile', 'go-live', ...FIRST_SUCCESS_STEP_IDS, 'logins',
+]
 
 export interface SetupSupplierSnapshot {
   fullName?: string | null
@@ -487,8 +508,10 @@ export const computeSetupProgress = (snapshot: SetupSnapshot | null | undefined)
     'profile', 'whatsapp-rib', 'locations', 'cars', 'logins', 'go-live',
   ]
   const isDone = (id: SetupStepId) => steps.some((x) => x.id === id && x.status === 'done')
-  const next = steps.find((x) => x.status === 'todo' && setupIds.includes(x.id))
-    || steps.find((x) => x.status === 'todo')
+  // Essential steps first (location -> car -> WhatsApp/RIB): the CTA
+  // must never sit on fiscal papers while no car can be booked.
+  const byId = new Map(steps.map((x) => [x.id, x]))
+  const next = NEXT_STEP_ORDER.map((id) => byId.get(id)).find((x) => x?.status === 'todo')
   return {
     steps,
     doneCount,
@@ -500,5 +523,7 @@ export const computeSetupProgress = (snapshot: SetupSnapshot | null | undefined)
       && s.supplier?.publiclyListed !== false,
     setupDoneCount: steps.filter((x) => setupIds.includes(x.id) && x.status === 'done').length,
     setupTotal: setupIds.length,
+    essentialDoneCount: ESSENTIAL_STEP_IDS.filter((id) => isDone(id)).length,
+    essentialTotal: ESSENTIAL_STEP_IDS.length,
   }
 }
