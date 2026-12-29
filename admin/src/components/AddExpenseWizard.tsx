@@ -33,6 +33,8 @@ import {
   findDuplicateAgencySetup,
   obligationKindFor,
   superCategoryOfKind,
+  USUAL_TYPE_KEYS,
+  categoryInScopeKind,
 } from '@/utils/expenseSimple'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatAmount, formatDate } from '@/utils/format'
@@ -123,6 +125,7 @@ const systemLabel = (key: bookcarsTypes.MaintenanceExpenseType): string => {
     case bookcarsTypes.MaintenanceExpenseType.Rent: return recurringStrings.KIND_RENT
     case bookcarsTypes.MaintenanceExpenseType.Salaries: return recurringStrings.KIND_SALARIES
     case bookcarsTypes.MaintenanceExpenseType.Agents: return recurringStrings.KIND_AGENTS
+    case bookcarsTypes.MaintenanceExpenseType.Gps: return maintenanceStrings.GPS
     case bookcarsTypes.MaintenanceExpenseType.Accounting: return recurringStrings.KIND_ACCOUNTING
     case bookcarsTypes.MaintenanceExpenseType.BankFees: return recurringStrings.KIND_BANK_FEES
     case bookcarsTypes.MaintenanceExpenseType.Bodywork: return maintenanceStrings.BODYWORK
@@ -132,40 +135,6 @@ const systemLabel = (key: bookcarsTypes.MaintenanceExpenseType): string => {
     case bookcarsTypes.MaintenanceExpenseType.Exhaust: return maintenanceStrings.EXHAUST
     default: return maintenanceStrings.OTHER
   }
-}
-
-/** Usual system types per kind, in the order the owner meets them.
- * Oil is work, never an expense type here. */
-const USUAL_KEYS: Record<ExpenseKind, bookcarsTypes.MaintenanceExpenseType[]> = {
-  paper: [
-    bookcarsTypes.MaintenanceExpenseType.Insurance,
-    bookcarsTypes.MaintenanceExpenseType.Vignette,
-    bookcarsTypes.MaintenanceExpenseType.VisiteTechnique,
-  ],
-  credit: [bookcarsTypes.MaintenanceExpenseType.LoanPayment],
-  recurrent: [
-    bookcarsTypes.MaintenanceExpenseType.Rent,
-    bookcarsTypes.MaintenanceExpenseType.Salaries,
-    bookcarsTypes.MaintenanceExpenseType.Accounting,
-    bookcarsTypes.MaintenanceExpenseType.BankFees,
-    bookcarsTypes.MaintenanceExpenseType.Agents,
-  ],
-  fixed: [
-    bookcarsTypes.MaintenanceExpenseType.Repair,
-    bookcarsTypes.MaintenanceExpenseType.Maintenance,
-    bookcarsTypes.MaintenanceExpenseType.Tyres,
-    bookcarsTypes.MaintenanceExpenseType.Battery,
-    bookcarsTypes.MaintenanceExpenseType.Fuel,
-    bookcarsTypes.MaintenanceExpenseType.Cleaning,
-    bookcarsTypes.MaintenanceExpenseType.Fines,
-    bookcarsTypes.MaintenanceExpenseType.Bodywork,
-    bookcarsTypes.MaintenanceExpenseType.Glass,
-    bookcarsTypes.MaintenanceExpenseType.Electrical,
-    bookcarsTypes.MaintenanceExpenseType.AirConditioning,
-    bookcarsTypes.MaintenanceExpenseType.Exhaust,
-    bookcarsTypes.MaintenanceExpenseType.AdBlue,
-    bookcarsTypes.MaintenanceExpenseType.Other,
-  ],
 }
 
 const frequencyLabel = (
@@ -280,11 +249,14 @@ const AddExpenseWizard = ({
   // The one Type list, narrowed to this kind's group so storage
   // stays coherent (a Paper type can never land under Others).
   const pickerCategories = useMemo(() => categories.filter((row) => (
-    // Oil is recurrent WORK, never a new expense type - but a row
-    // already carrying it (legacy / prefill) must still render.
-    (row.systemKey !== bookcarsTypes.MaintenanceExpenseType.Oil || row._id === categoryId)
-    && (superCategoryOfCategory(row) === superCategoryOfKind(kind) || row._id === categoryId)
-  )), [categories, kind, categoryId])
+    // Scope x kind (28 Dec): car recurrent never shows agency types
+    // and vice versa; custom types follow their stored scope. A row
+    // already carrying an out-of-scope type (legacy / prefill) still
+    // renders so the select never goes out-of-range.
+    (categoryInScopeKind(row, scope, kind)
+      && superCategoryOfCategory(row) === superCategoryOfKind(kind))
+    || row._id === categoryId
+  )), [categories, scope, kind, categoryId])
 
   const pickKind = (next: ExpenseKind) => {
     setKind(next)
@@ -293,11 +265,21 @@ const AddExpenseWizard = ({
     setDuplicateWarned(false)
     // A type from another group would store incoherently: clear it,
     // the operator picks from this kind's list (one tap).
-    if (category && superCategoryOfCategory(category) !== superCategoryOfKind(next)) {
+    if (category && !categoryInScopeKind(category, scope, next)) {
       setCategoryId('')
     }
     if (next === 'fixed' && !date) {
       setDate(new Date().toISOString().slice(0, 10))
+    }
+  }
+
+  const pickScope = (next: ExpenseScope) => {
+    setScope(next)
+    setDuplicateWarned(false)
+    // A type from the other scope would store incoherently: clear
+    // it, the operator picks from this scope's list (one tap).
+    if (category && !categoryInScopeKind(category, next, kind)) {
+      setCategoryId('')
     }
   }
 
@@ -504,7 +486,7 @@ const AddExpenseWizard = ({
                 variant={scope === 'car' ? 'contained' : 'outlined'}
                 className="agency-maintenance__kind-chip"
                 aria-pressed={scope === 'car'}
-                onClick={() => setScope('car')}
+                onClick={() => pickScope('car')}
               >
                 {strings.FOR_CAR}
               </Button>
@@ -512,7 +494,7 @@ const AddExpenseWizard = ({
                 variant={scope === 'agency' ? 'contained' : 'outlined'}
                 className="agency-maintenance__kind-chip"
                 aria-pressed={scope === 'agency'}
-                onClick={() => setScope('agency')}
+                onClick={() => pickScope('agency')}
               >
                 {strings.FOR_AGENCY}
               </Button>
@@ -584,7 +566,7 @@ const AddExpenseWizard = ({
               setCategoryId(value.startsWith('cat:') ? value.slice(4) : '')
               setDuplicateWarned(false)
             }}
-            usualSystemKeys={USUAL_KEYS[kind]}
+            usualSystemKeys={USUAL_TYPE_KEYS[scope][kind]}
             specials={kind === 'paper' ? [{ value: 'kind:tax', label: strings.TAX }] : []}
             systemLabel={systemLabel}
             label={strings.TYPE}
@@ -710,13 +692,12 @@ const AddExpenseWizard = ({
 
       <AddMaintenanceTypeDialog
         open={addTypeOpen}
-        categories={categories.filter((row) => (
-          row.systemKey !== bookcarsTypes.MaintenanceExpenseType.Oil
-        ))}
+        categories={categories.filter((row) => categoryInScopeKind(row, scope, kind))}
         systemLabel={systemLabel}
         supplier={supplier || undefined}
         defaultSuperCategory={superCategoryOfKind(kind)}
         hideSuperCategory
+        scope={scope === 'car' ? bookcarsTypes.ExpenseScope.Car : bookcarsTypes.ExpenseScope.Agency}
         onClose={() => setAddTypeOpen(false)}
         onCreated={(created) => {
           setCategories((rows) => [...rows, created])

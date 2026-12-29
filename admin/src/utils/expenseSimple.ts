@@ -34,6 +34,81 @@ export const isExpenseKind = (value: string | null | undefined): value is Expens
   value === 'paper' || value === 'credit' || value === 'recurrent' || value === 'fixed'
 )
 
+/**
+ * 28 Dec 2026 (jyoti screenshot) - type defaults are scope x kind.
+ * This car + Recurrent showed agency types (rent, salaries,
+ * accounting, bank fees, agents) because defaults were keyed by
+ * kind alone. Car papers are assurance/vignette/visite; car
+ * recurrent is GPS/cleaning; agency recurrent is rent/salary/etc.
+ * Owner custom types carry their own scope (category.scope);
+ * absent scope = both (legacy).
+ */
+export const USUAL_TYPE_KEYS: Record<ExpenseScope, Record<ExpenseKind, bookcarsTypes.MaintenanceExpenseType[]>> = {
+  car: {
+    paper: [
+      bookcarsTypes.MaintenanceExpenseType.Insurance,
+      bookcarsTypes.MaintenanceExpenseType.Vignette,
+      bookcarsTypes.MaintenanceExpenseType.VisiteTechnique,
+    ],
+    credit: [bookcarsTypes.MaintenanceExpenseType.LoanPayment],
+    recurrent: [
+      bookcarsTypes.MaintenanceExpenseType.Gps,
+      bookcarsTypes.MaintenanceExpenseType.Cleaning,
+      bookcarsTypes.MaintenanceExpenseType.Other,
+    ],
+    fixed: [
+      bookcarsTypes.MaintenanceExpenseType.Repair,
+      bookcarsTypes.MaintenanceExpenseType.Maintenance,
+      bookcarsTypes.MaintenanceExpenseType.Tyres,
+      bookcarsTypes.MaintenanceExpenseType.Battery,
+      bookcarsTypes.MaintenanceExpenseType.Fuel,
+      bookcarsTypes.MaintenanceExpenseType.Cleaning,
+      bookcarsTypes.MaintenanceExpenseType.Fines,
+      bookcarsTypes.MaintenanceExpenseType.Bodywork,
+      bookcarsTypes.MaintenanceExpenseType.Glass,
+      bookcarsTypes.MaintenanceExpenseType.Electrical,
+      bookcarsTypes.MaintenanceExpenseType.AirConditioning,
+      bookcarsTypes.MaintenanceExpenseType.Exhaust,
+      bookcarsTypes.MaintenanceExpenseType.AdBlue,
+      bookcarsTypes.MaintenanceExpenseType.Other,
+    ],
+  },
+  agency: {
+    paper: [
+      bookcarsTypes.MaintenanceExpenseType.Insurance,
+      bookcarsTypes.MaintenanceExpenseType.Other,
+    ],
+    credit: [bookcarsTypes.MaintenanceExpenseType.LoanPayment],
+    recurrent: [
+      bookcarsTypes.MaintenanceExpenseType.Rent,
+      bookcarsTypes.MaintenanceExpenseType.Salaries,
+      bookcarsTypes.MaintenanceExpenseType.Accounting,
+      bookcarsTypes.MaintenanceExpenseType.BankFees,
+      bookcarsTypes.MaintenanceExpenseType.Agents,
+      bookcarsTypes.MaintenanceExpenseType.Other,
+    ],
+    fixed: [
+      bookcarsTypes.MaintenanceExpenseType.Accounting,
+      bookcarsTypes.MaintenanceExpenseType.BankFees,
+      bookcarsTypes.MaintenanceExpenseType.Agents,
+      bookcarsTypes.MaintenanceExpenseType.Other,
+    ],
+  },
+}
+
+/** Does this type belong in the scope x kind picker? System types
+ * follow the matrix; custom types follow their stored scope. */
+export const categoryInScopeKind = (
+  category: bookcarsTypes.MaintenanceCategory,
+  scope: ExpenseScope,
+  kind: ExpenseKind,
+): boolean => {
+  if (category.systemKey) {
+    return USUAL_TYPE_KEYS[scope][kind].includes(category.systemKey)
+  }
+  return !category.scope || category.scope === scope
+}
+
 /** Stored supercategory behind each operator kind. Recurrent and
  * Fixed both live under Others; the rhythm (repeats vs once) is
  * what separates them, never a second type list. */

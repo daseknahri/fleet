@@ -39,7 +39,7 @@ check('Fixed label says one-time (ar)', simple.includes('ثابت · لمرة و
 check('Fixed label says one-time (es)', simple.includes('Fijo · una sola vez'))
 
 const wizard = read('src/components/AddExpenseWizard.tsx')
-check('wizard: For car/agency', wizard.includes("setScope('car')") && wizard.includes("setScope('agency')"))
+check('wizard: For car/agency', wizard.includes("pickScope('car')") && wizard.includes("pickScope('agency')"))
 check('wizard: four kinds', wizard.includes('visibleKinds.map'))
 check('wizard: Mechanic fixed-only gate', wizard.includes('canSeeRecurrent || kind === \'fixed\''))
 check('wizard: credit hidden gate', wizard.includes("canSeeCredit || kind !== 'credit'"))
@@ -141,6 +141,15 @@ check('quick create: car goes to the one create form, mini form deleted',
 check('quick create: expense routes to wizard, dead dialog deleted',
   quick.includes("/maintenance?add=expense") && !quick.includes('submitExpense')
   && !quick.includes("kind === 'expense'"))
+
+// 28 Dec 2026 scope x kind types (jyoti: car recurrent showed rent/salary)
+check('util: scope x kind matrix, car recurrent = GPS not rent',
+  util.includes('USUAL_TYPE_KEYS') && util.includes('MaintenanceExpenseType.Gps')
+  && util.includes('categoryInScopeKind'))
+check('wizard: usual keys by scope+kind, scope switch clears type',
+  wizard.includes('USUAL_TYPE_KEYS[scope][kind]') && wizard.includes('pickScope'))
+check('groups: edit door scoped', carSection.includes('USUAL_TYPE_KEYS[sectionScope][sectionKind]'))
+check('bill door: fixed types scoped', maintenance.includes("USUAL_TYPE_KEYS[form.car === 'agency' ? 'agency' : 'car'].fixed"))
 
 if (failures > 0) {
   console.error(`${failures} check(s) failed`)

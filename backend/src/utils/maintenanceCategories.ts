@@ -180,6 +180,7 @@ export const SCHEDULE_MONEY_TYPES: readonly bookcarsTypes.MaintenanceExpenseType
   bookcarsTypes.MaintenanceExpenseType.Agents,
   bookcarsTypes.MaintenanceExpenseType.Accounting,
   bookcarsTypes.MaintenanceExpenseType.BankFees,
+  bookcarsTypes.MaintenanceExpenseType.Gps,
 ]
 
 /**

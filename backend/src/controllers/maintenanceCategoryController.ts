@@ -55,7 +55,9 @@ const normalize = (payload: bookcarsTypes.UpsertMaintenanceCategoryPayload) => {
     || (payload.color !== null && payload.color !== undefined && typeof payload.color !== 'string')
     || (payload.active !== undefined && typeof payload.active !== 'boolean')
     || (payload.superCategory !== undefined
-      && !Object.values(bookcarsTypes.CarExpenseSuperCategory).includes(payload.superCategory))) {
+      && !Object.values(bookcarsTypes.CarExpenseSuperCategory).includes(payload.superCategory))
+    || (payload.scope !== undefined && payload.scope !== null
+      && !Object.values(bookcarsTypes.ExpenseScope).includes(payload.scope))) {
     return null
   }
   const name = payload.name.trim().replace(/\s+/g, ' ')
@@ -70,6 +72,8 @@ const normalize = (payload: bookcarsTypes.UpsertMaintenanceCategoryPayload) => {
     ...(color !== undefined ? { color } : {}),
     ...(active !== undefined ? { active } : {}),
     ...(payload.superCategory !== undefined ? { superCategory: payload.superCategory } : {}),
+    // null = both scopes again (stored as absent).
+    ...(payload.scope !== undefined ? { scope: payload.scope || undefined } : {}),
   }
 }
 
@@ -193,6 +197,10 @@ export const update = async (req: Request, res: Response) => {
     }
     // A system subcategory's supercategory is fixed by its key
     // (insurance is always Paper); owner subcategories may move.
+    if (row.systemKey && payload.scope !== undefined) {
+      res.status(400).send('SCOPE_FIXED: A default type keeps its car/agency scope. Add your own type instead.')
+      return
+    }
     if (row.systemKey && payload.superCategory !== undefined
       && payload.superCategory !== bookcarsHelper.carExpenseSuperCategory({ systemKey: row.systemKey })) {
       res.status(400).send('SUPER_CATEGORY_FIXED: A default type keeps its group (Paper, Credit or Others). Add your own type in the other group instead.')

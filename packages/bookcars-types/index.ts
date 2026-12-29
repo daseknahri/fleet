@@ -530,6 +530,10 @@ export enum MaintenanceExpenseType {
   Electrical = 'electrical',
   AirConditioning = 'airConditioning',
   Exhaust = 'exhaust',
+  // 28 Dec 2026: GPS tracker subscription - a car recurrent payment
+  // default (was owner-custom only, so This car + Recurrent had no
+  // car default and showed agency types).
+  Gps = 'gps',
 }
 
 /**
@@ -3270,6 +3274,11 @@ export interface MaintenanceCategory {
   // belongs to. System defaults derive it from systemKey (fixed);
   // owner subcategories store the owner's choice (default Others).
   superCategory?: CarExpenseSuperCategory
+  // 28 Dec 2026: owner custom types remember where they were made -
+  // 'car' types never show for Agency and vice versa. Absent = both
+  // (legacy custom types + system defaults, whose scope is the
+  // scope x kind matrix in admin expenseSimple).
+  scope?: ExpenseScope
   createdAt?: Date
   updatedAt?: Date
 }
@@ -3279,6 +3288,9 @@ export interface UpsertMaintenanceCategoryPayload {
   color?: string | null
   active?: boolean
   superCategory?: CarExpenseSuperCategory
+  // Custom type scope; null clears it back to both. System defaults
+  // refuse a scope (their scope is fixed by systemKey).
+  scope?: ExpenseScope | null
   // Platform admin only: the agency the category belongs to (read from
   // req.body.supplier by agencySupplierId). Agency callers never send it.
   supplier?: string

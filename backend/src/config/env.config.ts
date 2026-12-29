@@ -2039,6 +2039,7 @@ export interface MaintenanceCategory extends Document {
   // 25 Dec 2026 (merge) - set only on seeded system defaults.
   systemKey?: bookcarsTypes.MaintenanceExpenseType
   superCategory?: bookcarsTypes.CarExpenseSuperCategory
+  scope?: bookcarsTypes.ExpenseScope
 }
 
 export interface MaintenanceExpense extends Document {

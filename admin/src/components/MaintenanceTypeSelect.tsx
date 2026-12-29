@@ -237,6 +237,8 @@ interface AddDialogProps {
   /** Platform admin only: agency the new type belongs to. */
   supplier?: string
   defaultSuperCategory?: bookcarsTypes.CarExpenseSuperCategory
+  /** Where the new custom type belongs; absent = both scopes. */
+  scope?: bookcarsTypes.ExpenseScope
   /** Simple expense wizard: the group is inferred from the kind
    * chip, so the operator is never asked the supercategory. */
   hideSuperCategory?: boolean
@@ -255,6 +257,7 @@ export const AddMaintenanceTypeDialog = ({
   supplier,
   defaultSuperCategory,
   hideSuperCategory,
+  scope,
   onClose,
   onCreated,
   onUseExisting,
@@ -329,6 +332,7 @@ export const AddMaintenanceTypeDialog = ({
       const created = await MaintenanceCategoryService.create({
         name: name.trim(),
         superCategory,
+        ...(scope ? { scope } : {}),
         ...(supplier ? { supplier } : {}),
       })
       setName('')
@@ -436,6 +440,7 @@ export const ManageMaintenanceTypesDialog = ({
     bookcarsTypes.CarExpenseSuperCategory.Others,
   )
   const [editActive, setEditActive] = useState(true)
+  const [editScope, setEditScope] = useState<string>('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const savingRef = useRef(false)
@@ -457,6 +462,7 @@ export const ManageMaintenanceTypesDialog = ({
     setEditName(categoryDisplayLabel(category, systemLabel))
     setEditSuperCategory(superCategoryOfCategory(category))
     setEditActive(category.active)
+    setEditScope(category.scope || '')
     setError('')
   }
 
@@ -478,7 +484,10 @@ export const ManageMaintenanceTypesDialog = ({
         name: unchangedSystemLabel ? editing.name : editName.trim(),
         active: editActive,
         // System subcategory group is fixed by systemKey server-side.
-        ...(editing.systemKey ? {} : { superCategory: editSuperCategory }),
+        ...(editing.systemKey ? {} : {
+          superCategory: editSuperCategory,
+          scope: (editScope || null) as bookcarsTypes.ExpenseScope | null,
+        }),
       })
       setEditing(null)
       onChanged()
@@ -536,6 +545,19 @@ export const ManageMaintenanceTypesDialog = ({
                 <MenuItem key={value} value={value}>{superCategoryLabel(value)}</MenuItem>
               ))}
             </TextField>
+            {!editing.systemKey && (
+            <TextField
+              select
+              fullWidth
+              label={strings.TYPE_SCOPE}
+              value={editScope}
+              onChange={(event) => setEditScope(event.target.value)}
+            >
+              <MenuItem value="">{strings.SCOPE_BOTH}</MenuItem>
+              <MenuItem value={bookcarsTypes.ExpenseScope.Car}>{strings.SCOPE_CAR}</MenuItem>
+              <MenuItem value={bookcarsTypes.ExpenseScope.Agency}>{strings.SCOPE_AGENCY}</MenuItem>
+            </TextField>
+            )}
             {editing.systemKey && <Alert severity="info">{strings.CATEGORY_SYSTEM_HINT}</Alert>}
             <FormControlLabel
               control={(

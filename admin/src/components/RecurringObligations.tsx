@@ -94,6 +94,7 @@ const systemTypeLabel = (key: bookcarsTypes.MaintenanceExpenseType): string => {
     case bookcarsTypes.MaintenanceExpenseType.Rent: return strings.KIND_RENT
     case bookcarsTypes.MaintenanceExpenseType.Salaries: return strings.KIND_SALARIES
     case bookcarsTypes.MaintenanceExpenseType.Agents: return strings.KIND_AGENTS
+    case bookcarsTypes.MaintenanceExpenseType.Gps: return maintenanceStrings.GPS
     case bookcarsTypes.MaintenanceExpenseType.Accounting: return strings.KIND_ACCOUNTING
     case bookcarsTypes.MaintenanceExpenseType.BankFees: return strings.KIND_BANK_FEES
     case bookcarsTypes.MaintenanceExpenseType.Bodywork: return maintenanceStrings.BODYWORK

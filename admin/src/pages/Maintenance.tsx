@@ -94,6 +94,8 @@ import { strings as simpleStrings } from '@/lang/expense-simple'
 import {
   isExpenseKind,
   unpaidOneOffs,
+  USUAL_TYPE_KEYS,
+  categoryInScopeKind,
 } from '@/utils/expenseSimple'
 import { Link } from 'react-router-dom'
 import {
@@ -357,21 +359,6 @@ const SCHEDULE_TYPES = [
   bookcarsTypes.MaintenanceExpenseType.Other,
 ]
 
-// Papers / fixed money (track A/B/E): paid in Papers & monthly
-// money, never offered on a NEW bill or garage job (legacy rows keep
-// their label and stay editable). Recording them here too counts twice.
-// 26 Dec 2026 (adjusted C): manual bills are oil/other maintenance
-// only (plus the manual agency expense, no car). Papers, GPS and
-// credit/leasing live in the dues; the visite FEE joins them here
-// (taking the car stays recurrent work in SCHEDULE_TYPES above).
-const PAPER_TYPES = [
-  bookcarsTypes.MaintenanceExpenseType.Insurance,
-  bookcarsTypes.MaintenanceExpenseType.Vignette,
-  bookcarsTypes.MaintenanceExpenseType.VisiteTechnique,
-  bookcarsTypes.MaintenanceExpenseType.LoanPayment,
-  bookcarsTypes.MaintenanceExpenseType.Rent,
-  bookcarsTypes.MaintenanceExpenseType.Salaries,
-]
 const typeLabel = (type: bookcarsTypes.MaintenanceExpenseType) => {
   switch (type) {
     case bookcarsTypes.MaintenanceExpenseType.Maintenance: return strings.MAINTENANCE
@@ -390,6 +377,7 @@ const typeLabel = (type: bookcarsTypes.MaintenanceExpenseType) => {
     case bookcarsTypes.MaintenanceExpenseType.Rent: return strings.RENT
     case bookcarsTypes.MaintenanceExpenseType.Salaries: return strings.SALARIES
     case bookcarsTypes.MaintenanceExpenseType.Agents: return strings.AGENTS
+    case bookcarsTypes.MaintenanceExpenseType.Gps: return strings.GPS
     case bookcarsTypes.MaintenanceExpenseType.Accounting: return strings.ACCOUNTING
     case bookcarsTypes.MaintenanceExpenseType.BankFees: return strings.BANK_FEES
     case bookcarsTypes.MaintenanceExpenseType.Bodywork: return strings.BODYWORK
@@ -560,7 +548,7 @@ const Maintenance = () => {
 
   const [selectedCategory, setSelectedCategory] = useState<bookcarsTypes.MaintenanceCategory | null>(null)
 
-  const [categoryForm, setCategoryForm] = useState({ name: '', color: '', active: true })
+  const [categoryForm, setCategoryForm] = useState({ name: '', color: '', active: true, scope: '' })
 
   const [categorySaving, setCategorySaving] = useState(false)
 
@@ -1379,7 +1367,7 @@ return
 
     setSelectedCategory(null)
 
-    setCategoryForm({ name: '', color: '', active: true })
+    setCategoryForm({ name: '', color: '', active: true, scope: forExpenseForm && form.car ? (form.car === 'agency' ? 'agency' : 'car') : '' })
 
     setCategoryFormError(false)
 
@@ -1395,7 +1383,7 @@ return
     setSelectedCategory(category)
 
     // System default not yet renamed: edit its visible label.
-    setCategoryForm({ name: categoryLabel(category), color: category.color || '', active: category.active })
+    setCategoryForm({ name: categoryLabel(category), color: category.color || '', active: category.active, scope: category.scope || '' })
 
     setCategoryFormError(false)
 
@@ -1453,6 +1441,10 @@ return
         name: unchangedSystemLabel ? selectedCategory.name : categoryForm.name.trim(),
 
         color: categoryForm.color.trim() || undefined,
+
+        ...(!selectedCategory?.systemKey
+          ? { scope: (categoryForm.scope || null) as bookcarsTypes.ExpenseScope | null }
+          : {}),
 
         ...(isAdmin && adminSupplier ? { supplier: adminSupplier } : {}),
 
@@ -2693,7 +2685,18 @@ openEdit(rowMenu.expense)
 
           {formError && <Alert severity="error">{formErrorMessage || strings.SAVE_ERROR}</Alert>}
 
-          <TextField select fullWidth required label={strings.VEHICLE} value={form.car} onChange={setField('car')}>
+          <TextField select fullWidth required label={strings.VEHICLE} value={form.car} onChange={(event) => {
+              const nextCar = event.target.value
+              const current = categories.find((row) => row._id === form.category)
+              setForm((formState) => ({
+                ...formState,
+                car: nextCar,
+                category: current && nextCar
+                  && categoryInScopeKind(current, nextCar === 'agency' ? 'agency' : 'car', 'fixed')
+                  ? formState.category
+                  : '',
+              }))
+            }}>
             <MenuItem value="" disabled>{strings.CHOOSE_CAR_OR_AGENCY}</MenuItem>
             <MenuItem value="agency">{strings.GENERAL_EXPENSE}</MenuItem>
 
@@ -2713,17 +2716,18 @@ openEdit(rowMenu.expense)
 
             <MaintenanceTypeSelect
               categories={categories.filter((category) => (
-                selected || category._id === form.category
-                || !category.systemKey || !PAPER_TYPES.includes(category.systemKey)
+                category._id === form.category
+                || (form.car
+                  && categoryInScopeKind(category, form.car === 'agency' ? 'agency' : 'car', 'fixed'))
               ))}
               value={form.category ? `cat:${form.category}` : ''}
               onSelect={(value) => setForm((current) => ({
                 ...current,
                 category: value.startsWith('cat:') ? value.slice(4) : '',
               }))}
-              usualSystemKeys={SYSTEM_CATEGORY_ORDER.filter((key) => (
-                selected || !PAPER_TYPES.includes(key)
-              ))}
+              usualSystemKeys={form.car
+                ? USUAL_TYPE_KEYS[form.car === 'agency' ? 'agency' : 'car'].fixed
+                : []}
               systemLabel={typeLabel}
               label={strings.CATEGORY}
               required
@@ -2842,6 +2846,14 @@ return null
 
           <TextField fullWidth required label={strings.CATEGORY_NAME} value={categoryForm.name} onChange={(event) => setCategoryForm((current) => ({ ...current, name: event.target.value }))} inputProps={{ maxLength: 100 }} />
 
+          {!selectedCategory?.systemKey && (
+            <TextField select fullWidth label={strings.TYPE_SCOPE} value={categoryForm.scope} onChange={(event) => setCategoryForm((current) => ({ ...current, scope: event.target.value }))}>
+              <MenuItem value="">{strings.SCOPE_BOTH}</MenuItem>
+              <MenuItem value={bookcarsTypes.ExpenseScope.Car}>{strings.SCOPE_CAR}</MenuItem>
+              <MenuItem value={bookcarsTypes.ExpenseScope.Agency}>{strings.SCOPE_AGENCY}</MenuItem>
+            </TextField>
+          )}
+
           {selectedCategory?.systemKey && <Alert severity="info">{strings.CATEGORY_SYSTEM_HINT}</Alert>}
 
           {selectedCategory && <FormControlLabel control={<Checkbox checked={categoryForm.active} onChange={(event) => setCategoryForm((current) => ({ ...current, active: event.target.checked }))} />} label={strings.ACTIVE} />}
@@ -2864,6 +2876,7 @@ return null
         categories={categories}
         systemLabel={typeLabel}
         supplier={isAdmin && adminSupplier ? adminSupplier : undefined}
+        scope={bookcarsTypes.ExpenseScope.Car}
         onClose={() => setTypeDialogReturn(null)}
         onCreated={(category) => {
           setCategories((rows) => sortCategories([...rows, category]))

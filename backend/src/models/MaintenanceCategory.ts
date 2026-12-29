@@ -38,6 +38,11 @@ const maintenanceCategorySchema = new Schema<env.MaintenanceCategory>(
       type: String,
       enum: Object.values(bookcarsTypes.CarExpenseSuperCategory),
     },
+    // 28 Dec 2026: custom type scope (car | agency); absent = both.
+    scope: {
+      type: String,
+      enum: Object.values(bookcarsTypes.ExpenseScope),
+    },
   },
   {
     timestamps: true,

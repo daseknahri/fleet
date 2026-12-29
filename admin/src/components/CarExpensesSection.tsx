@@ -21,6 +21,8 @@ import {
   kindOfObligation,
   nextOccurrence,
   paymentsLeft,
+  USUAL_TYPE_KEYS,
+  categoryInScopeKind,
 } from '@/utils/expenseSimple'
 import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
 import {
@@ -75,6 +77,7 @@ const systemLabel = (key: bookcarsTypes.MaintenanceExpenseType): string => {
     case bookcarsTypes.MaintenanceExpenseType.Accounting: return strings.KIND_ACCOUNTING
     case bookcarsTypes.MaintenanceExpenseType.BankFees: return strings.KIND_BANK_FEES
     case bookcarsTypes.MaintenanceExpenseType.Agents: return strings.KIND_AGENTS
+    case bookcarsTypes.MaintenanceExpenseType.Gps: return maintenanceStrings.GPS
     default: return maintenanceStrings.OTHER
   }
 }
@@ -299,18 +302,17 @@ return
     }
   }
 
-  const usualKeys = categories
-    .filter((category) => category.systemKey
-      && category.systemKey !== bookcarsTypes.MaintenanceExpenseType.Oil
-      && superCategoryOfCategory(category) === form.superCategory)
-    .map((category) => category.systemKey as bookcarsTypes.MaintenanceExpenseType)
+  // Scope x kind (28 Dec): this section is one scope (car or
+  // agency); Others here is the recurrent obligation door.
+  const sectionScope = car ? 'car' : 'agency'
+  const sectionKind: ExpenseKind = form.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper
+    ? 'paper'
+    : form.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit ? 'credit' : 'recurrent'
+  const usualKeys = USUAL_TYPE_KEYS[sectionScope][sectionKind]
   const pickerCategories = categories.filter((category) => (
-    // Oil = recurrent work, not a new expense type; a legacy row
-    // already carrying it still renders (no MUI out-of-range).
-    category.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil
-      ? category._id === form.category
-      : superCategoryOfCategory(category) === form.superCategory
-        || category._id === form.category
+    (categoryInScopeKind(category, sectionScope, sectionKind)
+      && superCategoryOfCategory(category) === form.superCategory)
+    || category._id === form.category
   ))
 
   return (
@@ -510,11 +512,12 @@ return
       <AddMaintenanceTypeDialog
         open={addTypeOpen}
         categories={categories.filter((category) => (
-          category.systemKey !== bookcarsTypes.MaintenanceExpenseType.Oil
+          categoryInScopeKind(category, sectionScope, sectionKind)
         ))}
         systemLabel={systemLabel}
         supplier={supplier}
         defaultSuperCategory={form.superCategory}
+        scope={car ? bookcarsTypes.ExpenseScope.Car : bookcarsTypes.ExpenseScope.Agency}
         onClose={() => setAddTypeOpen(false)}
         onCreated={(category) => {
           setCategories((rows) => [...rows, category])
