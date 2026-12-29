@@ -29,6 +29,12 @@ const schema = new Schema<env.CashMovement>({
   // (cash expense payments only; same confirmed-Out pattern as C-7).
   expensePayment: { type: Schema.Types.ObjectId, ref: 'MaintenanceExpensePayment', index: true },
   purpose: { type: String, enum: Object.values(bookcarsTypes.RentalPaymentPurpose) },
+  // REA Car-Pro #12 - manual other-income classification (manual In
+  // only; enforced in cashController.createMovement). Float is owner
+  // drawer top-up, never revenue; absent = unclassified legacy.
+  incomeCategory: { type: String, enum: Object.values(bookcarsTypes.OtherIncomeCategory) },
+  car: { type: Schema.Types.ObjectId, ref: 'Car', index: true },
+  method: { type: String, enum: Object.values(bookcarsTypes.RentalPaymentMethod) },
   reference: { type: String, maxlength: 160, trim: true },
   note: { type: String, maxlength: 1000, trim: true },
   actor: { type: Schema.Types.ObjectId, ref: 'User' },

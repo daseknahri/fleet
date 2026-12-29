@@ -81,6 +81,19 @@ const methodLabel = (method: bookcarsTypes.RentalPaymentMethod) => {
   }
 }
 
+// REA Car-Pro #12 - other-income category words (journal row + door).
+const incomeCategoryLabel = (category?: bookcarsTypes.OtherIncomeCategory): string => {
+  switch (category) {
+    case bookcarsTypes.OtherIncomeCategory.Sale: return strings.CAT_SALE
+    case bookcarsTypes.OtherIncomeCategory.Penalty: return strings.CAT_PENALTY
+    case bookcarsTypes.OtherIncomeCategory.Service: return strings.CAT_SERVICE
+    case bookcarsTypes.OtherIncomeCategory.Refund: return strings.CAT_REFUND
+    case bookcarsTypes.OtherIncomeCategory.Float: return strings.CAT_FLOAT
+    case bookcarsTypes.OtherIncomeCategory.Other: return strings.CAT_OTHER
+    default: return strings.MANUAL_MOVEMENT
+  }
+}
+
 const CashJournal = () => {
   const agencyPermissions = useAgencyPermissions()
   const cashDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadCash)
@@ -135,6 +148,12 @@ const CashJournal = () => {
   const [movementAmount, setMovementAmount] = useState('')
   const [movementReference, setMovementReference] = useState('')
   const [movementNote, setMovementNote] = useState('')
+  // REA Car-Pro #12 - the 5-field other-income door: amount, method,
+  // category, vehicle (optional), comment. Date is today (the open
+  // session's drawer day); method picks the open session it lands in.
+  const [movementCategory, setMovementCategory] = useState<bookcarsTypes.OtherIncomeCategory | ''>('')
+  const [movementMethod, setMovementMethod] = useState<bookcarsTypes.RentalPaymentMethod>(bookcarsTypes.RentalPaymentMethod.Cash)
+  const [movementCarId, setMovementCarId] = useState('')
   // R15 (B1) — one saving flag for every cash mutation + a stable
   // idempotency key per movement-dialog open + in-dialog error +
   // success message in words. A double-tap on a slow VPS must not
@@ -143,7 +162,7 @@ const CashJournal = () => {
   const [dialogError, setDialogError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
   const [movementIdempotencyKey, setMovementIdempotencyKey] = useState('')
-  const [, setPaperCars] = useState<bookcarsTypes.Car[]>([])
+  const [movementCars, setPaperCars] = useState<bookcarsTypes.Car[]>([])
   const [carsPartial, setCarsPartial] = useState(false)
   const canReadReports = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadReports)
 
@@ -234,8 +253,8 @@ const CashJournal = () => {
             ? [expenseTypeLabel(row.expenseType), row.expenseCarPlate].filter(Boolean).join(' · ')
             : row.rentalPayment
               ? strings.PAYMENT
-              : strings.MANUAL_MOVEMENT,
-        context: [row.bookingReference, row.expenseCarName, row.expenseVendor, row.reference, row.note].filter(Boolean).join(' · ') || '—',
+              : incomeCategoryLabel(row.incomeCategory),
+        context: [row.bookingReference, row.expenseCarName, row.expenseVendor, row.carName, row.carPlate, row.reference, row.note].filter(Boolean).join(' · ') || '—',
         // R6-32 — a linked row shows the payment's own method
         // (BankTransfer, Card, Cash, Other): the old code rendered
         // every linked row as Cash. Unlinked/manual rows keep the
@@ -244,7 +263,7 @@ const CashJournal = () => {
           ? methodLabel(row.method)
           : selectedSession?.account === bookcarsTypes.CashAccountType.Bank ? strings.BANK : strings.CASH,
         amount: row.amount,
-        searchText: `${row.reference || ''} ${row.note || ''} ${row.source} ${row.bookingReference || ''} ${row.expenseType || ''} ${row.expenseCarName || ''} ${row.expenseCarPlate || ''} ${row.expenseVendor || ''}`.toLocaleLowerCase(),
+        searchText: `${row.reference || ''} ${row.note || ''} ${row.source} ${row.incomeCategory || ''} ${row.carName || ''} ${row.carPlate || ''} ${row.bookingReference || ''} ${row.expenseType || ''} ${row.expenseCarName || ''} ${row.expenseCarPlate || ''} ${row.expenseVendor || ''}`.toLocaleLowerCase(),
         status: row.status,
         purpose: row.purpose,
         rentalPayment: row.rentalPayment,
@@ -409,18 +428,38 @@ const CashJournal = () => {
       setDialogError(strings.AMOUNT_INVALID)
       return
     }
+    // REA Car-Pro #12 - a cash-in is classified before it saves, and
+    // lands in the open session of its method (cash drawer vs bank),
+    // never in whichever session happens to be on screen.
+    const isIncome = movementDirection === bookcarsTypes.CashMovementDirection.In
+    if (isIncome && !movementCategory) {
+      setDialogError(strings.CATEGORY_REQUIRED)
+      return
+    }
+    const targetAccount = movementMethod === bookcarsTypes.RentalPaymentMethod.Cash
+      ? bookcarsTypes.CashAccountType.Cash
+      : bookcarsTypes.CashAccountType.Bank
+    const targetSession = isIncome ? currentByAccount[targetAccount] : session
+    if (isIncome && (!targetSession?._id || targetSession.status !== bookcarsTypes.CashSessionStatus.Open)) {
+      setDialogError(strings.METHOD_NO_SESSION.replace('{account}', accountName(targetAccount)))
+      return
+    }
     savingRef.current = true
     setSaving(true)
     setDialogError('')
     try {
       const movementKey = movementIdempotencyKey || `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`
-      const createAttempt = (confirmDuplicate = false) => CashService.createMovement(session._id || '', {
+      const createAttempt = (confirmDuplicate = false) => CashService.createMovement(targetSession?._id || session._id || '', {
         date: movementDateRef.current,
         direction: movementDirection,
         amount: Number(movementAmount),
         source: bookcarsTypes.CashMovementSource.Manual,
+        ...(isIncome ? {
+          incomeCategory: movementCategory as bookcarsTypes.OtherIncomeCategory,
+          method: movementMethod,
+          ...(movementCarId ? { car: movementCarId } : {}),
+        } : { reference: movementReference }),
         idempotencyKey: movementKey,
-        reference: movementReference,
         note: movementNote,
         ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
       }, supplierScope)
@@ -440,8 +479,14 @@ const CashJournal = () => {
       setMovementAmount('')
       setMovementReference('')
       setMovementNote('')
+      setMovementCategory('')
+      setMovementCarId('')
       setSessionDialog(null)
-      setSuccessMessage(`${strings.ADD_MOVEMENT}: ${formatAmount(recordedAmount)}`)
+      setSuccessMessage(`${isIncome ? strings.OTHER_INCOME : strings.ADD_MOVEMENT}: ${formatAmount(recordedAmount)}`)
+      // Show the drawer the money landed in, not the previous one.
+      if (isIncome && targetAccount !== accountFocus) {
+        setAccountFocus(targetAccount)
+      }
       await onLoad(UserService.getCurrentUser() || undefined)
     } catch (error) {
       setDialogError(helper.getErrorMessage(error, strings.SESSION_ERROR))
@@ -656,7 +701,7 @@ const CashJournal = () => {
             {otherCurrent ? <span>{`${accountName(otherAccount)} · ${strings.SESSION_OPEN}`}</span> : null}
             <span>{session ? `${accountName(session.account)} · ${session.status === bookcarsTypes.CashSessionStatus.Open ? strings.SESSION_OPEN : strings.SESSION_CLOSED} · ${session.currency}` : strings.NO_SESSION}</span>
             {session && <span className="agency-cash__session-balances">{strings.OPENING_BALANCE}: {formatAmount(session.openingBalance)} · {strings.EXPECTED}: {session.expectedClosingBalance === undefined ? '—' : formatAmount(session.expectedClosingBalance)} · {strings.COUNTED_BALANCE}: {session.countedClosingBalance === undefined ? '—' : formatAmount(session.countedClosingBalance)} · {strings.DISCREPANCY}: {session.discrepancy === undefined ? '—' : formatAmount(session.discrepancy)}</span>}
-            {session?.status === bookcarsTypes.CashSessionStatus.Open ? <span className="agency-cash__session-actions"><Button disabled={!canAddMovement} variant="outlined" onClick={() => { setMovementIdempotencyKey(`manual-${Date.now()}-${Math.random().toString(36).slice(2)}`); movementDateRef.current = new Date(); setDialogError(''); setSessionDialog('movement') }}>{strings.ADD_MOVEMENT}</Button><Button disabled={!canMutateCash} variant="outlined" onClick={openTransfer}>{strings.TRANSFER}</Button><Button disabled={!canOpenCloseCash} variant="contained" onClick={openCloseDialog}>{strings.CLOSE_SESSION}</Button></span> : <span className="agency-cash__session-actions"><Button disabled={!canMutateCash} variant="outlined" onClick={downloadZReport}>{strings.Z_REPORT}</Button><Button disabled={!canOpenCloseCash} variant="contained" onClick={openSessionDialog}>{strings.OPEN_SESSION}</Button></span>}
+            {session?.status === bookcarsTypes.CashSessionStatus.Open ? <span className="agency-cash__session-actions"><Button disabled={!canAddMovement} variant="outlined" onClick={() => { setMovementIdempotencyKey(`manual-${Date.now()}-${Math.random().toString(36).slice(2)}`); movementDateRef.current = new Date(); setDialogError(''); setMovementDirection(bookcarsTypes.CashMovementDirection.In); setMovementCategory(''); setMovementCarId(''); setMovementMethod(session?.account === bookcarsTypes.CashAccountType.Bank ? bookcarsTypes.RentalPaymentMethod.BankTransfer : bookcarsTypes.RentalPaymentMethod.Cash); setSessionDialog('movement') }}>{strings.ADD_MOVEMENT}</Button><Button disabled={!canMutateCash} variant="outlined" onClick={openTransfer}>{strings.TRANSFER}</Button><Button disabled={!canOpenCloseCash} variant="contained" onClick={openCloseDialog}>{strings.CLOSE_SESSION}</Button></span> : <span className="agency-cash__session-actions"><Button disabled={!canMutateCash} variant="outlined" onClick={downloadZReport}>{strings.Z_REPORT}</Button><Button disabled={!canOpenCloseCash} variant="contained" onClick={openSessionDialog}>{strings.OPEN_SESSION}</Button></span>}
           </div>
         </div>
         {loadError && <Alert severity="error" className="agency-cash__alert" action={<Button color="inherit" size="small" onClick={() => void onLoad(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
@@ -673,6 +718,7 @@ const CashJournal = () => {
         </div>
         {canReadReports && (!isAdmin || !!agencyId) && <DueCountBanner />}
         {!loading && (pendingIn > 0 || pendingOut > 0) && <Typography variant="caption" className="agency-cash__pending">{strings.PENDING}: +{formatAmount(pendingIn)} / −{formatAmount(pendingOut)}</Typography>}
+        {!loading && ((journalTotals?.unclassifiedManualIn || 0) > 0 || (journalTotals?.floatIn || 0) > 0) && <Typography variant="caption" className="agency-cash__pending">{strings.UNCLASSIFIED_IN}: {formatAmount(journalTotals?.unclassifiedManualIn || 0)} · {strings.FLOAT_IN}: {formatAmount(journalTotals?.floatIn || 0)}</Typography>}
         {!loading && trashedCount > 0 && <Alert severity="info" className="agency-cash__alert">{strings.TRASHED_IN_BALANCE.replace('{amount}', formatAmount(trashedNet)).replace('{count}', String(trashedCount))}</Alert>}
         {!loading && unlinkedCashPayments.length > 0 && <Alert severity="warning" className="agency-cash__alert">{strings.UNLINKED_CASH}: {formatAmount(unlinkedCashTotal)} ({unlinkedCashCount ?? unlinkedCashPayments.length})</Alert>}
         {!loading && unlinkedBankPayments.length > 0 && <Alert severity="warning" className="agency-cash__alert">{strings.UNLINKED_BANK}: {formatAmount(unlinkedBankTotal)} ({unlinkedBankCount ?? unlinkedBankPayments.length})</Alert>}
@@ -729,7 +775,7 @@ const CashJournal = () => {
           <DialogTitle>{sessionDialog === 'open' ? strings.OPEN_SESSION : sessionDialog === 'close' ? strings.CLOSE_SESSION : strings.ADD_MOVEMENT}</DialogTitle>
           <DialogContent className="agency-cash__dialog">
             {dialogError && <Alert severity="error">{dialogError}</Alert>}
-            {sessionDialog === 'open' ? <><TextField select label={strings.ACCOUNT} value={openAccount} onChange={(event) => { const account = event.target.value as bookcarsTypes.CashAccountType; setOpenAccount(account); loadPreviousClose(account) }} SelectProps={{ native: true }}><option value={bookcarsTypes.CashAccountType.Cash} disabled={!!currentByAccount[bookcarsTypes.CashAccountType.Cash]}>{strings.CASH}</option><option value={bookcarsTypes.CashAccountType.Bank} disabled={!!currentByAccount[bookcarsTypes.CashAccountType.Bank]}>{strings.BANK_ACCOUNT}</option></TextField><TextField autoFocus type="number" label={strings.OPENING_BALANCE} value={openingBalance} onChange={(event) => setOpeningBalance(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} />{previousCloseBalance !== null && <Typography variant="body2">{strings.OPENING_CHAINED}: {formatAmount(previousCloseBalance)}</Typography>}{previousCloseBalance !== null && openingBalance !== '' && Number(openingBalance) !== previousCloseBalance && <TextField label={strings.OPENING_DIFFERENCE_REASON} value={openingDifferenceReason} onChange={(event) => setOpeningDifferenceReason(event.target.value)} multiline minRows={2} />}</> : sessionDialog === 'close' ? <>{!canMutateCash && <Typography variant="body2">{strings.COUNTER_CLOSE_HINT}</Typography>}<TextField autoFocus type="number" label={strings.COUNTED_BALANCE} value={countedBalance} onChange={(event) => setCountedBalance(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} /><TextField label={strings.CLOSE_NOTE} value={closingNote} onChange={(event) => setClosingNote(event.target.value)} multiline minRows={2} />{closePreview && closePreview.pendingCount > 0 && <Typography variant="body2">{strings.CLOSE_PENDING_WARNING}: {closePreview.pendingCount} ({formatAmount(closePreview.pendingIn)} / {formatAmount(closePreview.pendingOut)})</Typography>}{closePreview && closePreview.pendingCount > 0 && <TextField label={strings.PENDING_CARRY_REASON} value={pendingCarryReason} onChange={(event) => setPendingCarryReason(event.target.value)} multiline minRows={2} />}{closePreview && Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)) !== 0 && <Typography variant="body2">{strings.CLOSE_DISCREPANCY_WARNING}: {formatAmount(Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)))}</Typography>}{closePreview && Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)) !== 0 && <TextField label={strings.DISCREPANCY_REASON} value={discrepancyReason} onChange={(event) => setDiscrepancyReason(event.target.value)} multiline minRows={2} />}</> : <><TextField select label={strings.DIRECTION} value={movementDirection} onChange={(event) => setMovementDirection(event.target.value as bookcarsTypes.CashMovementDirection)} SelectProps={{ native: true }}><option value={bookcarsTypes.CashMovementDirection.In}>{strings.INCOMING}</option><option value={bookcarsTypes.CashMovementDirection.Out}>{strings.OUTGOING}</option></TextField><TextField autoFocus type="number" label={strings.AMOUNT} value={movementAmount} onChange={(event) => setMovementAmount(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} /><TextField label={strings.REFERENCE} value={movementReference} onChange={(event) => setMovementReference(event.target.value)} /><TextField label={strings.NOTE} value={movementNote} onChange={(event) => setMovementNote(event.target.value)} multiline minRows={2} /><Typography variant="body2">{strings.MANUAL_GUARD}</Typography></>}
+            {sessionDialog === 'open' ? <><TextField select label={strings.ACCOUNT} value={openAccount} onChange={(event) => { const account = event.target.value as bookcarsTypes.CashAccountType; setOpenAccount(account); loadPreviousClose(account) }} SelectProps={{ native: true }}><option value={bookcarsTypes.CashAccountType.Cash} disabled={!!currentByAccount[bookcarsTypes.CashAccountType.Cash]}>{strings.CASH}</option><option value={bookcarsTypes.CashAccountType.Bank} disabled={!!currentByAccount[bookcarsTypes.CashAccountType.Bank]}>{strings.BANK_ACCOUNT}</option></TextField><TextField autoFocus type="number" label={strings.OPENING_BALANCE} value={openingBalance} onChange={(event) => setOpeningBalance(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} />{previousCloseBalance !== null && <Typography variant="body2">{strings.OPENING_CHAINED}: {formatAmount(previousCloseBalance)}</Typography>}{previousCloseBalance !== null && openingBalance !== '' && Number(openingBalance) !== previousCloseBalance && <TextField label={strings.OPENING_DIFFERENCE_REASON} value={openingDifferenceReason} onChange={(event) => setOpeningDifferenceReason(event.target.value)} multiline minRows={2} />}</> : sessionDialog === 'close' ? <>{!canMutateCash && <Typography variant="body2">{strings.COUNTER_CLOSE_HINT}</Typography>}<TextField autoFocus type="number" label={strings.COUNTED_BALANCE} value={countedBalance} onChange={(event) => setCountedBalance(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} /><TextField label={strings.CLOSE_NOTE} value={closingNote} onChange={(event) => setClosingNote(event.target.value)} multiline minRows={2} />{closePreview && closePreview.pendingCount > 0 && <Typography variant="body2">{strings.CLOSE_PENDING_WARNING}: {closePreview.pendingCount} ({formatAmount(closePreview.pendingIn)} / {formatAmount(closePreview.pendingOut)})</Typography>}{closePreview && closePreview.pendingCount > 0 && <TextField label={strings.PENDING_CARRY_REASON} value={pendingCarryReason} onChange={(event) => setPendingCarryReason(event.target.value)} multiline minRows={2} />}{closePreview && Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)) !== 0 && <Typography variant="body2">{strings.CLOSE_DISCREPANCY_WARNING}: {formatAmount(Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)))}</Typography>}{closePreview && Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)) !== 0 && <TextField label={strings.DISCREPANCY_REASON} value={discrepancyReason} onChange={(event) => setDiscrepancyReason(event.target.value)} multiline minRows={2} />}</> : <><TextField select label={strings.DIRECTION} value={movementDirection} onChange={(event) => setMovementDirection(event.target.value as bookcarsTypes.CashMovementDirection)} SelectProps={{ native: true }}><option value={bookcarsTypes.CashMovementDirection.In}>{strings.OTHER_INCOME}</option><option value={bookcarsTypes.CashMovementDirection.Out}>{strings.OUTGOING}</option></TextField><TextField autoFocus type="number" label={strings.AMOUNT} value={movementAmount} onChange={(event) => setMovementAmount(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} />{movementDirection === bookcarsTypes.CashMovementDirection.In ? <><TextField select label={strings.METHOD} value={movementMethod} onChange={(event) => setMovementMethod(event.target.value as bookcarsTypes.RentalPaymentMethod)} SelectProps={{ native: true }}><option value={bookcarsTypes.RentalPaymentMethod.Cash}>{strings.CASH}</option><option value={bookcarsTypes.RentalPaymentMethod.BankTransfer}>{strings.BANK}</option><option value={bookcarsTypes.RentalPaymentMethod.Card}>{strings.CARD}</option></TextField><TextField select label={strings.CATEGORY} value={movementCategory} onChange={(event) => setMovementCategory(event.target.value as bookcarsTypes.OtherIncomeCategory)} SelectProps={{ native: true }}><option value="" disabled>{strings.CATEGORY}</option><option value={bookcarsTypes.OtherIncomeCategory.Sale}>{strings.CAT_SALE}</option><option value={bookcarsTypes.OtherIncomeCategory.Penalty}>{strings.CAT_PENALTY}</option><option value={bookcarsTypes.OtherIncomeCategory.Service}>{strings.CAT_SERVICE}</option><option value={bookcarsTypes.OtherIncomeCategory.Refund}>{strings.CAT_REFUND}</option><option value={bookcarsTypes.OtherIncomeCategory.Other}>{strings.CAT_OTHER}</option><option value={bookcarsTypes.OtherIncomeCategory.Float}>{strings.CAT_FLOAT}</option></TextField><TextField select label={strings.VEHICLE_OPTIONAL} value={movementCarId} onChange={(event) => setMovementCarId(event.target.value)} SelectProps={{ native: true }}><option value="">{strings.NO_VEHICLE}</option>{movementCars.map((car) => <option key={car._id} value={car._id || ''}>{car.licensePlate ? `${car.name} · ${car.licensePlate}` : car.name}</option>)}</TextField><TextField label={strings.COMMENT} value={movementNote} onChange={(event) => setMovementNote(event.target.value)} multiline minRows={2} /><Typography variant="body2">{strings.OTHER_INCOME_HINT}</Typography></> : <><TextField label={strings.REFERENCE} value={movementReference} onChange={(event) => setMovementReference(event.target.value)} /><TextField label={strings.NOTE} value={movementNote} onChange={(event) => setMovementNote(event.target.value)} multiline minRows={2} /><Typography variant="body2">{strings.MANUAL_GUARD}</Typography></>}</>}
           </DialogContent>
           <DialogActions><Button onClick={() => setSessionDialog(null)} disabled={saving}>{strings.CANCEL}</Button><Button variant="contained" onClick={sessionDialog === 'movement' ? saveMovement : saveSession} disabled={saving}>{saving ? feedbackStrings.WORKING : sessionDialog === 'open' ? strings.OPEN_SESSION : sessionDialog === 'close' ? strings.CLOSE_SESSION : strings.SAVE}</Button></DialogActions>
         </Dialog>

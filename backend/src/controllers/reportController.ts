@@ -274,7 +274,16 @@ import * as logger from '../utils/logger'
 // collectionRatePct is an ALIAS of collectionRateTruePct
 // (one rate definition); avgPerContract / avgDailyRate ride
 // revenueCollectedTrue. Deposits never enter.
-export const METRIC_DICTIONARY_VERSION = '2026-12-28.2'
+// 2026-12-29.1 (REA Car-Pro #12): otherIncome joins the summary -
+// confirmed manual cash-ins classified sale/penalty/service/refund/
+// other, dated in the period, base currency. It enters
+// totalIncomeTrue and both true margins exactly once; it is NOT in
+// revenueCollectedTrue (rent+charges, contract money) and never in
+// avgPerContract/avgDailyRate/collectionRate (contract economics).
+// Owner float and unclassified legacy manual ins are reported as
+// floatIn / unclassifiedManualIn and excluded from every income and
+// margin figure. Pending manual ins never count.
+export const METRIC_DICTIONARY_VERSION = '2026-12-29.1'
 
 const round = (n: number) => Number(n.toFixed(2))
 const date = (value: unknown, fallback: Date) => {
@@ -396,6 +405,35 @@ const build = async (req: Request) => {
     AgentSettlement.aggregate([{ $match: { supplier, confirmedAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
     ClientCredit.aggregate([{ $match: { supplier, kind: 'refund', currency: env.BASE_CURRENCY.toUpperCase(), createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
   ])
+  // REA Car-Pro #12 - manual other income, period-dated (it belongs
+  // to no contract, so the contract-universe rule above cannot apply;
+  // the movement date is its only honest period). Confirmed only,
+  // base currency only, grouped by category; a missing category is
+  // the unclassified legacy bucket. Linked rent movements
+  // (source rentalPayment) and transfers never enter here, so rent
+  // collected through the drawer is not counted a second time.
+  const manualInRows = await CashMovement.aggregate([
+    {
+      $match: {
+        supplier,
+        source: types.CashMovementSource.Manual,
+        direction: types.CashMovementDirection.In,
+        currency: env.BASE_CURRENCY.toUpperCase(),
+        date: { $gte: from, $lte: to },
+        $or: [{ status: 'confirmed' }, { status: { $exists: false } }, { status: null }],
+      },
+    },
+    { $group: { _id: { $ifNull: ['$incomeCategory', 'unclassified'] }, total: { $sum: '$amount' } } },
+  ])
+  const manualInByCategory = new Map<string, number>(manualInRows.map((row) => [String(row._id), Number(row.total || 0)]))
+  const otherIncomeSale = round(manualInByCategory.get(types.OtherIncomeCategory.Sale) || 0)
+  const otherIncomePenalty = round(manualInByCategory.get(types.OtherIncomeCategory.Penalty) || 0)
+  const otherIncomeService = round(manualInByCategory.get(types.OtherIncomeCategory.Service) || 0)
+  const otherIncomeRefund = round(manualInByCategory.get(types.OtherIncomeCategory.Refund) || 0)
+  const otherIncomeOther = round(manualInByCategory.get(types.OtherIncomeCategory.Other) || 0)
+  const otherIncome = round(otherIncomeSale + otherIncomePenalty + otherIncomeService + otherIncomeRefund + otherIncomeOther)
+  const floatIn = round(manualInByCategory.get(types.OtherIncomeCategory.Float) || 0)
+  const unclassifiedManualIn = round(manualInByCategory.get('unclassified') || 0)
   const chargeCreditRows = bookingIds.length > 0 ? await RentalPayment.aggregate([
     { $match: { supplier, booking: { $in: bookingIds }, currency: env.BASE_CURRENCY.toUpperCase(), purpose: { $in: [types.RentalPaymentPurpose.Charge, types.RentalPaymentPurpose.ChargeCash] }, $or: postedStatusOr } },
     { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
@@ -483,7 +521,7 @@ const build = async (req: Request) => {
   const collectionRateTruePct = baseContractDue === 0 ? null : round(((rent + collectedCharges) / baseContractDue) * 100)
   const avgPerContract = bookings.length > 0 ? round((rent + chargeIncome) / bookings.length) : 0
   const avgDailyRate = bookedDays > 0 ? round((rent + chargeIncome) / bookedDays) : 0
-  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: utilization.utilizationPct, trashedCollected, trashedDepositsCollected, invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense), collectedCharges, collectedTrue: round(rent + collectedCharges), chargeIncome, revenueCollectedTrue: round(rent + chargeIncome), estimatedMarginTrue: round(rent + chargeIncome - paidExpenses), accruedMarginTrue: round(rent + chargeIncome - expense), contractAmount: baseContractDue, collectionRateTruePct, collectionRatePct: collectionRateTruePct, avgPerContract, avgDailyRate }
+  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: utilization.utilizationPct, trashedCollected, trashedDepositsCollected, invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense), collectedCharges, collectedTrue: round(rent + collectedCharges), chargeIncome, revenueCollectedTrue: round(rent + chargeIncome), estimatedMarginTrue: round(rent + chargeIncome + otherIncome - paidExpenses), accruedMarginTrue: round(rent + chargeIncome + otherIncome - expense), otherIncome, otherIncomeSale, otherIncomePenalty, otherIncomeService, otherIncomeRefund, otherIncomeOther, floatIn, unclassifiedManualIn, totalIncomeTrue: round(rent + chargeIncome + otherIncome), contractAmount: baseContractDue, collectionRateTruePct, collectionRatePct: collectionRateTruePct, avgPerContract, avgDailyRate }
   return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics, bestClients, foreignTotals }
 }
 

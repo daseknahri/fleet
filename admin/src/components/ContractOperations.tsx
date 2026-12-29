@@ -1259,8 +1259,8 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               <Typography variant="subtitle2" component="h4">{`${strings.VIDEO_PROOF}${videoFiles.length ? ' ✓' : ''}`}</Typography>
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              {proofUi.qr && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('handover')}>{qrLabel('handover')}</Button>}
-              {proofUi.qr && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('return')}>{qrLabel('return')}</Button>}
+              {proofUi.qr && <Button size="small" variant="outlined" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('handover')}>{qrLabel('handover')}</Button>}
+              {proofUi.qr && <Button size="small" variant="outlined" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('return')}>{qrLabel('return')}</Button>}
               {qrLink && (
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 340, minWidth: 0 }}>
                   <Typography variant="subtitle2">{qrLabel(qrLink.type === bookcarsTypes.InspectionType.Return ? 'return' : 'handover')}</Typography>
@@ -1386,8 +1386,8 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               )}
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-              <Button disabled={busy || loading || (currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed)} variant="contained" onClick={() => askInspection('handover')}>{strings.HANDOVER}</Button>
-              <Button disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.Active} variant="contained" onClick={() => askInspection('return')}>{strings.RETURN}</Button>
+              <Button disabled={busy || loading || (currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed)} variant={currentLifecycle === bookcarsTypes.ContractLifecycle.Draft || currentLifecycle === bookcarsTypes.ContractLifecycle.Confirmed ? 'contained' : 'outlined'} onClick={() => askInspection('handover')}>{strings.HANDOVER}</Button>
+              <Button disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.Active} variant={currentLifecycle === bookcarsTypes.ContractLifecycle.Active ? 'contained' : 'outlined'} onClick={() => askInspection('return')}>{strings.RETURN}</Button>
             </div>
             {(currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed) && <Typography variant="caption" color="text.secondary">{strings.HANDOVER_DISABLED_REASON}</Typography>}
             {currentLifecycle !== bookcarsTypes.ContractLifecycle.Active && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary" style={{ display: 'block' }}>{strings.RETURN_DISABLED_REASON}</Typography>}
@@ -1552,7 +1552,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
             <details style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.SECTION_DOCUMENTS}</summary>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
-              <Button variant="contained" disabled={busy} onClick={() => openBlob(() => ContractOperationService.fetchPrintContractUrl(bookingId, supplierId))}>{strings.PRINT_CONTRACT}</Button>
+              <Button variant="outlined" disabled={busy} onClick={() => openBlob(() => ContractOperationService.fetchPrintContractUrl(bookingId, supplierId))}>{strings.PRINT_CONTRACT}</Button>
               <HelpIcon text={strings.HELP_PRINT_CONTRACT} />
               <Button variant="outlined" disabled={busy || !snapshotReady} onClick={() => makeSnapshot(false)}>{strings.SNAPSHOT}</Button>
               <HelpIcon text={strings.HELP_SNAPSHOT} />

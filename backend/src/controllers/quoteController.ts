@@ -74,13 +74,13 @@ const nextQuoteNumber = async (supplierId: string | mongoose.Types.ObjectId): Pr
   return `DV-${year}-${String(counter.value).padStart(6, '0')}`
 }
 
-interface TotalsResult { currency: string, subtotal: number, taxAmount: number, taxRate: number | null, total: number }
+interface TotalsResult { currency: string, subtotal: number, taxAmount: number, taxRate: number | null, taxIncluded: boolean, total: number }
 
 const computeTotals = async (
   supplierId: string,
   body: Record<string, unknown>,
   booking?: { financialSnapshot?: { rentalTotal?: number, baseCurrency?: string } | null, price?: number } | null,
-  stored?: { subtotal?: number, days?: number, dailyRate?: number } | null,
+  stored?: { subtotal?: number, days?: number, dailyRate?: number, taxRate?: number | null, taxIncluded?: boolean, total?: number } | null,
 ): Promise<TotalsResult | { error: string }> => {
   const currency = (String(body.currency || booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY)).toUpperCase()
   let exponent: number
@@ -128,16 +128,60 @@ const computeTotals = async (
 
   // PAR-01 rule, same as invoice create: an explicit taxAmount override is
   // respected verbatim (taxRate null); otherwise agency VAT computes it.
+  // Devis TVA incluse/excluse: an explicit taxRate (0-100) wins over the
+  // agency setting; taxIncluded=true means the entered amount (subtotal,
+  // or days x dailyRate, or booking total) is the TTC price and HT/TVA
+  // are derived from it in minor units so HT + TVA = TTC exactly.
   const hasExplicitTax = Object.prototype.hasOwnProperty.call(body, 'taxAmount')
     && body.taxAmount !== undefined && body.taxAmount !== null && body.taxAmount !== ''
-  let taxAmount: number
+  const hasExplicitRate = Object.prototype.hasOwnProperty.call(body, 'taxRate')
+    && body.taxRate !== undefined && body.taxRate !== null && body.taxRate !== ''
+  if (hasExplicitRate && (typeof body.taxRate !== 'number' || !Number.isFinite(body.taxRate) || body.taxRate < 0 || body.taxRate > 100)) {
+    return { error: 'Invalid tax rate' }
+  }
+  if (body.taxIncluded !== undefined && typeof body.taxIncluded !== 'boolean') {
+    return { error: 'Invalid taxIncluded' }
+  }
+  const taxIncluded = body.taxIncluded !== undefined ? body.taxIncluded : !!stored?.taxIncluded
+  // Partial update naming no tax field and no new amount: keep the
+  // stored HT/TVA/TTC verbatim instead of re-deriving HT from HT.
+  const preserveStoredTax = !!stored && !hasExplicitTax && !hasExplicitRate
+    && body.taxIncluded === undefined
+    && (body.subtotal === undefined || body.subtotal === null || body.subtotal === '')
+    && body.days === undefined && body.dailyRate === undefined
+  if (hasExplicitTax && taxIncluded) {
+    return { error: 'Invalid tax: a manual VAT amount cannot be combined with VAT included' }
+  }
+  let taxAmount = NaN
   let taxRate: number | null = null
   if (hasExplicitTax) {
     taxAmount = typeof body.taxAmount === 'number' ? Number(body.taxAmount.toFixed(exponent)) : NaN
   } else {
-    const supplier = await User.findById(supplierId).select('vatEnabled vatRate').lean()
-    if (supplier?.vatEnabled) {
-      taxRate = typeof supplier.vatRate === 'number' && Number.isFinite(supplier.vatRate) ? supplier.vatRate : DEFAULT_VAT_RATE
+    if (preserveStoredTax && stored?.total !== undefined) {
+      taxRate = stored.taxRate ?? null
+      taxAmount = Number((stored.total - subtotal).toFixed(exponent))
+    } else if (hasExplicitRate) {
+      taxRate = body.taxRate as number
+    } else if (stored && stored.taxRate !== undefined && stored.taxRate !== null && body.taxIncluded !== undefined) {
+      taxRate = stored.taxRate
+    } else {
+      const supplier = await User.findById(supplierId).select('vatEnabled vatRate').lean()
+      if (supplier?.vatEnabled) {
+        taxRate = typeof supplier.vatRate === 'number' && Number.isFinite(supplier.vatRate) ? supplier.vatRate : DEFAULT_VAT_RATE
+      }
+    }
+    if (preserveStoredTax && stored?.total !== undefined) {
+      // taxAmount already set verbatim above
+    } else if (taxIncluded) {
+      const rate = taxRate ?? 0
+      const totalMinor = toMinorUnits(subtotal, currency)
+      const htMinor = rate > 0 ? Math.round((totalMinor * 100) / (100 + rate)) : totalMinor
+      taxAmount = (totalMinor - htMinor) / (10 ** exponent)
+      subtotal = htMinor / (10 ** exponent)
+      if (taxRate === null) {
+        taxRate = 0
+      }
+    } else if (taxRate !== null) {
       taxAmount = Number((subtotal * (taxRate / 100)).toFixed(exponent))
     } else {
       taxAmount = 0
@@ -153,7 +197,7 @@ const computeTotals = async (
   if (exceedsMoneyCeiling(total, currency)) {
     return { error: `Quote total exceeds the maximum amount (${MAX_MONEY_AMOUNT_MAD} MAD-equivalent)` }
   }
-  return { currency, subtotal, taxAmount, taxRate, total }
+  return { currency, subtotal, taxAmount, taxRate, taxIncluded: hasExplicitTax ? false : taxIncluded, total }
 }
 
 type ResolveResult<T> = { ok: true, doc: T | null } | { ok: false, trashed?: 'booking' | 'client' | 'car' }
@@ -318,6 +362,7 @@ export const create = async (req: Request, res: Response) => {
       subtotal: totals.subtotal,
       taxAmount: totals.taxAmount,
       taxRate: totals.taxRate,
+      taxIncluded: totals.taxIncluded,
       total: totals.total,
       booking: bookingRes.doc ? bookingRes.doc._id : undefined,
       client: clientRes.doc ? clientRes.doc._id : undefined,
@@ -367,7 +412,7 @@ export const update = async (req: Request, res: Response) => {
       || (body.dailyRate !== undefined && body.dailyRate !== null && body.dailyRate !== '' && (typeof body.dailyRate !== 'number' || !Number.isFinite(body.dailyRate) || body.dailyRate < 0))) {
       res.status(400).send('Invalid quote'); return
     }
-    const totals = await computeTotals(supplierId, body, effectiveBooking as never, { subtotal: quote.subtotal, days: quote.days, dailyRate: quote.dailyRate })
+    const totals = await computeTotals(supplierId, body, effectiveBooking as never, { subtotal: quote.subtotal, days: quote.days, dailyRate: quote.dailyRate, taxRate: quote.taxRate, taxIncluded: quote.taxIncluded, total: quote.total })
     if ('error' in totals) { res.status(400).send(totals.error); return }
 
     if (bookingRes !== undefined) quote.booking = bookingRes.doc ? bookingRes.doc._id : undefined
@@ -385,6 +430,7 @@ export const update = async (req: Request, res: Response) => {
     quote.subtotal = totals.subtotal
     quote.taxAmount = totals.taxAmount
     quote.taxRate = totals.taxRate
+    quote.taxIncluded = totals.taxIncluded
     quote.total = totals.total
     // Full-proc B: only a still-Draft quote may be edited — a quote
     // sent/accepted between load and save must not have its amounts
@@ -396,7 +442,7 @@ export const update = async (req: Request, res: Response) => {
           booking: quote.booking, client: quote.client, clientSnapshot: quote.clientSnapshot,
           car: quote.car, carLabel: quote.carLabel, days: quote.days, dailyRate: quote.dailyRate,
           currency: quote.currency, subtotal: quote.subtotal, taxAmount: quote.taxAmount,
-          taxRate: quote.taxRate, total: quote.total,
+          taxRate: quote.taxRate, taxIncluded: quote.taxIncluded, total: quote.total,
         },
       },
       { new: true },
@@ -595,6 +641,7 @@ export const convert = async (req: Request, res: Response) => {
         { _id: booking._id, supplier: booking.supplier, price: booking.price, financialSnapshot: booking.financialSnapshot, status: booking.status },
         {
           subtotal: quote.subtotal, taxAmount: quote.taxAmount, taxRate: quote.taxRate,
+          taxIncluded: !!quote.taxIncluded,
           currency: quote.currency, sourceQuoteId: quote._id,
         },
       )

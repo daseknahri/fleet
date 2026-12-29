@@ -149,6 +149,7 @@
     "__tests__/gaR6Truth20261229.test.ts",
     "__tests__/bookingPickerSearch20261229.test.ts",
     "__tests__/r26BidiMail20261229.test.ts",
+    "__tests__/gaReaFirstTime20261229.test.ts",
     "dist",
     "node_modules"
   ],

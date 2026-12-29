@@ -12,7 +12,6 @@ import { strings } from '@/lang/bookings'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as filterStrings } from '@/lang/booking-filter'
 import { strings as helpStrings } from '@/lang/help-texts'
-import { strings as trashStrings } from '@/lang/trash'
 import { strings as cancelStrings } from '@/lang/cancel-requests'
 import { strings as amendStrings } from '@/lang/amend-requests'
 import * as helper from '@/utils/helper'
@@ -181,11 +180,6 @@ const Bookings = () => {
               {rowCount !== null && <span className="bookings-head__count">{rowCount}</span>}
             </div>
             <div className="bookings-head__actions">
-              {canManageBookings && (
-                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/trash')}>
-                  {trashStrings.VIEW_TRASH}
-                </Button>
-              )}
               {canManageBookings && (
                 <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/cancel-requests')}>
                   {cancelStrings.TITLE}

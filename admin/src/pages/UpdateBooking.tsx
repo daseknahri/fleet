@@ -1169,7 +1169,7 @@ const UpdateBooking = () => {
               <span className="booking-state-strip__chip">{helpStrings.LOAD_FAILED_RETRY}</span>
             )}
             {!readOnlyInspection && booking.status !== bookcarsTypes.BookingStatus.Cancelled && booking.status !== bookcarsTypes.BookingStatus.Void && (
-              <Button variant="contained" className="btn-primary" size="small" onClick={() => setRecordPaymentOpen(true)}>
+              <Button variant="outlined" size="small" onClick={() => setRecordPaymentOpen(true)}>
                 {feedbackStrings.RECORD_PAYMENT}
               </Button>
             )}
@@ -1288,14 +1288,10 @@ const UpdateBooking = () => {
               <div>
                 <div className="buttons">
 
-                  {canAmend && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
-                      {strings.AMEND_BOOKING}
-                    </Button>
-                  )}
+                  {/* Lane D: Amend lives once, beside the dates it changes. */}
                   {/* R15/19 Dec — Confirm lives once, in the sticky bar. */}
                   {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation} disabled={resendBusy}>
+                    <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleResendConfirmation} disabled={resendBusy}>
                       {strings.RESEND_CONFIRMATION}
                     </Button>
                   )}
@@ -2002,12 +1998,12 @@ const UpdateBooking = () => {
                         {strings.SIGNING_ISSUE}
                       </Button>
                       {signingLink && (
-                        <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleCopySigningLink} disabled={signingBusy}>
+                        <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleCopySigningLink} disabled={signingBusy}>
                           {strings.SIGNING_COPY}
                         </Button>
                       )}
                       {signingLink && (
-                        <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleWhatsAppSigningLink} disabled={signingBusy || !signingWaUrl()} title={!signingWaUrl() ? strings.SIGNING_WA_NO_PHONE : undefined}>
+                        <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleWhatsAppSigningLink} disabled={signingBusy || !signingWaUrl()} title={!signingWaUrl() ? strings.SIGNING_WA_NO_PHONE : undefined}>
                           {strings.SIGNING_WHATSAPP}
                         </Button>
                       )}

@@ -7,7 +7,8 @@ import { SetupStepId } from '@/utils/setupProgress'
 import '@/assets/css/setup.css'
 
 /**
- * Dashboard first-run banner (23 Dec 2026): small, shows x/9, names
+ * Dashboard first-run banner (23 Dec 2026; lane B 29 Dec shows
+ * essential x/3, not x/9): small, names
  * the next step and links to /setup. It stays until all 9 steps are
  * auto-detected done — no dismiss/snooze, because a hidden
  * unfinished setup is how TEST data reaches real customers. Only
@@ -41,8 +42,8 @@ const SetupBanner = () => {
       <div className="setup-banner-text">
         <strong>
           {strings.BANNER_TITLE
-            .replace('{done}', String(progress.doneCount))
-            .replace('{total}', String(progress.total))}
+            .replace('{done}', String(progress.essentialDoneCount))
+            .replace('{total}', String(progress.essentialTotal))}
         </strong>
         <span>
           {progress.readyToReceiveBookings

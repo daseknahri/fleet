@@ -54,6 +54,7 @@ export interface CreateInvoiceOptions {
    * quote's totals verbatim, not a recomputation from the booking). */
   subtotal?: number
   taxRate?: number | null
+  taxIncluded?: boolean
   currency?: string
   /** R16 P3-6 — quote this invoice is converted from (quote
    * conversion only); stamped on the invoice so a convert retry can
@@ -207,6 +208,7 @@ export const createInvoiceForBooking = async (
       // on the record and, later, on the PDF) rather than silently
       // blending into a computed tax.
       taxOverride: hasExplicitTax,
+      taxIncluded: !!options.taxIncluded,
       total: (toMinorUnits(subtotal, currency) + toMinorUnits(taxAmount, currency)) / (10 ** exponent),
     })
     return invoice

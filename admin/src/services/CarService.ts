@@ -232,9 +232,12 @@ export const deleteImage = (id: string): Promise<number> =>
  * @param {Blob} file
  * @returns {Promise<string>} The stored filename.
  */
-export const uploadCarImage = (id: string, file: Blob): Promise<string> => {
+export const uploadCarImage = (id: string, file: Blob, slot?: bookcarsTypes.CarPhotoSlot): Promise<string> => {
   const formData = new FormData()
   formData.append('image', file)
+  if (slot) {
+    formData.append('slot', slot)
+  }
 
   return axiosInstance
     .post(
