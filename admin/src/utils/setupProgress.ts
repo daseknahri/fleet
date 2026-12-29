@@ -9,8 +9,9 @@
  *
  * Done rules (one real, complete example is enough per step):
  *  1 profile    legal name/address/Moroccan phone/real email
- *               (dot in domain)/ICE (15 digits only)/RC/IF/
- *               patente/stamp all present, no TEST/.local values
+ *               (dot in domain)/ICE (15 digits only)/RC/IF/patente
+ *               as plausible fiscal numbers (digit-bearing, not
+ *               placeholder)/stamp image file, no TEST/.local
  *  2 money      real Moroccan WhatsApp + RIB (exactly 24 digits)
  *  3 locations  >=1 non-TEST location
  *  4 cars       >=1 available car: plate, daily price, deposit,
@@ -245,6 +246,28 @@ const realEmail = (v: unknown): boolean => {
   return /^[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(email)
 }
 
+/**
+ * R6 truth (gap-hunt #10 weak ticks): RC/IF/patente used to tick on
+ * any non-TEST text ("abc", "x"). No single official format is
+ * enforced anywhere else in the app, so this stays a plausibility
+ * floor, not an invented format: at least 3 chars, carries a digit,
+ * only number-ish characters (letters allowed for a city suffix,
+ * e.g. "12345 Tanger"), never all-same-digit placeholder.
+ */
+const realFiscalNumber = (v: unknown): boolean => {
+  const value = text(v)
+  if (!realText(value) || value.length < 3) return false
+  if (!/\d/.test(value)) return false
+  if (!/^[\p{L}\d][\p{L}\d\s./-]*$/u.test(value)) return false
+  const digits = value.replace(/\D/g, '')
+  return digits.length >= 3 && !/^(\d)\1+$/.test(digits)
+}
+/** Stamp tick: a real image filename/path, not any non-empty text. */
+const realStamp = (v: unknown): boolean => {
+  const value = text(v)
+  return realText(value) && /\.(png|jpe?g|webp|svg)(\?.*)?$/i.test(value)
+}
+
 const objects = <T, >(rows: T[] | null | undefined): T[] => (
   Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object') : []
 )
@@ -262,10 +285,10 @@ const profileStep = (s: SetupSnapshot): SetupStep => {
     ['PHONE', realPhone(sup.phone)],
     ['EMAIL', realEmail(sup.email)],
     ['ICE', realIce(sup.ice)],
-    ['RC', realText(sup.registreCommerce)],
-    ['IF', realText(sup.identifiantFiscal)],
-    ['PATENTE', realText(sup.patente)],
-    ['STAMP', text(sup.stampFile).length > 0],
+    ['RC', realFiscalNumber(sup.registreCommerce)],
+    ['IF', realFiscalNumber(sup.identifiantFiscal)],
+    ['PATENTE', realFiscalNumber(sup.patente)],
+    ['STAMP', realStamp(sup.stampFile)],
     // A hidden storefront (publiclyListed=false) receives no public
     // bookings however complete the profile is; absent = listed.
     ['STOREFRONT_HIDDEN', sup.publiclyListed !== false],

@@ -94,6 +94,16 @@ const CreateBooking = () => {
   // Owner/Manager (or platform admin) only, reason recorded server-side.
   const [eligibilityConflict, setEligibilityConflict] = useState(false)
   const [eligibilityReason, setEligibilityReason] = useState('')
+  // R6 truth (R3 B6 follow-up): premium caution > 5,000 needs an
+  // Owner/Manager reason in THIS form (backend 409
+  // CAUTION_OVERRIDE_REQUIRED without depositOverride.reason).
+  // Shown proactively when the chosen car's effective caution
+  // exceeds the cap, and revealed by that 409 as a fallback (the
+  // server reprices with priceChangeRate, so the client estimate
+  // can miss). Counter staff see the cap warning instead - never a
+  // silent cap discovered at handover.
+  const [cautionConflict, setCautionConflict] = useState(false)
+  const [cautionReason, setCautionReason] = useState('')
   // R9-61 - reserved periods of the chosen car (GET /api/car/:id/
   // reserved-periods): greyed-out picker days + the list below the
   // pickers. R9-60 - the submit guard below reads the same list.
@@ -392,6 +402,17 @@ const CreateBooking = () => {
     }
     setOverlapWarning(false)
 
+    // R6: premium caution - Owner/Manager must write the reason
+    // before submit; counter submits capped (warned in the form).
+    const effectiveCaution = Number((Number(carObj.deposit || 0) * (1 + (carObj.supplier?.priceChangeRate || 0) / 100)).toFixed(2))
+    if ((effectiveCaution > 5000 || cautionConflict) && canOverlapException
+      && (cautionReason.trim().length < 3 || cautionReason.trim().length > 1000)) {
+      setCautionConflict(true)
+      setSubmitError(strings.PREMIUM_CAUTION_REASON)
+      helper.error(undefined, strings.PREMIUM_CAUTION_REASON)
+      return
+    }
+
     const legProblem = legError(deliveryLeg) || legError(collectionLeg)
     if (legProblem) {
       setSubmitError(legProblem)
@@ -501,6 +522,11 @@ const CreateBooking = () => {
         }
         payload.eligibilityOverride = { reason: eligibilityReason.trim() }
       }
+      // R6: attach the premium-caution reason; the backend
+      // re-checks role + cap and stamps who/when/warning.
+      if ((effectiveCaution > 5000 || cautionConflict) && canOverlapException) {
+        payload.depositOverride = { reason: cautionReason.trim() }
+      }
 
       const _booking = await BookingService.create(payload)
 
@@ -527,7 +553,16 @@ const CreateBooking = () => {
         helper.error(err)
         return
       }
+      // R6: a caution 409 reveals the reason field, never the
+      // overlap exception (it previously fell into that branch).
+      if (httpStatus === 409 && errorCode === 'CAUTION_OVERRIDE_REQUIRED'
+        && canOverlapException && !cautionConflict) {
+        setCautionConflict(true)
+        helper.error(err)
+        return
+      }
       if (httpStatus === 409 && errorCode !== 'ELIGIBILITY_WARNING'
+        && errorCode !== 'CAUTION_OVERRIDE_REQUIRED'
         && canOverlapException && !overlapConflict) {
         setOverlapConflict(true)
         helper.error(err)
@@ -789,6 +824,36 @@ const CreateBooking = () => {
                   : strings.DEPOSIT_ONLY_LINE
                     .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, UserService.getLanguage()))}
               </p>
+            )}
+            {carObj && (Number((Number(carObj.deposit || 0) * (1 + (carObj.supplier?.priceChangeRate || 0) / 100)).toFixed(2)) > 5000 || cautionConflict) && (
+              canOverlapException ? (
+                <div className="overlap-exception" data-testid="premium-caution">
+                  <div className="info">
+                    <InfoIcon />
+                    <span>{strings.PREMIUM_CAUTION_TITLE}</span>
+                  </div>
+                  <p>{strings.PREMIUM_CAUTION_HELP
+                    .replace('{deposit}', bookcarsHelper.formatPrice(Number(carObj.deposit || 0), commonStrings.CURRENCY, UserService.getLanguage()))
+                    .replace('{cap}', bookcarsHelper.formatPrice(5000, commonStrings.CURRENCY, UserService.getLanguage()))}</p>
+                  <FormControl fullWidth margin="dense">
+                    <TextField
+                      label={strings.PREMIUM_CAUTION_REASON}
+                      multiline
+                      minRows={2}
+                      required
+                      value={cautionReason}
+                      onChange={(e) => setCautionReason(e.target.value)}
+                      inputProps={{ maxLength: 1000, 'data-testid': 'premium-caution-reason' }}
+                    />
+                  </FormControl>
+                </div>
+              ) : (
+                <Alert severity="warning" sx={{ mt: 1 }} data-testid="premium-caution-capped">
+                  {strings.PREMIUM_CAUTION_CAPPED
+                    .replace('{deposit}', bookcarsHelper.formatPrice(Number(carObj.deposit || 0), commonStrings.CURRENCY, UserService.getLanguage()))
+                    .replaceAll('{cap}', bookcarsHelper.formatPrice(5000, commonStrings.CURRENCY, UserService.getLanguage()))}
+                </Alert>
+              )
             )}
 
             <h2 className="create-step-title">{strings.STEP_CLIENT}</h2>

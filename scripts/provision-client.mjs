@@ -16,7 +16,9 @@
  *     [--address "1 Rue Exemple, 90000 Tanger, Maroc"] [--city Tanger] \
  *     [--logo /agency2-logo.png] [--banner /agency2-banner.jpg] \
  *     [--maps https://maps.app.goo.gl/...] [--youtube https://...] \
- *     [--facebook https://...] [--tagline-fr "..."] [--tagline-en "..."]
+ *     [--facebook https://...] [--tagline-fr "..."] [--tagline-en "..."] \
+ *     [--empty-fleet-fr "..."] [--empty-fleet-en "..."] \
+ *     [--empty-fleet-ar "..."] [--empty-fleet-es "..."]
  *
  * Storefront identity (VITE_BC_BRAND_*) is written in full: values not
  * supplied here become explicit TODO placeholders and the production
@@ -127,6 +129,15 @@ export const buildProvisionFiles = (args, secrets = {}) => {
   const city = (args.city || '').trim()
   const taglineFr = (args['tagline-fr'] || `Location de voitures${city ? ` \u00e0 ${city}` : ' au Maroc'}`).trim()
   const taglineEn = (args['tagline-en'] || `Car rental${city ? ` in ${city}` : ' in Morocco'}`).trim()
+  // R6 truth: stamp the empty-fleet copy in all four storefront
+  // languages (provision previously stamped none, so ar/es visitors
+  // of a fresh copy got the French fallback until someone noticed).
+  // Defaults mirror brandCore.resolveBrand's city-aware wording;
+  // Arabic needs a native check before it is treated as final.
+  const emptyFleetFr = (args['empty-fleet-fr'] || `Nos v\u00e9hicules arrivent bient\u00f4t${city ? ` \u00e0 ${city}` : ''}. Contactez-nous sur WhatsApp pour conna\u00eetre les disponibilit\u00e9s et les tarifs.`).trim()
+  const emptyFleetEn = (args['empty-fleet-en'] || `Our vehicles are coming soon${city ? ` to ${city}` : ''}. Message us on WhatsApp for availability and rates.`).trim()
+  const emptyFleetAr = (args['empty-fleet-ar'] || `سياراتنا قادمة قريبًا${city ? ` إلى ${city}` : ''}. تواصل معنا عبر WhatsApp لمعرفة التوفر والأسعار.`).trim()
+  const emptyFleetEs = (args['empty-fleet-es'] || `Nuestros vehículos llegan pronto${city ? ` a ${city}` : ''}. Escríbanos por WhatsApp para disponibilidad y tarifas.`).trim()
   const jwtSecret = secrets.jwtSecret || secret()
   const cookieSecret = secrets.cookieSecret || secret()
   const mongoPassword = secrets.mongoPassword || secret()
@@ -175,6 +186,10 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     `VITE_BC_BRAND_LOGO_SRC=${(args.logo || 'TODO-agency-logo').trim()}`,
     `VITE_BC_BRAND_BANNER_SRC=${(args.banner || 'TODO-agency-banner').trim()}`,
     'VITE_BC_BRAND_OG_IMAGE_SRC=',
+    `VITE_BC_BRAND_EMPTY_FLEET_FR=${emptyFleetFr}`,
+    `VITE_BC_BRAND_EMPTY_FLEET_EN=${emptyFleetEn}`,
+    `VITE_BC_BRAND_EMPTY_FLEET_AR=${emptyFleetAr}`,
+    `VITE_BC_BRAND_EMPTY_FLEET_ES=${emptyFleetEs}`,
     '',
     '# --- generated secrets (unique to this client, never reuse) ---',
     `BC_JWT_SECRET=${jwtSecret}`,

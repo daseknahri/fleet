@@ -409,10 +409,13 @@ const BookingList = ({
           // BookingStatus: completed wins, then the deposit-due
           // variant, then the plain status label.
           const depositDue = value === bookcarsTypes.BookingStatus.Paid && !row.depositSettlement && !row.depositDisposition && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed && row.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled && Number(row.financialSnapshot?.depositAmount || 0) > Number(row.depositPaid || 0)
-          // Ruling 21 Dec 2026 — a car can go out with the rent unpaid
-          // (deposit collected): say so on the row, with the amount,
-          // instead of a green-looking deposit pill alone.
-          const rentDue = Number(row.rentOutstanding || 0) > 0.005
+          // R6 truth: the chip shows cashToCollect (rent + approved
+          // charges + deposit still due, shared server receivable),
+          // labelled as cash to collect — the old rent-only figure
+          // understated the row whenever a charge/deposit was owed.
+          // Absent (masked for the role / older payload) = no money
+          // claim, never a weaker fallback number.
+          const cashDue = typeof row.cashToCollect === 'number' && row.cashToCollect > 0.005
             && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
             && row.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled
             && value !== bookcarsTypes.BookingStatus.Cancelled
@@ -423,7 +426,7 @@ const BookingList = ({
           return (
             <div className="booking-status-cell">
               <BookingStatus value={value!} showIcon completed={completed} depositDue={depositDue} />
-              {rentDue && <span className="rent-due-label">{commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', bookcarsHelper.formatPrice(Number(row.rentOutstanding || 0), commonStrings.CURRENCY, _language))}</span>}
+              {cashDue && <span className="rent-due-label">{commonStrings.BOOKING_CASH_TO_COLLECT.replace('{amount}', bookcarsHelper.formatPrice(Number(row.cashToCollect || 0), commonStrings.CURRENCY, _language))}</span>}
               {lifecycleLabel && lifecycleLabel !== statusLabel && <span className="lifecycle-label">{lifecycleLabel}</span>}
             </div>
           )
@@ -762,6 +765,14 @@ const BookingList = ({
               const statusLabel = helper.getBookingStatus(booking.status)
               const lifecycleLabel = getLifecycleLabel(booking.lifecycle)
               const showLifecycleLabel = !!lifecycleLabel && lifecycleLabel !== statusLabel
+              // R6 truth: same cash-to-collect chip as the desktop
+              // cell - the mobile card (the operator's phone) never
+              // showed the money owed at all.
+              const cashDue = typeof booking.cashToCollect === 'number' && booking.cashToCollect > 0.005
+                && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
+                && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled
+                && booking.status !== bookcarsTypes.BookingStatus.Cancelled
+                && booking.status !== bookcarsTypes.BookingStatus.Void
 
               return (
                 <article key={booking._id} className="booking-card">
@@ -799,6 +810,7 @@ const BookingList = ({
                     {booking.returnCollection?.requested && <span>{`${deliveryStrings.COLLECT_FROM} ${booking.returnCollection.address || ''}${booking.returnCollection.phone ? ` (${isolateBidi(String(booking.returnCollection.phone))})` : ''}${Number(booking.returnCollection.fee || 0) > 0 ? ` · ${bookcarsHelper.formatPrice(Number(booking.returnCollection.fee), commonStrings.CURRENCY, _language)}` : ''}`}</span>}
                     {booking.overlapException && <span>{`${strings.OVERLAP_EXCEPTION}: ${booking.overlapException.reason}`}</span>}
                     {booking.onlineSignature?.signedAt && <span>{`${strings.SIGNED_ONLINE}: ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</span>}
+                    {cashDue && <span className="rent-due-label">{commonStrings.BOOKING_CASH_TO_COLLECT.replace('{amount}', bookcarsHelper.formatPrice(Number(booking.cashToCollect || 0), commonStrings.CURRENCY, _language))}</span>}
                   </div>
                   {(booking.cancellation || booking.amendments || booking.collisionDamageWaiver || booking.theftProtection || booking.fullInsurance || booking.additionalDriver) && (
                     <div className="extras">

@@ -146,6 +146,7 @@
     "__tests__/gaAutopilotR1Onboard20261228.test.ts",
     "__tests__/expCreditSolve20261228.test.ts",
     "__tests__/gaAutopilotR2BrandPublish20261228.test.ts",
+    "__tests__/gaR6Truth20261229.test.ts",
     "dist",
     "node_modules"
   ],

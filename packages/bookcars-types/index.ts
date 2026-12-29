@@ -1032,13 +1032,16 @@ export interface Booking {
    * can label 'Rent due — unpaid {amount}' after a handover with
    * the rent unpaid (deposit collected). */
   rentOutstanding?: number
-  /** R5 dashboard truth (29 Dec 2026) — outstandingBalance +
-   * depositDue (shared contractReceivable figures, approved charges
-   * included), attached by getBookings alongside outstandingBalance/
-   * depositDue/depositHeld below. Dashboard chips and queues consume
-   * these server figures, never a client recomputation and never
-   * the weaker rentOutstanding fallback. Absent = unknown/masked,
-   * never zero. */
+  /** R5 dashboard truth (29 Dec 2026) + R6 truth chip — total cash
+   * still to collect on this contract: outstandingBalance (approved
+   * charges included) + depositDue, from the shared
+   * contractReceivable figures attached by getBookings alongside
+   * outstandingBalance/depositDue/depositHeld below. Dashboard chips,
+   * queues and the BookingList cash-to-collect chip consume this
+   * server figure, never a client recomputation and never the weaker
+   * rentOutstanding fallback. Display-only, never stored; absent =
+   * unknown/masked for the role (mechanic), never zero and never a
+   * money claim. */
   cashToCollect?: number
   cancellation?: boolean
   amendments?: boolean

@@ -71,6 +71,12 @@ const CreateCar = () => {
   const [imageSizeError, setImageSizeError] = useState(false)
   const [image, setImage] = useState('')
   const [createdCarId, setCreatedCarId] = useState('')
+  // R6 truth (gap-hunt #10): the 1,500 deposit is a SUGGESTION
+  // prefill, not an owner decision. It stays unconfirmed until the
+  // operator edits the field or explicitly confirms it; submit is
+  // refused while unconfirmed so setup readiness never ticks on a
+  // number nobody chose.
+  const [depositConfirmed, setDepositConfirmed] = useState(false)
   // Initialize react-hook-form
   const {
     control,
@@ -234,6 +240,11 @@ const CreateCar = () => {
   const getPrice = (price: string) => (price && Number(price)) || null
 
   const onSubmit = async (data: FormFields) => {
+    if (!depositConfirmed) {
+      setError('deposit', { type: 'manual', message: strings.DEPOSIT_PREFILL_UNCONFIRMED })
+      setFocus('deposit')
+      return
+    }
     try {
       if (isAdmin && !data.supplier?._id) {
         setError('supplier', { type: 'manual', message: commonStrings.REQUIRED })
@@ -767,11 +778,26 @@ const CreateCar = () => {
                 error={!!errors.deposit}
                 helperText={errors.deposit?.message || `${helpStrings.CAR_C12} ${helpStrings.HELP_DEPOSIT_DEFAULT}`}
                 onChange={() => {
+                  setDepositConfirmed(true)
                   if (errors.deposit) {
                     clearErrors('deposit')
                   }
                 }}
               />
+              {!depositConfirmed && (
+                <Alert
+                  severity="warning"
+                  sx={{ mt: 1 }}
+                  data-testid="deposit-prefill-unconfirmed"
+                  action={(
+                    <Button color="inherit" size="small" onClick={() => { setDepositConfirmed(true); clearErrors('deposit') }}>
+                      {strings.DEPOSIT_CONFIRM}
+                    </Button>
+                  )}
+                >
+                  {strings.DEPOSIT_PREFILL_UNCONFIRMED}
+                </Alert>
+              )}
             </FormControl>
 
             <FormControl fullWidth margin="dense">

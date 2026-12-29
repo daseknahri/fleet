@@ -126,6 +126,8 @@ const Home = () => {
   // box stays hidden until the live fleet proves its wording —
   // never claim unlimited before the data says so.
   const fleetCount = fleetSummary?.totalCars
+  // R6 truth: empty-fleet copy in the visitor's language (ar/es
+  // previously fell through to French).
   const emptyFleetText = language === 'en' ? brand.emptyFleetEn
     : language === 'ar' ? brand.emptyFleetAr
       : language === 'es' ? brand.emptyFleetEs
