@@ -3,6 +3,8 @@ import fontkit from '@pdf-lib/fontkit'
 import { amiriRegularFontBytes } from './arabicFontBase64'
 import { shapeArabicLine, wrapArabicParagraph, wrapLatinParagraph } from './arabicText'
 import { casablancaWallParts } from './casablancaWall'
+import { maskedMoney } from './documentRecap'
+import type { ResolvedPrintSettings } from './printSettings'
 
 /**
  * Printable rental contract (checkpoint copy) — FR + AR, A4.
@@ -16,7 +18,7 @@ export interface PrintContractInput {
   generatedAt: Date | string
   status?: string
   agency: { name?: string, phone?: string, email?: string, address?: string, city?: string, ice?: string, rc?: string, identifiantFiscal?: string, patente?: string }
-  driver: { fullName?: string, phone?: string, email?: string, birthDate?: Date | string, cinNumber?: string, cinExpiry?: Date | string, passportNumber?: string, passportExpiry?: Date | string, licenseNumber?: string, licenseExpiry?: Date | string, address?: string, companyName?: string }
+  driver: { fullName?: string, phone?: string, email?: string, birthDate?: Date | string, cinNumber?: string, cinExpiry?: Date | string, passportNumber?: string, passportExpiry?: Date | string, licenseNumber?: string, licenseExpiry?: Date | string, address?: string, companyName?: string, companyIce?: string }
   additionalDriverName?: string
   car: { name?: string, make?: string, model?: string, year?: number, licensePlate?: string, fuelPolicy?: string, mileageAllowance?: number, odometerKm?: number, insuranceProvider?: string, insurancePolicyNumber?: string, insuranceExpiryDate?: Date | string, technicalInspectionExpiryDate?: Date | string }
   rental: { from: Date | string, to: Date | string, pickupLocation?: string, dropOffLocation?: string, rentalTotal?: number, currency: string, deliveryAddress?: string, collectionAddress?: string, depositAmount?: number, depositMethod?: string, insuranceType?: string, franchiseAmount?: number, franchiseReducedAmount?: number, buybackTaken?: string, liabilityCap?: number, rcOnlyFullLiability?: boolean }
@@ -28,6 +30,9 @@ export interface PrintContractInput {
   qrPng?: Buffer | Uint8Array | null
   qrPayload: string
   terms?: { fr?: string | null, ar?: string | null } | null
+  /** Car-Pro R2 (P1.12): print settings subset - price masking ####,
+   *  footer code, review link, 1/2 copies. Presentation only. */
+  printSettings?: ResolvedPrintSettings
 }
 
 const sanitize = (v: unknown): string => String(v ?? '')
@@ -84,8 +89,11 @@ return
     page.drawText(drawn, { x: xRight - ar.widthOfTextAtSize(visual, size), y: yy, size, font: ar, color })
   }
   const drawAr = (text: string, xRight: number, yy: number, size: number, color = ink) => drawArVisual(shapeArabicLine(text), xRight, yy, size, color)
+  const mask = input.printSettings?.maskPrices === true
+  const price = (v?: number | null, cur = ''): string => (mask ? maskedMoney(v, cur, true) : money(v, cur))
   const footer = () => {
-    page.drawText(sanitize(`Contrat ${input.reference} - page à conserver dans le véhicule / `), { x: M, y: 24, size: 7.5, font, color: grey })
+    const code = input.printSettings?.footerCode ? `  |  ${input.printSettings.footerCode}` : ''
+    page.drawText(sanitize(`Contrat ${input.reference} - page à conserver dans le véhicule${code} / `), { x: M, y: 24, size: 7.5, font, color: grey })
     drawAr('نسخة تُحفظ داخل السيارة', RIGHT, 24, 9, grey)
   }
   // header
@@ -133,6 +141,9 @@ return
   two(['Passeport N°', 'رقم جواز السفر', input.driver.passportNumber], ['Passeport expiration', 'انتهاء الجواز', fmtDay(input.driver.passportExpiry)])
   two(['Permis de conduire N°', 'رقم رخصة السياقة', input.driver.licenseNumber], ['Permis expiration', 'انتهاء الرخصة', fmtDay(input.driver.licenseExpiry)])
   row('Adresse', 'العنوان', input.driver.address)
+  if (input.driver.companyName || input.driver.companyIce) {
+    row('Societe / ICE client', 'الشركة / ICE الزبون', [input.driver.companyName, input.driver.companyIce && `ICE ${input.driver.companyIce}`].filter(Boolean).join('  |  '))
+  }
   if (input.additionalDriverName) {
 row('Conducteur additionnel', 'سائق إضافي', input.additionalDriverName)
 }
@@ -156,19 +167,19 @@ row('Conducteur additionnel', 'سائق إضافي', input.additionalDriverName)
   if (input.rental.collectionAddress) {
     row('Reprise chez le client (adresse + frais inclus)', 'الاسترجاع من الزبون (العنوان + الرسوم)', input.rental.collectionAddress)
   }
-  two(['Prix total location', 'الثمن الإجمالي', money(input.rental.rentalTotal, input.rental.currency)],
-    ['Caution / Dépôt', 'الضمانة', [money(input.rental.depositAmount, input.rental.currency), input.rental.depositMethod].filter(Boolean).join(' - ')])
+  two(['Prix total location', 'الثمن الإجمالي', price(input.rental.rentalTotal, input.rental.currency)],
+    ['Caution / Dépôt', 'الضمانة', [price(input.rental.depositAmount, input.rental.currency), input.rental.depositMethod].filter(Boolean).join(' - ')])
   const insLabel: Record<string, string> = { rcOnly: 'Responsabilité civile (RC) uniquement', cdw: 'CDW (franchise réduite)', tousRisques: 'Tous risques', full: 'Tous risques', zeroFranchise: 'Sans franchise' }
   row('Type d\'assurance', 'نوع التأمين', input.rental.insuranceType ? (insLabel[input.rental.insuranceType] || input.rental.insuranceType) : '')
-  two(['Franchise', 'التحمل', money(input.rental.franchiseAmount, input.rental.currency)],
-    ['Franchise réduite', 'التحمل المخفض', [money(input.rental.franchiseReducedAmount, input.rental.currency), input.rental.buybackTaken && input.rental.buybackTaken !== 'none' ? `rachat: ${input.rental.buybackTaken}` : ''].filter(Boolean).join(' - ')])
+  two(['Franchise', 'التحمل', price(input.rental.franchiseAmount, input.rental.currency)],
+    ['Franchise réduite', 'التحمل المخفض', [price(input.rental.franchiseReducedAmount, input.rental.currency), input.rental.buybackTaken && input.rental.buybackTaken !== 'none' ? `rachat: ${input.rental.buybackTaken}` : ''].filter(Boolean).join(' - ')])
   if (input.rental.rcOnlyFullLiability) {
     need(28)
     page.drawText(sanitize('RC uniquement : en cas de dommage au véhicule loué, le conducteur reste responsable du coût réel des réparations (devis), sauf plafond écrit ci-dessous.'), { x: M + 8, y, size: 8.5, font: bold, color: rgb(0.65, 0.15, 0.1), maxWidth: RIGHT - M - 16 })
     y -= 26
   }
   if (input.rental.liabilityCap != null) {
-row('Plafond responsabilite', 'سقف مسؤولية الزبون', money(input.rental.liabilityCap, input.rental.currency))
+row('Plafond responsabilite', 'سقف مسؤولية الزبون', price(input.rental.liabilityCap, input.rental.currency))
 }
 
   if (input.handover) {
@@ -247,6 +258,11 @@ return null
 page.drawText(sanitize(`Signé le ${fmtDate(input.signedAt)}`), { x: M + boxW + 24, y: sigY - 30, size: 8, font, color: grey })
 }
   y = sigY - 112
+  if (input.printSettings?.reviewLink) {
+    need(24)
+    page.drawText(sanitize(`Avis / Review: ${input.printSettings.reviewLink}`), { x: M, y, size: 8.5, font, color: grey, maxWidth: RIGHT - M })
+    y -= 16
+  }
   const qr = await embed(input.qrPng)
   if (qr) {
  need(86); page.drawImage(qr, { x: M, y: y - 72, width: 72, height: 72 }); page.drawText(sanitize(`Vérification : ${input.qrPayload}`), { x: M + 82, y: y - 30, size: 8, font, color: grey }); y -= 84 
@@ -276,6 +292,10 @@ drawArVisual(l, RIGHT, y, 11)
     }
 }
     footer()
+  }
+  if (input.printSettings?.copies === 2) {
+    const copies = await pdf.copyPages(pdf, pdf.getPageIndices())
+    copies.forEach((copy) => pdf.addPage(copy))
   }
   return Buffer.from(await pdf.save())
 }

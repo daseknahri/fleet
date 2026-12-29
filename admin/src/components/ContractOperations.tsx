@@ -101,6 +101,7 @@ const chargeTypeLabel = (type: bookcarsTypes.ContractChargeType) => {
   if (type === bookcarsTypes.ContractChargeType.ExtraKm) return strings.CHARGE_EXTRA_KM
   if (type === bookcarsTypes.ContractChargeType.Fuel) return strings.CHARGE_FUEL
   if (type === bookcarsTypes.ContractChargeType.Wash) return strings.CHARGE_WASH
+  if (type === bookcarsTypes.ContractChargeType.Fine) return strings.CHARGE_FINE
   return strings.CHARGE_DAMAGE
 }
 

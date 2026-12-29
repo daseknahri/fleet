@@ -477,6 +477,9 @@ export enum ContractChargeType {
   ExtraKm = 'extraKm',
   Fuel = 'fuel',
   Wash = 'wash',
+  /** Car-Pro R2 (P2.1): traffic fine recharged to the renter. Created
+   *  only by the fines workflow, never from the manual charge picker. */
+  Fine = 'fine',
 }
 
 export enum InspectionPhotoSlot {
@@ -1830,6 +1833,8 @@ export interface UpdateSupplierPayload {
   /** GA-Q4-1: per-agency editable contract terms (FR + AR). */
   contractTermsFr?: string
   contractTermsAr?: string
+  /** Car-Pro R2 (P1.12): document print settings. */
+  printSettings?: PrintSettings
 }
 
 export interface CreateCarPayload {
@@ -2020,6 +2025,9 @@ export interface CreateUserPayload {
   companyName?: string
   companyRegistration?: string
   companyContactName?: string
+  /** Car-Pro R2 (P1.6): company client's ICE (15 digits), printed on
+   *  invoices/devis from the issue-time snapshot. Optional. */
+  companyIce?: string
   /** F5b (W2-05): consent. `consentAt` is server-derived (see
    * clientIdentity.consentAtForTransition) and is never accepted from
    * a payload — it is deliberately absent from this interface. */
@@ -2159,6 +2167,8 @@ export interface User {
   /** GA-Q4-1: per-agency editable contract terms (FR + AR). */
   contractTermsFr?: string
   contractTermsAr?: string
+  /** Car-Pro R2 (P1.12): document print settings (supplier records). */
+  printSettings?: PrintSettings
   cinNumber?: string
   cinExpiry?: Date
   passportNumber?: string
@@ -2170,6 +2180,7 @@ export interface User {
   companyName?: string
   companyRegistration?: string
   companyContactName?: string
+  companyIce?: string
   consentGiven?: boolean
   consentAt?: Date | null
   consentScope?: string[]
@@ -2530,6 +2541,15 @@ export interface Invoice {
     fiscalAddress?: string
     city?: string
   }
+  /** Car-Pro R2 (P1.6) - client identity snapshot at issue time: the
+   *  printed client/company/ICE never changes when the client record
+   *  is edited later. Absent on invoices issued before this field. */
+  clientSnapshot?: {
+    name?: string
+    companyName?: string
+    companyIce?: string
+    cinNumber?: string
+  }
   createdAt?: Date
   updatedAt?: Date
 }
@@ -2551,6 +2571,9 @@ export interface QuoteClientSnapshot {
   name?: string
   phone?: string
   cinNumber?: string
+  /** Car-Pro R2 (P1.6): free-entry company client on a devis. */
+  companyName?: string
+  companyIce?: string
 }
 
 export interface Quote {
@@ -2611,6 +2634,75 @@ export interface ConvertQuotePayload {
 export interface ConvertQuoteResult {
   quote: Quote
   invoice: Invoice
+}
+
+/** Car-Pro R2 (P1.12) - document print settings, safe subset. */
+export interface PrintSettings {
+  maskPrices?: boolean
+  copies?: number
+  reviewLink?: string
+  footerCode?: string
+}
+
+/** Car-Pro R2 (P2.1) - traffic fine (contravention) workflow. */
+export enum FineStatus {
+  Recorded = 'recorded',
+  Matched = 'matched',
+  Recharged = 'recharged',
+  Paid = 'paid',
+  Dismissed = 'dismissed',
+}
+
+export interface Fine {
+  _id?: string
+  supplier: string | User
+  car: string | Car
+  plateSnapshot?: string
+  occurredAt: Date
+  amount: number
+  currency: string
+  reference?: string
+  documentRef?: string
+  note?: string
+  status: FineStatus
+  booking?: string | Booking
+  client?: string | User
+  clientSnapshot?: { name?: string, phone?: string, companyName?: string, companyIce?: string }
+  rechargeCharge?: string
+  paymentDeadline?: Date
+  paidAt?: Date
+  dismissedReason?: string
+  /** Computed on read: deadline passed and the fine is still open. */
+  overdue?: boolean
+  alreadyRecorded?: boolean
+  createdAt?: Date
+  updatedAt?: Date
+}
+
+export interface CreateFinePayload {
+  supplier?: string
+  car: string
+  occurredAt: string
+  amount: number
+  currency?: string
+  reference?: string
+  documentRef?: string
+  note?: string
+  paymentDeadline?: string
+  idempotencyKey?: string
+}
+
+export interface FineBookingSuggestion {
+  booking: string
+  reference?: string
+  from: Date
+  to: Date
+  status?: string
+  driverName?: string
+  driverPhone?: string
+  companyName?: string
+  /** True when the fine time falls inside the rental window. */
+  insideWindow: boolean
 }
 
 /** GA-PAR-07 — apporteur (business referrer) record. */

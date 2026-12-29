@@ -46,6 +46,9 @@ export const makeSchema = (existingPhone?: string, existingWhatsappNumber?: stri
   companyName: z.string().max(100).optional(),
   companyRegistration: z.string().max(100).optional(),
   companyContactName: z.string().max(100).optional(),
+  // Car-Pro R2 (P1.6): company ICE - empty or exactly 15 digits
+  // (spaces/hyphens tolerated, same rule as the API).
+  companyIce: z.string().max(20).refine((val) => !val.trim() || /^\d{15}$/.test(val.replace(/[\s-]+/g, '')), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   consentGiven: z.boolean().optional(),
   consentScope: z.array(z.string()).optional(),
   payLater: z.boolean().optional(),

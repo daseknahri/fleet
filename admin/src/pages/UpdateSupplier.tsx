@@ -8,7 +8,9 @@ import {
   Button,
   Paper,
   FormControlLabel,
-  Switch
+  Switch,
+  Select,
+  MenuItem
 } from '@mui/material'
 import { Info as InfoIcon } from '@mui/icons-material'
 import { useForm, useWatch } from 'react-hook-form'
@@ -97,6 +99,10 @@ const UpdateSupplier = () => {
       vatRate: '',
       contractTermsFr: '',
       contractTermsAr: '',
+      printMaskPrices: false,
+      printCopies: '1',
+      printReviewLink: '',
+      printFooterCode: '',
     },
   })
 
@@ -108,6 +114,8 @@ const UpdateSupplier = () => {
   const blacklisted = useWatch({ control, name: 'blacklisted' })
   const publiclyListed = useWatch({ control, name: 'publiclyListed' })
   const vatEnabled = useWatch({ control, name: 'vatEnabled' })
+  const printMaskPrices = useWatch({ control, name: 'printMaskPrices' })
+  const printCopies = useWatch({ control, name: 'printCopies' })
 
   const onBeforeUpload = () => {
     setLoading(true)
@@ -249,6 +257,10 @@ const UpdateSupplier = () => {
 
               setValue('contractTermsFr', _supplier.contractTermsFr || '')
               setValue('contractTermsAr', _supplier.contractTermsAr || '')
+              setValue('printMaskPrices', !!_supplier.printSettings?.maskPrices)
+              setValue('printCopies', String(_supplier.printSettings?.copies === 2 ? 2 : 1))
+              setValue('printReviewLink', _supplier.printSettings?.reviewLink || '')
+              setValue('printFooterCode', _supplier.printSettings?.footerCode || '')
               setStampFile(_supplier.stampFile || '')
 
               if (_supplier.stampFile) {
@@ -333,6 +345,13 @@ const UpdateSupplier = () => {
         // terms works — the backend treats present-empty as "clear".
         contractTermsFr: data.contractTermsFr ?? '',
         contractTermsAr: data.contractTermsAr ?? '',
+        // Car-Pro R2 (P1.12): whole-object print settings.
+        printSettings: {
+          maskPrices: !!data.printMaskPrices,
+          copies: data.printCopies === '2' ? 2 : 1,
+          reviewLink: data.printReviewLink?.trim() || undefined,
+          footerCode: data.printFooterCode?.trim() || undefined,
+        },
       }
 
       const res = await SupplierService.update(payload)
@@ -856,6 +875,58 @@ const UpdateSupplier = () => {
                 />
                 <FormHelperText error={!!errors.contractTermsAr}>
                   {errors.contractTermsAr?.message || ''}
+                </FormHelperText>
+              </FormControl>
+
+              <div className="info">
+                <InfoIcon />
+                <span>{csStrings.PRINT_HEADING}</span>
+              </div>
+
+              <FormControl fullWidth margin="dense">
+                <FormControlLabel
+                  control={(
+                    <Switch
+                      {...register('printMaskPrices')}
+                      checked={!!printMaskPrices}
+                      onChange={(e) => setValue('printMaskPrices', e.target.checked)}
+                      color="primary"
+                    />
+                  )}
+                  label={csStrings.PRINT_MASK}
+                />
+                <FormHelperText>{csStrings.PRINT_MASK_HELP}</FormHelperText>
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <InputLabel htmlFor="us-print-copies">{csStrings.PRINT_COPIES}</InputLabel>
+                <Select
+                  id="us-print-copies"
+                  label={csStrings.PRINT_COPIES}
+                  value={printCopies || '1'}
+                  onChange={(e) => setValue('printCopies', e.target.value)}
+                  variant="standard"
+                  fullWidth
+                >
+                  <MenuItem value="1">1</MenuItem>
+                  <MenuItem value="2">2</MenuItem>
+                </Select>
+                <FormHelperText>{csStrings.PRINT_COPIES_HELP}</FormHelperText>
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <InputLabel htmlFor="us-print-review">{csStrings.PRINT_REVIEW_LINK}</InputLabel>
+                <Input id="us-print-review" {...register('printReviewLink')} type="url" autoComplete="off" error={!!errors.printReviewLink} />
+                <FormHelperText error={!!errors.printReviewLink}>
+                  {errors.printReviewLink?.message || csStrings.PRINT_REVIEW_LINK_HELP}
+                </FormHelperText>
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <InputLabel htmlFor="us-print-footer">{csStrings.PRINT_FOOTER_CODE}</InputLabel>
+                <Input id="us-print-footer" {...register('printFooterCode')} type="text" autoComplete="off" error={!!errors.printFooterCode} />
+                <FormHelperText error={!!errors.printFooterCode}>
+                  {errors.printFooterCode?.message || csStrings.PRINT_FOOTER_CODE_HELP}
                 </FormHelperText>
               </FormControl>
 

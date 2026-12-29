@@ -96,6 +96,7 @@ const UpdateUser = () => {
       companyName: '',
       companyRegistration: '',
       companyContactName: '',
+      companyIce: '',
       consentGiven: false,
       consentScope: [],
     },
@@ -229,6 +230,7 @@ const UpdateUser = () => {
               setValue('companyName', _user.companyName || '')
               setValue('companyRegistration', _user.companyRegistration || '')
               setValue('companyContactName', _user.companyContactName || '')
+              setValue('companyIce', _user.companyIce || '')
               setValue('consentGiven', !!_user.consentGiven)
               setValue('consentScope', _user.consentScope || [])
               setVisible(true)
@@ -335,6 +337,7 @@ const UpdateUser = () => {
         payload.companyName = data.companyName || undefined
         payload.companyRegistration = data.companyRegistration || undefined
         payload.companyContactName = data.companyContactName || undefined
+        payload.companyIce = data.companyIce?.replace(/[\s-]+/g, '') || undefined
         payload.consentGiven = data.consentGiven
         payload.consentScope = data.consentGiven ? (data.consentScope || []) : []
       }
@@ -547,6 +550,14 @@ const UpdateUser = () => {
                       <FormControl fullWidth margin="dense">
                         <InputLabel>{commonStrings.COMPANY_CONTACT_NAME}</InputLabel>
                         <Input {...register('companyContactName')} type="text" autoComplete="off" />
+                      </FormControl>
+
+                      <FormControl fullWidth margin="dense">
+                        <InputLabel>{cuStrings.COMPANY_ICE}</InputLabel>
+                        <Input {...register('companyIce')} type="text" autoComplete="off" inputMode="numeric" error={!!errors.companyIce} />
+                        <FormHelperText error={!!errors.companyIce}>
+                          {errors.companyIce?.message || cuStrings.COMPANY_ICE_HELP}
+                        </FormHelperText>
                       </FormControl>
                     </>
                   )}

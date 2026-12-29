@@ -41,7 +41,12 @@ export const makeSchema = (existingPhone?: string, existingWhatsappNumber?: stri
     vatEnabled: z.boolean().optional(),
     vatRate: z.string().refine((val) => !val || (/^\d+(\.\d+)?$/.test(val) && Number(val) >= 0 && Number(val) <= 100), { message: commonStrings.FIELD_NOT_VALID }).optional(),
     contractTermsFr: z.string().max(20000, { message: commonStrings.FIELD_NOT_VALID }).optional(),
-    contractTermsAr: z.string().max(20000, { message: commonStrings.FIELD_NOT_VALID }).optional()
+    contractTermsAr: z.string().max(20000, { message: commonStrings.FIELD_NOT_VALID }).optional(),
+    // Car-Pro R2 (P1.12): print settings subset.
+    printMaskPrices: z.boolean().optional(),
+    printCopies: z.string().refine((val) => !val || val === '1' || val === '2', { message: commonStrings.FIELD_NOT_VALID }).optional(),
+    printReviewLink: z.string().max(500, { message: commonStrings.FIELD_NOT_VALID }).refine((val) => !val.trim() || /^https?:\/\/\S+$/.test(val.trim()), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+    printFooterCode: z.string().max(40, { message: commonStrings.FIELD_NOT_VALID }).optional()
 })
 
 export const schema = makeSchema()

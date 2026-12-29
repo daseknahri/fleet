@@ -19,6 +19,8 @@ import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthori
 import { approvalRequiredFor, consumeApproval, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { exceedsMoneyCeiling, MAX_MONEY_AMOUNT_MAD } from '../utils/moneyCeiling'
+import { resolvePrintSettings } from '../utils/printSettings'
+import { normalizeCompanyIce } from '../utils/clientIdentity'
 
 /**
  * GA-PAR-05 — Quotes (devis) controller (Option B: separate Quote model).
@@ -52,8 +54,8 @@ const scope = (req: Request): Record<string, unknown> => {
 }
 
 const populate = [
-  { path: 'booking', populate: [{ path: 'driver', select: 'fullName email phone' }, { path: 'car', select: 'name licensePlate' }] },
-  { path: 'client', select: 'fullName email phone cinNumber' },
+  { path: 'booking', populate: [{ path: 'driver', select: 'fullName email phone companyName companyIce' }, { path: 'car', select: 'name licensePlate' }] },
+  { path: 'client', select: 'fullName email phone cinNumber companyName companyIce' },
   { path: 'car', select: 'name licensePlate' },
   { path: 'convertedInvoice', select: 'number status subtotal taxAmount taxRate total currency' },
   { path: 'supplier', select: 'fullName' },
@@ -206,7 +208,7 @@ const resolveCar = async (supplierId: string, carId: unknown): Promise<ResolveRe
 const cleanSnapshot = (body: Record<string, unknown>) => {
   const snap = (body.clientSnapshot || {}) as Record<string, unknown>
   const clean: Record<string, string> = {}
-  for (const key of ['name', 'phone', 'cinNumber'] as const) {
+  for (const key of ['name', 'phone', 'cinNumber', 'companyName'] as const) {
     if (typeof snap[key] === 'string' && (snap[key] as string).trim()) {
       clean[key] = (snap[key] as string).trim()
     } else if (typeof body[`client${key[0].toUpperCase()}${key.slice(1)}`] === 'string') {
@@ -216,6 +218,12 @@ const cleanSnapshot = (body: Record<string, unknown>) => {
   if (typeof body.clientName === 'string' && body.clientName.trim()) clean.name = body.clientName.trim()
   if (typeof body.clientPhone === 'string' && body.clientPhone.trim()) clean.phone = body.clientPhone.trim()
   if (typeof body.clientCinNumber === 'string' && body.clientCinNumber.trim()) clean.cinNumber = body.clientCinNumber.trim()
+  if (typeof body.clientCompanyName === 'string' && body.clientCompanyName.trim()) clean.companyName = body.clientCompanyName.trim()
+  // P1.6: free-entry company ICE, validated by invalidQuoteText first.
+  const rawIce = typeof snap.companyIce === 'string' ? snap.companyIce
+    : typeof body.clientCompanyIce === 'string' ? body.clientCompanyIce : ''
+  const ice = normalizeCompanyIce(rawIce)
+  if (ice) clean.companyIce = ice
   return Object.keys(clean).length ? clean : undefined
 }
 
@@ -227,9 +235,13 @@ const invalidQuoteText = (body: Record<string, unknown>): boolean => {
   const snap = (body.clientSnapshot && typeof body.clientSnapshot === 'object' && !Array.isArray(body.clientSnapshot)
     ? body.clientSnapshot : {}) as Record<string, unknown>
   const over = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > max
+  const rawIce = typeof snap.companyIce === 'string' ? snap.companyIce
+    : typeof body.clientCompanyIce === 'string' ? body.clientCompanyIce : ''
   return over(snap.name, 200) || over(body.clientName, 200)
     || over(snap.phone, 50) || over(body.clientPhone, 50)
     || over(snap.cinNumber, 50) || over(body.clientCinNumber, 50)
+    || over(snap.companyName, 100) || over(body.clientCompanyName, 100)
+    || normalizeCompanyIce(rawIce) === null
     || over(body.carLabel, 200)
 }
 
@@ -626,20 +638,20 @@ export const getQuotePdf = async (req: Request, res: Response) => {
     await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     const [supplier, booking, client, car] = await Promise.all([
       User.findById(quote.supplier)
-        .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city')
+        .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings')
         .lean(),
       quote.booking
         ? Booking.findById(quote.booking).populate([
-          { path: 'driver', select: 'fullName email phone cinNumber' },
+          { path: 'driver', select: 'fullName email phone cinNumber companyName companyIce' },
           { path: 'car', select: 'name licensePlate' },
         ]).lean()
         : Promise.resolve(null),
-      quote.client ? User.findById(quote.client).select('fullName phone cinNumber').lean() : Promise.resolve(null),
+      quote.client ? User.findById(quote.client).select('fullName phone cinNumber companyName companyIce').lean() : Promise.resolve(null),
       quote.car ? Car.findById(quote.car).select('name licensePlate').lean() : Promise.resolve(null),
     ])
     const bookingForPdf = booking || (car || client || quote.carLabel || quote.clientSnapshot
       ? {
-        driver: client ? { fullName: client.fullName, phone: client.phone, cinNumber: client.cinNumber } : undefined,
+        driver: client ? { fullName: client.fullName, phone: client.phone, cinNumber: client.cinNumber, companyName: client.companyName, companyIce: client.companyIce } : undefined,
         car: car ? { name: car.name, licensePlate: car.licensePlate } : undefined,
       }
       : null)
@@ -661,6 +673,11 @@ export const getQuotePdf = async (req: Request, res: Response) => {
       clientName: !booking && !client ? quote.clientSnapshot?.name : undefined,
       clientPhone: !booking && !client ? quote.clientSnapshot?.phone : undefined,
       clientCin: !booking && !client ? quote.clientSnapshot?.cinNumber : undefined,
+      clientCompanyName: quote.clientSnapshot?.companyName,
+      clientCompanyIce: quote.clientSnapshot?.companyIce,
+      days: quote.days,
+      dailyRate: quote.dailyRate,
+      printSettings: resolvePrintSettings((supplier as { printSettings?: never } | null)?.printSettings),
       carLabel: !booking && !car ? quote.carLabel : undefined,
     })
     res.type('application/pdf')

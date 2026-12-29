@@ -1160,6 +1160,8 @@ export interface User extends Document {
    *  the contract snapshot PDF. Empty/absent = no terms yet. */
   contractTermsFr?: string
   contractTermsAr?: string
+  /** Car-Pro R2 (P1.12): document print settings (supplier records). */
+  printSettings?: bookcarsTypes.PrintSettings
   cinNumber?: string
   cinExpiry?: Date
   passportNumber?: string
@@ -1171,6 +1173,7 @@ export interface User extends Document {
   companyName?: string
   companyRegistration?: string
   companyContactName?: string
+  companyIce?: string
   consentGiven?: boolean
   consentAt?: Date | null
   consentScope?: string[]
@@ -1236,6 +1239,7 @@ export interface UserInfo {
   companyName?: string
   companyRegistration?: string
   companyContactName?: string
+  companyIce?: string
   consentGiven?: boolean
   consentAt?: Date | null
   consentScope?: string[]
@@ -1929,6 +1933,13 @@ export interface Invoice extends Document {
     fiscalAddress?: string
     city?: string
   }
+  // Car-Pro R2 (P1.6) - client identity snapshot at issue time.
+  clientSnapshot?: {
+    name?: string
+    companyName?: string
+    companyIce?: string
+    cinNumber?: string
+  }
 }
 
 /** Quote document (GA-PAR-05, Option B — separate model). */
@@ -1947,6 +1958,8 @@ export interface Quote extends Document {
     name?: string
     phone?: string
     cinNumber?: string
+    companyName?: string
+    companyIce?: string
   }
   car?: Types.ObjectId
   carLabel?: string
@@ -1957,6 +1970,31 @@ export interface Quote extends Document {
   issuedBy?: Types.ObjectId
   createdAt?: Date
   updatedAt?: Date
+}
+
+/** Fine document (Car-Pro R2 P2.1 — contravention workflow). */
+export interface Fine extends Document {
+  supplier: Types.ObjectId
+  car: Types.ObjectId
+  plateSnapshot?: string
+  occurredAt: Date
+  amount: number
+  currency: string
+  reference?: string
+  documentRef?: string
+  note?: string
+  status: bookcarsTypes.FineStatus
+  booking?: Types.ObjectId
+  client?: Types.ObjectId
+  clientSnapshot?: { name?: string, phone?: string, companyName?: string, companyIce?: string }
+  rechargeCharge?: Types.ObjectId
+  paymentDeadline?: Date
+  paidAt?: Date
+  dismissedReason?: string
+  idempotencyKey?: string
+  createdBy?: Types.ObjectId
+  rechargedBy?: Types.ObjectId
+  rechargedAt?: Date
 }
 
 /** Cash session document. */

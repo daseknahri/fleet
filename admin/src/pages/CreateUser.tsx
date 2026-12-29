@@ -98,6 +98,7 @@ const CreateUser = () => {
       companyName: '',
       companyRegistration: '',
       companyContactName: '',
+      companyIce: '',
       consentGiven: false,
       consentScope: [],
     },
@@ -240,6 +241,7 @@ const CreateUser = () => {
         payload.companyName = data.companyName || undefined
         payload.companyRegistration = data.companyRegistration || undefined
         payload.companyContactName = data.companyContactName || undefined
+        payload.companyIce = data.companyIce?.replace(/[\s-]+/g, '') || undefined
         payload.consentGiven = data.consentGiven
         payload.consentScope = data.consentGiven ? (data.consentScope || []) : []
       }
@@ -488,6 +490,14 @@ const CreateUser = () => {
                       <FormControl fullWidth margin="dense">
                         <InputLabel>{commonStrings.COMPANY_CONTACT_NAME}</InputLabel>
                         <Input {...register('companyContactName')} type="text" autoComplete="off" />
+                      </FormControl>
+
+                      <FormControl fullWidth margin="dense">
+                        <InputLabel>{strings.COMPANY_ICE}</InputLabel>
+                        <Input {...register('companyIce')} type="text" autoComplete="off" inputMode="numeric" error={!!errors.companyIce} />
+                        <FormHelperText error={!!errors.companyIce}>
+                          {errors.companyIce?.message || strings.COMPANY_ICE_HELP}
+                        </FormHelperText>
                       </FormControl>
                     </>
                   )}

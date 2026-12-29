@@ -33,6 +33,7 @@ import { invoiceWhatsAppUrl } from '@/utils/whatsapp'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { strings as blStrings } from '@/lang/booking-list'
 import SupplierSelectList from '@/components/SupplierSelectList'
+import FinesPanel from '@/components/FinesPanel'
 
 import '@/assets/css/invoices.css'
 
@@ -205,8 +206,9 @@ const Invoices = () => {
   const [unlinkTarget, setUnlinkTarget] = useState<{ invoice: Invoice, payment: string } | null>(null)
   const [unlinkReason, setUnlinkReason] = useState('')
   // GA-PAR-05: Quotes tab (same page, no new route)
-  const tab: 'invoices' | 'quotes' = searchParams.get('tab') === 'quotes' ? 'quotes' : 'invoices'
-  const setTab = (value: 'invoices' | 'quotes') => updateParams({ tab: value === 'invoices' ? null : value })
+  const tab: 'invoices' | 'quotes' | 'fines' = searchParams.get('tab') === 'quotes' ? 'quotes'
+    : searchParams.get('tab') === 'fines' ? 'fines' : 'invoices'
+  const setTab = (value: 'invoices' | 'quotes' | 'fines') => updateParams({ tab: value === 'invoices' ? null : value })
   const [quotes, setQuotes] = useState<Quote[]>([])
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
   const [drivers, setDrivers] = useState<bookcarsTypes.User[]>([])
@@ -219,6 +221,8 @@ const Invoices = () => {
   const [qClientName, setQClientName] = useState('')
   const [qClientPhone, setQClientPhone] = useState('')
   const [qClientCin, setQClientCin] = useState('')
+  const [qClientCompany, setQClientCompany] = useState('')
+  const [qClientIce, setQClientIce] = useState('')
   const [qCarMode, setQCarMode] = useState<'registered' | 'free'>('free')
   const [qCarId, setQCarId] = useState('')
   const [qCarLabel, setQCarLabel] = useState('')
@@ -459,7 +463,7 @@ const Invoices = () => {
 
   const openQuoteCreate = () => {
     setQuoteEditId(null)
-    setQClientMode('free'); setQClientId(''); setQClientName(''); setQClientPhone(''); setQClientCin('')
+    setQClientMode('free'); setQClientId(''); setQClientName(''); setQClientPhone(''); setQClientCin(''); setQClientCompany(''); setQClientIce('')
     setQCarMode('free'); setQCarId(''); setQCarLabel('')
     setQBookingId(''); setQDays(''); setQDailyRate(''); setQSubtotal(''); setQTaxAmount('')
     setQSupplier(undefined)
@@ -474,6 +478,7 @@ const Invoices = () => {
     } else {
       setQClientMode('free'); setQClientId('')
       setQClientName(quote.clientSnapshot?.name || ''); setQClientPhone(quote.clientSnapshot?.phone || ''); setQClientCin(quote.clientSnapshot?.cinNumber || '')
+      setQClientCompany(quote.clientSnapshot?.companyName || ''); setQClientIce(quote.clientSnapshot?.companyIce || '')
     }
     if (quote.car) {
       setQCarMode('registered')
@@ -492,7 +497,7 @@ const Invoices = () => {
   const quotePayload = (): bookcarsTypes.CreateQuotePayload => ({
     supplier: isAdmin && !quoteEditId ? qSupplier?._id : undefined,
     client: qClientMode === 'registered' && qClientId ? qClientId : undefined,
-    clientSnapshot: qClientMode === 'free' ? { name: qClientName.trim() || undefined, phone: qClientPhone.trim() || undefined, cinNumber: qClientCin.trim() || undefined } : undefined,
+    clientSnapshot: qClientMode === 'free' ? { name: qClientName.trim() || undefined, phone: qClientPhone.trim() || undefined, cinNumber: qClientCin.trim() || undefined, companyName: qClientCompany.trim() || undefined, companyIce: qClientIce.replace(/[\s-]+/g, '') || undefined } : undefined,
     car: qCarMode === 'registered' && qCarId ? qCarId : undefined,
     carLabel: qCarMode === 'free' && qCarLabel.trim() ? qCarLabel.trim() : undefined,
     booking: qBookingId || undefined,
@@ -509,7 +514,8 @@ const Invoices = () => {
     if (!quoteNumbersValid({ days: qDays, dailyRate: qDailyRate, subtotal: qSubtotal, taxAmount: qTaxAmount })
       || (qClientMode === 'registered' && !qClientId)
       || (qCarMode === 'registered' && !qCarId)
-      || (qClientMode === 'free' && qClientPhone.trim() !== '' && !isPlausiblePhone(qClientPhone))) {
+      || (qClientMode === 'free' && qClientPhone.trim() !== '' && !isPlausiblePhone(qClientPhone))
+      || (qClientMode === 'free' && qClientIce.trim() !== '' && !/^\d{15}$/.test(qClientIce.replace(/[\s-]+/g, '')))) {
       setActionError(commonStrings.FIELD_NOT_VALID)
       helper.error(undefined, commonStrings.FIELD_NOT_VALID)
       return
@@ -570,6 +576,7 @@ const Invoices = () => {
           <Tabs className="agency-invoices__tabs" value={tab} onChange={(_, value) => setTab(value)}>
             <Tab value="invoices" label={strings.TAB_INVOICES} />
             <Tab value="quotes" label={strings.TAB_QUOTES} />
+            <Tab value="fines" label={strings.TAB_FINES} />
           </Tabs>
 
           {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(currentUser || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.ERROR}</Alert>}
@@ -818,9 +825,13 @@ const Invoices = () => {
             )}
           </>)}
 
-          <Dialog open={quoteDialogOpen} onClose={() => setQuoteDialogOpen(false)} fullWidth maxWidth="sm">
+          {tab === 'fines' && <FinesPanel cars={cars} canManage={canManage} />}
+
+          <Dialog open={quoteDialogOpen} onClose={() => setQuoteDialogOpen(false)} fullWidth maxWidth="md">
             <DialogTitle>{quoteEditId ? strings.Q_EDIT_TITLE : strings.Q_CREATE_TITLE}</DialogTitle>
-            <DialogContent className="agency-invoices__form">
+            <DialogContent>
+              <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+              <Box className="agency-invoices__form" sx={{ flex: '1 1 320px', minWidth: 0 }}>
               {isAdmin && !quoteEditId && (
                 <FormControl fullWidth margin="dense">
                   <SupplierSelectList label={blStrings.SUPPLIER} required variant="standard" onChange={(values) => { setQSupplier(values.length > 0 ? values[0] as bookcarsTypes.Option : undefined); setQBookingId(''); setQCarId('') }} />
@@ -847,6 +858,8 @@ const Invoices = () => {
                   <TextField fullWidth size="small" label={strings.Q_CLIENT_NAME} value={qClientName} onChange={(e) => setQClientName(e.target.value)} />
                   <TextField fullWidth size="small" label={strings.Q_CLIENT_PHONE} value={qClientPhone} onChange={(e) => setQClientPhone(e.target.value)} />
                   <TextField fullWidth size="small" label={strings.Q_CLIENT_CIN} value={qClientCin} onChange={(e) => setQClientCin(e.target.value)} />
+                  <TextField fullWidth size="small" label={strings.Q_CLIENT_COMPANY} value={qClientCompany} onChange={(e) => setQClientCompany(e.target.value)} />
+                  <TextField fullWidth size="small" label={strings.Q_CLIENT_ICE} value={qClientIce} onChange={(e) => setQClientIce(e.target.value)} inputProps={{ inputMode: 'numeric' }} />
                 </>
               )}
               <FormControl fullWidth size="small">
@@ -882,6 +895,43 @@ const Invoices = () => {
               <Typography variant="body2">{strings.Q_DAYS_RATE_HINT}</Typography>
               <TextField fullWidth size="small" type="number" label={strings.Q_SUBTOTAL_FIELD} value={qSubtotal} onChange={(e) => setQSubtotal(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <TextField fullWidth size="small" type="number" label={strings.Q_TAX_FIELD} value={qTaxAmount} onChange={(e) => setQTaxAmount(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
+              </Box>
+              {/* Car-Pro R2 (P1.13): devis side recap. HT is the base;
+                  TVA blank means the agency VAT setting applies on
+                  save, so TTC is only shown once TVA is known. */}
+              <Box
+                aria-label={strings.Q_RECAP}
+                sx={{
+                  flex: '0 1 240px', minWidth: 200, position: 'sticky', top: 0,
+                  border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2,
+                }}
+              >
+                <Typography variant="subtitle2" sx={{ mb: 1 }}>{strings.Q_RECAP}</Typography>
+                {(() => {
+                  const days = Number(qDays); const rate = Number(qDailyRate)
+                  const ht = qSubtotal.trim() !== '' ? Number(qSubtotal)
+                    : (Number.isFinite(days) && Number.isFinite(rate) && qDays.trim() !== '' && qDailyRate.trim() !== '' ? days * rate : NaN)
+                  const tvaKnown = qTaxAmount.trim() !== ''
+                  const tva = tvaKnown ? Number(qTaxAmount) : NaN
+                  const row = (label: string, value: string, strong = false) => (
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, py: 0.5 }}>
+                      <Typography variant="body2" sx={{ fontWeight: strong ? 700 : 400 }}>{label}</Typography>
+                      <Typography variant="body2" sx={{ fontWeight: strong ? 700 : 400, direction: 'ltr' }}>{value}</Typography>
+                    </Box>
+                  )
+                  return (
+                    <>
+                      {row(strings.Q_RECAP_HT, Number.isFinite(ht) ? formatAmount(ht) : '—')}
+                      {row(strings.Q_RECAP_TVA, tvaKnown && Number.isFinite(tva) ? formatAmount(tva) : '—')}
+                      {row(strings.Q_RECAP_TTC, Number.isFinite(ht) && tvaKnown && Number.isFinite(tva) ? formatAmount(ht + tva) : '—', true)}
+                      <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>
+                        {!tvaKnown ? strings.Q_TVA_AGENCY : (tva > 0 ? strings.Q_TVA_ADDED : strings.Q_TVA_NONE)}
+                      </Typography>
+                    </>
+                  )
+                })()}
+              </Box>
+              </Box>
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setQuoteDialogOpen(false)}>{strings.CANCEL}</Button>

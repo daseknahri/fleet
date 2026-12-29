@@ -33,6 +33,7 @@ export interface ClientIdentityFields {
   companyName?: string
   companyRegistration?: string
   companyContactName?: string
+  companyIce?: string
   consentGiven?: boolean
   consentScope?: string[]
 }
@@ -48,6 +49,19 @@ export const CLIENT_IDENTITY_STRING_LIMITS: Record<string, number> = {
   companyName: 100,
   companyRegistration: 100,
   companyContactName: 100,
+  companyIce: 20,
+}
+
+/** Car-Pro R2 (P1.6): a Moroccan ICE is exactly 15 digits. Spaces and
+ *  hyphens typed by the operator are stripped; anything else present
+ *  is refused plainly instead of printing a wrong fiscal identifier.
+ *  Empty stays empty (leave blank rather than invent a number). */
+export const normalizeCompanyIce = (value: string): string | null => {
+  const digits = value.replace(/[\s-]+/g, '')
+  if (digits === '') {
+    return ''
+  }
+  return /^\d{15}$/.test(digits) ? digits : null
 }
 
 export const CLIENT_IDENTITY_DATE_KEYS = ['cinExpiry', 'passportExpiry', 'licenseExpiry'] as const
@@ -122,7 +136,12 @@ export const normalizeClientIdentityFields = (
     // Company/contact names keep their typed form.
     const trimmed = ['cinNumber', 'passportNumber', 'licenseNumber'].includes(key)
       ? normalizeIdentityNumber(raw || '')
-      : (raw || '').trim()
+      : key === 'companyIce'
+        ? normalizeCompanyIce(raw || '')
+        : (raw || '').trim()
+    if (trimmed === null) {
+      return { ok: false, error: 'Invalid client identity field: companyIce must be the 15-digit ICE', field: 'companyIce' }
+    }
     if (trimmed.length > CLIENT_IDENTITY_STRING_LIMITS[key]) {
       return { ok: false, error: `Client identity field too long: ${key}`, field: key }
     }

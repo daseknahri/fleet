@@ -22,6 +22,7 @@ import ContractCharge from '../models/ContractCharge'
 import { buildInvoiceLines } from '../utils/invoiceLines'
 import { formatInvoiceNumber, unnumberedInvoiceFilter } from '../utils/invoiceNumber'
 import { invoicePdfTrashedNotice, invoiceReceivedTruth } from '../utils/moneyTruth'
+import { resolvePrintSettings } from '../utils/printSettings'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -277,7 +278,7 @@ export const issue = async (req: Request, res: Response) => {
     // issued — restore the booking first. (Void stays allowed: it is
     // fiscal close-out, not contract advancement — except for a Void
     // booking that never carried a payment, R8-41 below.)
-    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId price from to financialSnapshot depositSettlement').lean()
+    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId price from to financialSnapshot depositSettlement driver').lean()
     if (invoiceBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
@@ -420,6 +421,19 @@ export const issue = async (req: Request, res: Response) => {
       fiscalAddress: fiscalSupplier.fiscalAddress || undefined,
       city: fiscalSupplier.city || undefined,
     } : undefined
+    // Car-Pro R2 (P1.6) - snapshot the client identity at issue time,
+    // frozen with the fiscal identity in the same atomic claim: a
+    // later client edit (company name / ICE) must not rewrite the
+    // issued invoice. Absent values stay absent.
+    const issueDriver = invoiceBooking?.driver
+      ? await User.findById(invoiceBooking.driver).select('fullName companyName companyIce cinNumber').lean()
+      : null
+    const clientSnapshot = issueDriver ? {
+      name: issueDriver.fullName || undefined,
+      companyName: issueDriver.companyName || undefined,
+      companyIce: issueDriver.companyIce || undefined,
+      cinNumber: issueDriver.cinNumber || undefined,
+    } : undefined
     const year = new Date().getFullYear()
     const issuedAt = new Date()
     const issuedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
@@ -427,7 +441,7 @@ export const issue = async (req: Request, res: Response) => {
     try {
       const claimed = await Invoice.findOneAndUpdate(
         { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Draft },
-        { $set: { status: bookcarsTypes.InvoiceStatus.Issued, issuedAt, ...(issuedBy ? { issuedBy } : {}), ...(fiscalIdentity ? { fiscalIdentity } : {}) } },
+        { $set: { status: bookcarsTypes.InvoiceStatus.Issued, issuedAt, ...(issuedBy ? { issuedBy } : {}), ...(fiscalIdentity ? { fiscalIdentity } : {}), ...(clientSnapshot ? { clientSnapshot } : {}) } },
         { new: true },
       )
       if (!claimed) {
@@ -455,6 +469,7 @@ export const issue = async (req: Request, res: Response) => {
       invoice.issuedAt = numbered.issuedAt
       invoice.issuedBy = numbered.issuedBy
       invoice.fiscalIdentity = numbered.fiscalIdentity
+      invoice.clientSnapshot = numbered.clientSnapshot
     } catch (claimErr) {
       // Best-effort rollback: the invoice goes back to Draft and a
       // consumed counter value is returned, so a failed issue leaves
@@ -472,7 +487,7 @@ export const issue = async (req: Request, res: Response) => {
         }
         await Invoice.findOneAndUpdate(
           { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, ...unnumberedInvoiceFilter },
-          { $set: { status: bookcarsTypes.InvoiceStatus.Draft }, $unset: { issuedAt: '', issuedBy: '', fiscalIdentity: '' } },
+          { $set: { status: bookcarsTypes.InvoiceStatus.Draft }, $unset: { issuedAt: '', issuedBy: '', fiscalIdentity: '', clientSnapshot: '' } },
         )
       } catch (rollbackErr) {
         logger.error('[invoice.issue] Failed to roll back a failed issue', rollbackErr)
@@ -509,11 +524,11 @@ export const issue = async (req: Request, res: Response) => {
     try {
       const [emailSupplier, emailBooking] = await Promise.all([
         User.findById(fresh.supplier)
-          .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city')
+          .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings')
           .lean(),
         Booking.findById(fresh.booking)
           .populate([
-            { path: 'driver', select: 'fullName email phone cinNumber' },
+            { path: 'driver', select: 'fullName email phone cinNumber companyName companyIce' },
             { path: 'car', select: 'name licensePlate' },
           ])
           .lean(),
@@ -523,6 +538,9 @@ export const issue = async (req: Request, res: Response) => {
         invoice: freshObj,
         supplier: { ...(emailSupplier as object | null || {}), ...(freshObj.fiscalIdentity || {}) } as never,
         booking: emailBooking as never,
+        clientCompanyName: freshObj.clientSnapshot?.companyName,
+        clientCompanyIce: freshObj.clientSnapshot?.companyIce,
+        printSettings: resolvePrintSettings((emailSupplier as { printSettings?: never } | null)?.printSettings),
         trashedNotice: invoicePdfTrashedNotice(
           (emailBooking as unknown as { deletedAt?: Date | string | null } | null)?.deletedAt,
         ),
@@ -879,11 +897,11 @@ const sendInvoicePdf = async (res: Response, invoice: env.Invoice) => {
     }
     const [supplier, booking] = await Promise.all([
       User.findById(invoice.supplier)
-        .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city')
+        .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings')
         .lean(),
       Booking.findById(invoice.booking)
         .populate([
-          { path: 'driver', select: 'fullName email phone cinNumber' },
+          { path: 'driver', select: 'fullName email phone cinNumber companyName companyIce' },
           { path: 'car', select: 'name licensePlate' },
         ])
         .lean(),
@@ -898,6 +916,11 @@ const sendInvoicePdf = async (res: Response, invoice: env.Invoice) => {
       invoice: invoiceObj,
       supplier: { ...(supplier as object | null || {}), ...(invoiceObj.fiscalIdentity || {}) } as never,
       booking: booking as never,
+      // P1.6: frozen snapshot wins; legacy issued invoices without one
+      // fall back to the live driver company fields in the renderer.
+      clientCompanyName: invoiceObj.clientSnapshot?.companyName,
+      clientCompanyIce: invoiceObj.clientSnapshot?.companyIce,
+      printSettings: resolvePrintSettings((supplier as { printSettings?: never } | null)?.printSettings),
       // OpFix26 A residual 2: an issued invoice of a trashed booking
       // still renders (fiscal record, may be in the client's hands)
       // but stamped TRASHED BOOKING - never a clean live invoice.

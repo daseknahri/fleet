@@ -1,0 +1,424 @@
+﻿import { sendCaughtError } from '../utils/httpError'
+import { Request, Response } from 'express'
+import mongoose from 'mongoose'
+import * as bookcarsTypes from ':bookcars-types'
+import * as env from '../config/env.config'
+import Booking from '../models/Booking'
+import Car from '../models/Car'
+import ContractCharge from '../models/ContractCharge'
+import Fine from '../models/Fine'
+import User from '../models/User'
+import { currencyExponent } from '../utils/paymentAmount'
+import { exceedsMoneyCeiling, MAX_MONEY_AMOUNT_MAD } from '../utils/moneyCeiling'
+import * as logger from '../utils/logger'
+import i18n from '../lang/i18n'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+
+/**
+ * Car-Pro R2 (P2.1) â€” fines workflow controller.
+ *
+ * Gates (routes): read/suggest = ReadInvoices (counter sees the list,
+ * mechanic sees no money), record/attach/recharge/paid/dismiss =
+ * ManageInvoices (manager/accountant/owner). Recharge creates a
+ * PENDING ContractCharge (type Fine) on the matched contract â€” the
+ * existing approval + invoice-line path decides the money, exactly
+ * like damage/late charges. Idempotent: create by client key,
+ * recharge by `fine-recharge:<fineId>` charge key + conditional
+ * status transition; a replay returns the original record.
+ */
+
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    return selected ? { supplier: selected } : {}
+  }
+  return { supplier: selected || '000000000000000000000000' }
+}
+
+const populate = [
+  { path: 'car', select: 'name licensePlate' },
+  { path: 'booking', select: 'reference from to status', populate: { path: 'driver', select: 'fullName phone companyName' } },
+  { path: 'client', select: 'fullName phone companyName companyIce' },
+]
+
+const withOverdue = (fine: Record<string, unknown>): Record<string, unknown> => {
+  const deadline = fine.paymentDeadline ? new Date(fine.paymentDeadline as string).getTime() : NaN
+  const open = [bookcarsTypes.FineStatus.Recorded, bookcarsTypes.FineStatus.Matched, bookcarsTypes.FineStatus.Recharged]
+    .includes(fine.status as bookcarsTypes.FineStatus)
+  return { ...fine, overdue: open && Number.isFinite(deadline) && deadline < Date.now() }
+}
+
+const loadFine = async (req: Request) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+return null
+}
+  const fine = await Fine.findOne({ _id: req.params.id, ...scope(req) })
+  if (fine) {
+    await logAdminResourceAccess(req, fine.supplier?.toString(), 'fine:access')
+  }
+  return fine
+}
+
+export const list = async (req: Request, res: Response) => {
+  try {
+    const fines = await Fine.find(scope(req)).sort({ occurredAt: -1 }).populate(populate).lean()
+    res.json(fines.map((f) => withOverdue(f as unknown as Record<string, unknown>)))
+  } catch (err) {
+    logger.error('[fine.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}
+
+export const create = async (req: Request, res: Response) => {
+  try {
+    const user = req.user
+    const body = (req.body || {}) as Record<string, unknown>
+    if (!user || !mongoose.isValidObjectId(body.car)) {
+      res.status(400).send('Invalid fine: car is required'); return
+    }
+    const car = await Car.findById(body.car as string).select('_id supplier licensePlate deletedAt').lean()
+    if (!car || car.deletedAt) {
+      res.status(400).send('Linked car not found for this agency'); return
+    }
+    let supplierId = user.type === bookcarsTypes.UserType.Admin
+      ? (mongoose.isValidObjectId(body.supplier) ? String(body.supplier) : car.supplier?.toString())
+      : agencySupplierId(req)
+    if (!mongoose.isValidObjectId(supplierId) || car.supplier?.toString() !== String(supplierId)) {
+      res.status(400).send('Linked car not found for this agency'); return
+    }
+    supplierId = String(supplierId)
+    if (user.type === bookcarsTypes.UserType.Admin) {
+      await logAdminResourceAccess(req, supplierId, 'fine:create')
+    }
+
+    const occurredAt = body.occurredAt ? new Date(body.occurredAt as string) : new Date(NaN)
+    if (Number.isNaN(occurredAt.getTime())) {
+      res.status(400).send('Invalid fine: date/time of the offence is required'); return
+    }
+    if (occurredAt.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+      res.status(400).send('Invalid fine: date/time is in the future'); return
+    }
+    const currency = String(body.currency || env.BASE_CURRENCY).toUpperCase()
+    let exponent: number
+    try {
+      exponent = currencyExponent(currency)
+    } catch {
+      res.status(400).send('Invalid currency'); return
+    }
+    const amount = typeof body.amount === 'number' ? Number(body.amount.toFixed(exponent)) : NaN
+    if (!Number.isFinite(amount) || amount <= 0) {
+      res.status(400).send('Invalid fine amount'); return
+    }
+    if (exceedsMoneyCeiling(amount, currency)) {
+      res.status(400).send(`Fine amount exceeds the maximum amount (${MAX_MONEY_AMOUNT_MAD} MAD-equivalent)`); return
+    }
+    const paymentDeadline = body.paymentDeadline ? new Date(body.paymentDeadline as string) : undefined
+    if (paymentDeadline && Number.isNaN(paymentDeadline.getTime())) {
+      res.status(400).send('Invalid payment deadline'); return
+    }
+    const text = (v: unknown, max: number): string | undefined | null => {
+      if (v === undefined || v === null || v === '') {
+return undefined
+}
+      if (typeof v !== 'string' || v.trim().length > max) {
+return null
+}
+      return v.trim()
+    }
+    const reference = text(body.reference, 100)
+    const documentRef = text(body.documentRef, 500)
+    const note = text(body.note, 1000)
+    const idempotencyKey = text(body.idempotencyKey, 200)
+    if (reference === null || documentRef === null || note === null || idempotencyKey === null) {
+      res.status(400).send('Invalid fine'); return
+    }
+
+    if (idempotencyKey) {
+      const existing = await Fine.findOne({ idempotencyKey, supplier: supplierId }).populate(populate).lean()
+      if (existing) {
+        const samePayload = existing.car?.toString() === String(body.car)
+          || (existing.car as { _id?: unknown })?._id?.toString() === String(body.car)
+        const sameAmount = Math.abs(Number(existing.amount) - amount) < 0.005
+        const sameTime = new Date(existing.occurredAt).getTime() === occurredAt.getTime()
+        if (!samePayload || !sameAmount || !sameTime) {
+          res.status(409).send('This fine was already recorded with different details. Reload and check the existing record.'); return
+        }
+        res.status(200).json({ ...withOverdue(existing as unknown as Record<string, unknown>), alreadyRecorded: true })
+        return
+      }
+    }
+
+    try {
+      const fine = await Fine.create({
+        supplier: supplierId,
+        car: car._id,
+        plateSnapshot: car.licensePlate || undefined,
+        occurredAt,
+        amount,
+        currency,
+        reference,
+        documentRef,
+        note,
+        status: bookcarsTypes.FineStatus.Recorded,
+        paymentDeadline,
+        idempotencyKey,
+        createdBy: user._id ? new mongoose.Types.ObjectId(user._id) : undefined,
+      })
+      await fine.populate(populate)
+      res.status(201).json(withOverdue(fine.toObject() as unknown as Record<string, unknown>))
+    } catch (err) {
+      // Concurrent double-submit on the same key: the unique index
+      // decides, the loser returns the winner as already recorded.
+      if (idempotencyKey && (err as { code?: number })?.code === 11000) {
+        const existing = await Fine.findOne({ idempotencyKey, supplier: supplierId }).populate(populate).lean()
+        if (existing) {
+          res.status(200).json({ ...withOverdue(existing as unknown as Record<string, unknown>), alreadyRecorded: true })
+          return
+        }
+      }
+      throw err
+    }
+  } catch (err) {
+    logger.error('[fine.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}
+
+export const suggestions = async (req: Request, res: Response) => {
+  try {
+    const fine = await loadFine(req)
+    if (!fine) {
+ res.sendStatus(404); return 
+}
+    const at = new Date(fine.occurredAt)
+    const windowMs = 30 * 24 * 60 * 60 * 1000
+    const bookings = await Booking.find({
+      supplier: fine.supplier,
+      car: fine.car,
+      deletedAt: null,
+      status: { $nin: [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void] },
+      from: { $lte: new Date(at.getTime() + windowMs) },
+      to: { $gte: new Date(at.getTime() - windowMs) },
+    }).select('_id reference from to status driver').populate({ path: 'driver', select: 'fullName phone companyName' }).lean()
+    const ranked = bookings
+      .map((b) => {
+        const from = new Date(b.from).getTime()
+        const to = new Date(b.to).getTime()
+        const insideWindow = from <= at.getTime() && at.getTime() <= to
+        const distance = insideWindow ? 0 : Math.min(Math.abs(at.getTime() - from), Math.abs(at.getTime() - to))
+        const driver = b.driver && typeof b.driver === 'object' ? b.driver as { fullName?: string, phone?: string, companyName?: string } : undefined
+        return {
+          booking: b._id.toString(),
+          reference: b.reference,
+          from: b.from,
+          to: b.to,
+          status: b.status,
+          driverName: driver?.fullName,
+          driverPhone: driver?.phone,
+          companyName: driver?.companyName,
+          insideWindow,
+          distance,
+        }
+      })
+      .sort((a, b) => Number(b.insideWindow) - Number(a.insideWindow) || a.distance - b.distance)
+      .slice(0, 5)
+      .map((item) => {
+ const { distance, ...rest } = item; void distance; return rest 
+})
+    res.json(ranked)
+  } catch (err) {
+    logger.error('[fine.suggestions]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}
+
+export const attach = async (req: Request, res: Response) => {
+  try {
+    const fine = await loadFine(req)
+    if (!fine) {
+ res.sendStatus(404); return 
+}
+    const bookingId = (req.body || {}).booking
+    if (!mongoose.isValidObjectId(bookingId)) {
+      res.status(400).send('Invalid booking'); return
+    }
+    if (fine.status === bookcarsTypes.FineStatus.Recharged
+      || fine.status === bookcarsTypes.FineStatus.Paid
+      || fine.status === bookcarsTypes.FineStatus.Dismissed) {
+      res.status(409).send('This fine is already closed or recharged and cannot be re-attached.'); return
+    }
+    if (fine.booking?.toString() === String(bookingId) && fine.status === bookcarsTypes.FineStatus.Matched) {
+      await fine.populate(populate)
+      res.json({ ...withOverdue(fine.toObject() as unknown as Record<string, unknown>), alreadyRecorded: true })
+      return
+    }
+    const booking = await Booking.findOne({ _id: bookingId, supplier: fine.supplier })
+      .select('_id car driver deletedAt status').lean()
+    if (!booking || booking.deletedAt) {
+      res.status(400).send('Linked booking not found for this agency'); return
+    }
+    if (booking.car?.toString() !== fine.car.toString()) {
+      res.status(409).send('This contract is for a different car than the fine. Pick the contract that had this car.'); return
+    }
+    const driver = booking.driver
+      ? await User.findById(booking.driver).select('fullName phone companyName companyIce').lean()
+      : null
+    const updated = await Fine.findOneAndUpdate(
+      { _id: fine._id, status: { $in: [bookcarsTypes.FineStatus.Recorded, bookcarsTypes.FineStatus.Matched] } },
+      {
+        $set: {
+          status: bookcarsTypes.FineStatus.Matched,
+          booking: booking._id,
+          ...(booking.driver ? { client: booking.driver } : {}),
+          clientSnapshot: driver ? {
+            name: driver.fullName || undefined,
+            phone: driver.phone || undefined,
+            companyName: driver.companyName || undefined,
+            companyIce: driver.companyIce || undefined,
+          } : undefined,
+        },
+      },
+      { new: true },
+    ).populate(populate)
+    if (!updated) {
+      res.status(409).send('This fine changed while attaching. Reload and retry.'); return
+    }
+    res.json(withOverdue(updated.toObject() as unknown as Record<string, unknown>))
+  } catch (err) {
+    logger.error('[fine.attach]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}
+
+export const recharge = async (req: Request, res: Response) => {
+  try {
+    const fine = await loadFine(req)
+    if (!fine) {
+ res.sendStatus(404); return 
+}
+    if (fine.status === bookcarsTypes.FineStatus.Recharged && fine.rechargeCharge) {
+      await fine.populate(populate)
+      res.json({ ...withOverdue(fine.toObject() as unknown as Record<string, unknown>), alreadyRecorded: true })
+      return
+    }
+    if (fine.status !== bookcarsTypes.FineStatus.Matched || !fine.booking) {
+      res.status(409).send('Attach this fine to its contract first, then recharge the client.'); return
+    }
+    const body = (req.body || {}) as Record<string, unknown>
+    let exponent = 2
+    try {
+ exponent = currencyExponent(fine.currency) 
+} catch { /* stored currency was validated at create */ }
+    const amount = body.amount !== undefined && body.amount !== null && body.amount !== ''
+      ? (typeof body.amount === 'number' ? Number(body.amount.toFixed(exponent)) : NaN)
+      : fine.amount
+    if (!Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, fine.currency)) {
+      res.status(400).send('Invalid recharge amount'); return
+    }
+    const chargeKey = `fine-recharge:${fine._id.toString()}`
+    let charge = await ContractCharge.findOne({ idempotencyKey: chargeKey })
+    if (!charge) {
+      try {
+        charge = await ContractCharge.create({
+          supplier: fine.supplier,
+          booking: fine.booking,
+          type: bookcarsTypes.ContractChargeType.Fine,
+          reason: `Amende${fine.reference ? ` ${fine.reference}` : ''} du ${new Date(fine.occurredAt).toISOString().slice(0, 10)}${fine.plateSnapshot ? ` - ${fine.plateSnapshot}` : ''}`,
+          amount,
+          currency: fine.currency,
+          status: bookcarsTypes.ApprovalDecision.Pending,
+          requestedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+          idempotencyKey: chargeKey,
+        })
+      } catch (err) {
+        if ((err as { code?: number })?.code === 11000) {
+          charge = await ContractCharge.findOne({ idempotencyKey: chargeKey })
+        }
+        if (!charge) {
+throw err
+}
+      }
+    }
+    const updated = await Fine.findOneAndUpdate(
+      { _id: fine._id, status: bookcarsTypes.FineStatus.Matched },
+      {
+        $set: {
+          status: bookcarsTypes.FineStatus.Recharged,
+          rechargeCharge: charge._id,
+          rechargedAt: new Date(),
+          ...(req.user?._id ? { rechargedBy: new mongoose.Types.ObjectId(req.user._id) } : {}),
+        },
+      },
+      { new: true },
+    ).populate(populate)
+    if (!updated) {
+      // A concurrent recharge won; its charge is the same idempotent
+      // charge, so return the current record as already recorded.
+      const current = await Fine.findById(fine._id).populate(populate).lean()
+      if (current?.status === bookcarsTypes.FineStatus.Recharged) {
+        res.json({ ...withOverdue(current as unknown as Record<string, unknown>), alreadyRecorded: true })
+        return
+      }
+      res.status(409).send('This fine changed while recharging. Reload and retry.'); return
+    }
+    res.json(withOverdue(updated.toObject() as unknown as Record<string, unknown>))
+  } catch (err) {
+    logger.error('[fine.recharge]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}
+
+export const markPaid = async (req: Request, res: Response) => {
+  try {
+    const fine = await loadFine(req)
+    if (!fine) {
+ res.sendStatus(404); return 
+}
+    if (fine.status === bookcarsTypes.FineStatus.Paid) {
+      await fine.populate(populate)
+      res.json({ ...withOverdue(fine.toObject() as unknown as Record<string, unknown>), alreadyRecorded: true })
+      return
+    }
+    if (fine.status === bookcarsTypes.FineStatus.Dismissed) {
+      res.status(409).send('This fine was dismissed and cannot be marked paid.'); return
+    }
+    const paidAtRaw = (req.body || {}).paidAt
+    const paidAt = paidAtRaw ? new Date(paidAtRaw) : new Date()
+    if (Number.isNaN(paidAt.getTime())) {
+      res.status(400).send('Invalid paid date'); return
+    }
+    const updated = await Fine.findOneAndUpdate(
+      { _id: fine._id, status: { $ne: bookcarsTypes.FineStatus.Dismissed } },
+      { $set: { status: bookcarsTypes.FineStatus.Paid, paidAt } },
+      { new: true },
+    ).populate(populate)
+    if (!updated) {
+      res.status(409).send('This fine changed while updating. Reload and retry.'); return
+    }
+    res.json(withOverdue(updated.toObject() as unknown as Record<string, unknown>))
+  } catch (err) {
+    logger.error('[fine.markPaid]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}
+
+export const dismiss = async (req: Request, res: Response) => {
+  try {
+    const fine = await loadFine(req)
+    if (!fine) {
+ res.sendStatus(404); return 
+}
+    const reason = typeof (req.body || {}).reason === 'string' ? String(req.body.reason).trim() : ''
+    if (reason.length < 3 || reason.length > 1000) {
+      res.status(400).send('A short reason is required to dismiss a fine.'); return
+    }
+    if (fine.status === bookcarsTypes.FineStatus.Recharged || fine.status === bookcarsTypes.FineStatus.Paid) {
+      res.status(409).send('This fine is already recharged or paid and cannot be dismissed.'); return
+    }
+    const updated = await Fine.findOneAndUpdate(
+      { _id: fine._id, status: { $in: [bookcarsTypes.FineStatus.Recorded, bookcarsTypes.FineStatus.Matched] } },
+      { $set: { status: bookcarsTypes.FineStatus.Dismissed, dismissedReason: reason } },
+      { new: true },
+    ).populate(populate)
+    if (!updated) {
+      res.status(409).send('This fine changed while dismissing. Reload and retry.'); return
+    }
+    res.json(withOverdue(updated.toObject() as unknown as Record<string, unknown>))
+  } catch (err) {
+    logger.error('[fine.dismiss]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+  }
+}

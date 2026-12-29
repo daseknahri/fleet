@@ -91,6 +91,17 @@ const schema = new Schema<env.Invoice>({
     fiscalAddress: { type: String, trim: true, maxlength: 500 },
     city: { type: String, trim: true, maxlength: 100 },
   },
+  // Car-Pro R2 (P1.6) - client identity snapshot taken at issue time,
+  // same frozen semantics as fiscalIdentity: editing the client record
+  // later must not rewrite an issued invoice's client/company/ICE.
+  // Absent on invoices issued before this field (PDF falls back to the
+  // live driver record for those legacy documents only).
+  clientSnapshot: {
+    name: { type: String, trim: true, maxlength: 200 },
+    companyName: { type: String, trim: true, maxlength: 100 },
+    companyIce: { type: String, trim: true, maxlength: 20 },
+    cinNumber: { type: String, trim: true, maxlength: 50 },
+  },
 }, { timestamps: true, strict: true, collection: 'Invoice' })
 
 // GA-PAR-05 step 0: the previous unique SPARSE index indexed every draft

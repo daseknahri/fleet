@@ -36,6 +36,7 @@ import cashRoutes from './routes/cashRoutes'
 import invoiceRoutes from './routes/invoiceRoutes'
 import customerInvoiceRoutes from './routes/customerInvoiceRoutes'
 import quoteRoutes from './routes/quoteRoutes'
+import fineRoutes from './routes/fineRoutes'
 import agentRoutes from './routes/agentRoutes'
 import reminderRoutes from './routes/reminderRoutes'
 import notificationDeliveryRoutes from './routes/notificationDeliveryRoutes'
@@ -146,6 +147,7 @@ app.use('/', cashRoutes)
 app.use('/', invoiceRoutes)
 app.use('/', customerInvoiceRoutes)
 app.use('/', quoteRoutes)
+app.use('/', fineRoutes)
 app.use('/', agentRoutes)
 app.use('/', reminderRoutes)
 app.use('/', notificationDeliveryRoutes)

@@ -25,12 +25,14 @@ import { agencySupplierId, AgencyPermission, hasAgencyPermission, logAdminCrossA
 import { BOOKING_RESERVATION_STATUSES, reservationStatusOrExpr } from '../utils/bookingReservationHelper'
 import Location from '../models/Location'
 import { normalizeFiscalFields, applyFiscalFields } from '../utils/fiscal'
+import { normalizePrintSettings } from '../utils/printSettings'
 import { normalizeContractTerms } from '../utils/contractTerms'
 import AgencyMembership from '../models/AgencyMembership'
 import RentalPayment from '../models/RentalPayment'
 import Invoice from '../models/Invoice'
 import ContractCharge from '../models/ContractCharge'
 import Quote from '../models/Quote'
+import Fine from '../models/Fine'
 import ContractSnapshot from '../models/ContractSnapshot'
 import ContractInspection from '../models/ContractInspection'
 import AgentSettlement from '../models/AgentSettlement'
@@ -159,6 +161,13 @@ export const update = async (req: Request, res: Response) => {
         res.status(400).send(terms.error)
         return
       }
+      // Car-Pro R2 (P1.12): document print settings, safe subset.
+      // Absent = leave unchanged; present = whole-object replace.
+      const printSettings = normalizePrintSettings(body as unknown as Record<string, unknown>)
+      if (!printSettings.ok) {
+        res.status(400).send(printSettings.error)
+        return
+      }
       const {
         fullName,
         phone,
@@ -253,6 +262,9 @@ export const update = async (req: Request, res: Response) => {
       if (terms.present.has('contractTermsAr')) {
         supplier.contractTermsAr = terms.value.contractTermsAr
       }
+      if (printSettings.present) {
+        supplier.printSettings = printSettings.value
+      }
 
       await supplier.save()
       res.json({
@@ -284,6 +296,7 @@ export const update = async (req: Request, res: Response) => {
         stampFile: supplier.stampFile,
         contractTermsFr: supplier.contractTermsFr,
         contractTermsAr: supplier.contractTermsAr,
+        printSettings: supplier.printSettings,
       })
       return
     }
@@ -313,12 +326,13 @@ export const findSupplierPurgeBlocker = async (supplierId: string): Promise<{ ty
   // rows (bank details, return settings, report views, owned
   // locations/countries, seasonal prices) cascade instead — see
   // cascadeSupplierOwnedRows below.
-  const [booking, payment, invoice, charge, quote, snapshot, inspection, settlement, session, movement, maintExpense, maintSchedule, maintWorkOrder, agent, reminder] = await Promise.all([
+  const [booking, payment, invoice, charge, quote, fine, snapshot, inspection, settlement, session, movement, maintExpense, maintSchedule, maintWorkOrder, agent, reminder] = await Promise.all([
     Booking.findOne({ supplier: supplierId }).select('_id').lean(),
     RentalPayment.findOne({ supplier: supplierId }).select('_id').lean(),
     Invoice.findOne({ supplier: supplierId }).select('_id').lean(),
     ContractCharge.findOne({ supplier: supplierId }).select('_id').lean(),
     Quote.findOne({ supplier: supplierId }).select('_id').lean(),
+    Fine.findOne({ supplier: supplierId }).select('_id').lean(),
     ContractSnapshot.findOne({ supplier: supplierId }).select('_id').lean(),
     ContractInspection.findOne({ supplier: supplierId }).select('_id').lean(),
     AgentSettlement.findOne({ supplier: supplierId }).select('_id').lean(),
@@ -336,6 +350,7 @@ export const findSupplierPurgeBlocker = async (supplierId: string): Promise<{ ty
     [invoice, 'INVOICE', 'invoices'],
     [charge, 'CONTRACT_CHARGE', 'contract charges'],
     [quote, 'QUOTE', 'quotes'],
+    [fine, 'FINE', 'fines'],
     [snapshot, 'CONTRACT_SNAPSHOT', 'contract snapshots'],
     [inspection, 'CONTRACT_INSPECTION', 'contract inspections'],
     [settlement, 'AGENT_SETTLEMENT', 'agent settlements'],
@@ -623,6 +638,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       stampFile,
       contractTermsFr,
       contractTermsAr,
+      printSettings,
     } = user
 
     res.json({
@@ -657,6 +673,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       stampFile,
       contractTermsFr,
       contractTermsAr,
+      printSettings,
     })
   } catch (err) {
     logger.error(`[supplier.getSupplier] ${i18n.t('ERROR')} ${id}`, err)

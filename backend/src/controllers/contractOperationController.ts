@@ -41,6 +41,7 @@ import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { trashedMessage } from '../utils/trash'
 import { contractSnapshotQrPayload, generateContractQrPng, renderContractSnapshotPdf } from '../utils/contractSnapshotPdf'
 import { renderPrintContractPdf } from '../utils/printContractPdf'
+import { resolvePrintSettings } from '../utils/printSettings'
 import Location from '../models/Location'
 import LocationValue from '../models/LocationValue'
 import AdditionalDriver from '../models/AdditionalDriver'
@@ -1529,8 +1530,8 @@ export const printContract = async (req: Request, res: Response) => {
       res.sendStatus(404); return
     }
     const [supplier, driver, car, inspections] = await Promise.all([
-      User.findById(booking.supplier).select('fullName companyName phone whatsappNumber email fiscalAddress city ice registreCommerce identifiantFiscal patente stampFile contractTermsFr contractTermsAr').lean(),
-      User.findById(booking.driver).select('fullName phone whatsappNumber email birthDate cinNumber cinExpiry passportNumber passportExpiry licenseNumber licenseExpiry location companyName').lean(),
+      User.findById(booking.supplier).select('fullName companyName phone whatsappNumber email fiscalAddress city ice registreCommerce identifiantFiscal patente stampFile contractTermsFr contractTermsAr printSettings').lean(),
+      User.findById(booking.driver).select('fullName phone whatsappNumber email birthDate cinNumber cinExpiry passportNumber passportExpiry licenseNumber licenseExpiry location companyName companyIce').lean(),
       Car.findById(booking.car).select('name make model year licensePlate odometerKm fuelPolicy mileage insuranceProvider insurancePolicyNumber insuranceExpiryDate technicalInspectionExpiryDate insuranceType franchiseAmount franchiseReducedAmount').lean(),
       ContractInspection.find({ booking: booking._id, supplier: booking.supplier }).sort({ occurredAt: 1 }).lean(),
     ])
@@ -1584,7 +1585,7 @@ export const printContract = async (req: Request, res: Response) => {
         birthDate: driver?.birthDate, cinNumber: driver?.cinNumber, cinExpiry: driver?.cinExpiry,
         passportNumber: driver?.passportNumber, passportExpiry: driver?.passportExpiry,
         licenseNumber: driver?.licenseNumber, licenseExpiry: driver?.licenseExpiry,
-        address: driver?.location, companyName: driver?.companyName,
+        address: driver?.location, companyName: driver?.companyName, companyIce: driver?.companyIce,
       },
       additionalDriverName,
       car: {
@@ -1624,6 +1625,7 @@ export const printContract = async (req: Request, res: Response) => {
       signedAt: booking.onlineSignature?.signedAt || handover?.occurredAt || null,
       stampImage, qrPng, qrPayload,
       terms: { fr: supplier?.contractTermsFr, ar: supplier?.contractTermsAr },
+      printSettings: resolvePrintSettings(supplier?.printSettings),
     })
     res.type('application/pdf')
       .set('Cache-Control', 'private, no-store')

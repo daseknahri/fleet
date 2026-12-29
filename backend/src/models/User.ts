@@ -373,6 +373,24 @@ const userSchema = new Schema<env.User>(
       trim: true,
       maxlength: 100,
     },
+    // Car-Pro R2 (P1.6): company client's ICE (15 digits, validated in
+    // utils/clientIdentity). Distinct from the supplier fiscal `ice`
+    // above: this is the CLIENT company's identifier, snapshotted onto
+    // invoices at issue and printed as "ICE client". Optional - leave
+    // blank rather than invent a number.
+    companyIce: {
+      type: String,
+      trim: true,
+      maxlength: 20,
+    },
+    // Car-Pro R2 (P1.12): document print settings (supplier records
+    // only; validated in utils/printSettings). Presentation only.
+    printSettings: {
+      maskPrices: { type: Boolean },
+      copies: { type: Number, enum: [1, 2] },
+      reviewLink: { type: String, trim: true, maxlength: 500 },
+      footerCode: { type: String, trim: true, maxlength: 40 },
+    },
     // F5b (W2-05): consent. `consentAt` is server-derived only — the
     // controller stamps it on the false→true transition and clears it
     // when consent is withdrawn; a payload value is ignored. No

@@ -28,6 +28,9 @@ const schema = new Schema<env.Quote>({
     name: { type: String, trim: true, maxlength: 200 },
     phone: { type: String, trim: true, maxlength: 50 },
     cinNumber: { type: String, trim: true, maxlength: 50 },
+    // Car-Pro R2 (P1.6): free-entry company client on a devis.
+    companyName: { type: String, trim: true, maxlength: 100 },
+    companyIce: { type: String, trim: true, maxlength: 20 },
   },
   car: { type: Schema.Types.ObjectId, ref: 'Car', index: true },
   carLabel: { type: String, trim: true, maxlength: 200 },
