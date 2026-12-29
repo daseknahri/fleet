@@ -2107,6 +2107,10 @@ export interface CashMovement extends Document {
   // F7 / W3 M-2 — the expense payment this movement was created from
   // (cash expense payments only; same confirmed-Out pattern as C-7).
   expensePayment?: Types.ObjectId
+  // REA Car-Pro #12 - manual other-income classification (manual In only).
+  incomeCategory?: bookcarsTypes.OtherIncomeCategory
+  car?: Types.ObjectId
+  method?: bookcarsTypes.RentalPaymentMethod
   reference?: string
   note?: string
   actor?: Types.ObjectId

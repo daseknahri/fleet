@@ -349,6 +349,21 @@ export enum CashMovementDirection {
   Out = 'out',
 }
 
+// REA Car-Pro #12 (29 Dec 2026) - classification of a manual cash-in
+// (Mes revenus / other income). Sale/Penalty/Service/Refund/Other are
+// income; Float is the owner topping up the drawer (apport caisse) and
+// is NEVER revenue. A manual in with no category (legacy rows, API
+// callers that predate the door) stays unclassified and is named as
+// such in reports, never silently counted as income.
+export enum OtherIncomeCategory {
+  Sale = 'sale',
+  Penalty = 'penalty',
+  Service = 'service',
+  Refund = 'refund',
+  Other = 'other',
+  Float = 'float',
+}
+
 export enum CashMovementSource {
   Manual = 'manual',
   Transfer = 'transfer',
@@ -3498,6 +3513,14 @@ export interface CashMovement {
   // income. Manual movements carry no purpose.
   rentalPayment?: string | RentalPayment
   purpose?: RentalPaymentPurpose
+  // REA Car-Pro #12 - manual other-income classification (manual In
+  // only): category, optional car the money belongs to, and how it was
+  // received. Method always matches the session account (cash drawer
+  // = Cash; bank session = BankTransfer/Card), so the journal never
+  // claims drawer cash for money that landed in the bank.
+  incomeCategory?: OtherIncomeCategory
+  car?: string | Car
+  method?: RentalPaymentMethod
   idempotencyKey?: string
   transferId?: string
   reference?: string
@@ -3523,6 +3546,10 @@ export interface CreateCashMovementPayload {
   direction: CashMovementDirection
   amount: number
   source?: CashMovementSource
+  // REA Car-Pro #12 - manual In classification (see OtherIncomeCategory).
+  incomeCategory?: OtherIncomeCategory
+  car?: string
+  method?: RentalPaymentMethod
   idempotencyKey?: string
   reference?: string
   note?: string
@@ -4364,6 +4391,11 @@ export interface CashJournalRow {
   expenseCarName?: string
   expenseCarPlate?: string
   expenseVendor?: string
+  // REA Car-Pro #12 - manual other-income classification on the row.
+  incomeCategory?: OtherIncomeCategory
+  carId?: string
+  carName?: string
+  carPlate?: string
 }
 
 // F6 / W3 C-5 — journal headline figures, all computed server-side from
@@ -4398,6 +4430,16 @@ export interface CashJournalTotals {
   trashedCount?: number
   trashedPendingIn?: number
   trashedPendingOut?: number
+  /**
+   * REA Car-Pro #12: confirmed manual-In sub-buckets, already inside
+   * `income` (drawer truth unchanged), named so the operator sees
+   * what part is other income vs owner float vs unclassified legacy.
+   * otherIncome + floatIn + unclassifiedManualIn = manual part of
+   * income; linked rent collections are the rest.
+   */
+  otherIncome?: number
+  floatIn?: number
+  unclassifiedManualIn?: number
 }
 
 // F6 / W3 C-7 — a cash-method ledger payment with no drawer movement
