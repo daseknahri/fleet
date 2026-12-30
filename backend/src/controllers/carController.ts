@@ -47,7 +47,7 @@ import Quote from '../models/Quote'
 import RecurringObligation from '../models/RecurringObligation'
 import { resolveStoredFilePath } from '../utils/storedFile'
 import { syncCarPaperObligations } from '../utils/carPaperObligations'
-import { publicCarRow } from '../utils/carPublicRow'
+import { publicCarRow, stripPolicyFranchiseGps } from '../utils/carPublicRow'
 
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
   !!user && (user.type === bookcarsTypes.UserType.Admin || (user.type === bookcarsTypes.UserType.Supplier && user._id.toString() === supplierId))
@@ -2794,6 +2794,24 @@ export const getCar = async (req: Request, res: Response) => {
         ;(car as unknown as Record<string, unknown>).paperRows = paperRows
       }
 
+      // R29 residual: this door is public (verifyTokenOptional), so
+      // an anonymous / customer / foreign-agency caller who knows a
+      // car id must get the same allowlisted row as frontend-cars -
+      // before this it stripped only credit + documents and still
+      // handed out insurancePolicyNumber/Provider/Type, franchise
+      // amounts, lastKnownLocation(+At), paper expiries,
+      // garage/service/odometer. The allowlist carries everything
+      // checkout reads (prices/deposit/options, oneWayFee,
+      // operationalStatus, populated locations, supplier
+      // payLater/licenseRequired/priceChangeRate - identity already
+      // masked above). Owning-agency and platform-admin rows are
+      // byte-unchanged: counter franchise/insurance defaults,
+      // mechanic service/garage and the car form all read them here.
+      if (!isAgencyCaller && !isAdminCaller) {
+        res.json(publicCarRow(car as unknown as Record<string, unknown>))
+        return
+      }
+
       res.json(car)
       return
     }
@@ -3164,6 +3182,18 @@ export const getCars = async (req: Request, res: Response) => {
       if (!canSeeCarCredit(req)) {
         stripCarCredit(car as unknown as Record<string, unknown>)
         delete (car as unknown as Record<string, unknown>).documents
+      }
+      // R29 residual ruling: the bulk fleet list masks policy /
+      // franchise / GPS for CounterAgent / Mechanic / Accountant
+      // (no proven need on this door - see POLICY_FRANCHISE_GPS_FIELDS
+      // in utils/carPublicRow; mechanic keeps service/garage, counter
+      // re-reads the chosen car via agency getCar for franchise
+      // defaults). ReadOnly (audit role), Owner, Manager and Admin
+      // rows are unchanged.
+      if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent
+        || req.agency?.role === bookcarsTypes.AgencyRole.Mechanic
+        || req.agency?.role === bookcarsTypes.AgencyRole.Accountant) {
+        stripPolicyFranchiseGps(car as unknown as Record<string, unknown>)
       }
       // GA-PAR-22: lists carry the trash scalars but never the history (§3).
       delete (car as Record<string, unknown>).trashHistory

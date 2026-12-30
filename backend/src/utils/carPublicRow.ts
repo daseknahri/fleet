@@ -200,6 +200,49 @@ export const publicCarRow = <T extends Row>(car: T): Row => {
 }
 
 /**
+ * R29 residual ruling (getCars bulk list): policy identity,
+ * franchise amounts and GPS data are masked for CounterAgent /
+ * Mechanic / Accountant rows. No maintenance need was proven for
+ * any of the three: the mechanic's proven surface is `service` +
+ * `garage` (kept, see below), the counter's franchise/insurance
+ * defaults are read per chosen car through the agency getCar door
+ * (CreateBooking / UpdateBooking), and the accountant reads money
+ * through expense/booking doors, not the fleet list. Paper expiry
+ * dates (insurance/vignette/visite) stay: counter must not rent a
+ * car whose papers expired and mechanic renews them. GPS paper
+ * expiry goes with the GPS block - its only reader is the
+ * ManageFleet car form (UpdateCar), which none of the three hold.
+ * ReadOnly is deliberately NOT masked here: it is the audit role
+ * (same ruling as the work-order expenseTotal in the car-leak
+ * lane); Owner / Manager / Admin are unchanged everywhere.
+ */
+export const POLICY_FRANCHISE_GPS_FIELDS = [
+  'insuranceProvider',
+  'insuranceType',
+  'insurancePolicyNumber',
+  'franchiseAmount',
+  'franchiseReducedAmount',
+  'franchiseBuybackDailyRate',
+  'lastKnownLocation',
+  'lastKnownLocationAt',
+  'gpsAmount',
+  'gpsExpiryDate',
+] as const
+
+/**
+ * In-place removal of the policy/franchise/GPS block above, for
+ * staff list rows that otherwise keep the operator shape
+ * (service/garage/odometer/paper expiries stay - the mechanic's
+ * maintenance surface reads service/garage through getCars).
+ */
+export const stripPolicyFranchiseGps = <T extends Row>(car: T): T => {
+  for (const field of POLICY_FRANCHISE_GPS_FIELDS) {
+    delete car[field]
+  }
+  return car
+}
+
+/**
  * In-place removal of every private field, for rows a caller must
  * otherwise keep whole. Prefer `publicCarRow` on new doors.
  */
