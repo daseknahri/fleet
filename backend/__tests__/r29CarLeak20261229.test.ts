@@ -426,7 +426,7 @@ describe('R29 #3 - work-order list expenseTotal masking', () => {
   const list = (token: string) => appRequest(app)
     .get('/api/maintenance-work-orders')
     .set(env.X_ACCESS_TOKEN, token)
-  const findRow = (res: any) => (res.body as any[])
+  const findRow = (res: any) => (res.body.rows as any[])
     .find((r) => r._id.toString() === workOrder._id.toString())
 
   it('mechanic: expenseTotal key absent, expenseCount + job fields intact', async () => {
