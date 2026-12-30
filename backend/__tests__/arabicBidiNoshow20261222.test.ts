@@ -122,7 +122,11 @@ describe('admin bidi + queue heading source contract', () => {
     expect(format).toContain('isolateBidi(formatAgencyDateTimeValue(value, uiLocale()))')
     expect(format).toContain('isolateBidi(formatAgencyDateValue(value, uiLocale()))')
     // Amounts were already LTR-isolated; keep that rule pinned.
-    expect(format).toContain('\\u2066')
+    // R35: the amount isolate moved to the pure moneyCore
+    // (format.ts binds it to locale + env.CURRENCY); pin both halves.
+    const moneyCore = readRepo('admin/src/utils/moneyCore.ts')
+    expect(moneyCore).toContain('\\u2066')
+    expect(format).toContain('formatMoneyAmount(amount, currency || env.CURRENCY, uiLocale())')
   })
 
   test('money strip still goes through formatPrice (now isolated) and keeps مبلغ الضمان', () => {

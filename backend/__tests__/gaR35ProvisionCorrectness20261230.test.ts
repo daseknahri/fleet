@@ -414,7 +414,7 @@ describe('R35 #10 migration ledger runner', () => {
     let failSecond = true
     const migrations = [
       { name: '0001-a', description: 'a', up: async () => {
- order.push('a') 
+ order.push('a')
 } },
       {
         name: '0002-b',
