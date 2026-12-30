@@ -492,7 +492,7 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
     expect(dup.status).toBe(409)
     const list = await appRequest(app).get('/api/invoices').set(auth(S.ownerToken))
     expectStatus(list, 200)
-    const draft = (list.body as any[]).find((inv) => String(inv.booking?._id || inv.booking) === S.bookingId)
+    const draft = (list.body.rows as any[]).find((inv) => String(inv.booking?._id || inv.booking) === S.bookingId)
     expect(draft).toBeTruthy()
     S.invoiceId = draft._id
     const issued = await appRequest(app).post(`/api/invoices/${S.invoiceId}/issue`)

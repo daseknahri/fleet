@@ -1,8 +1,38 @@
 import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from './axiosInstance'
 
-export const list = (params?: { page?: number, size?: number, status?: string, purpose?: string, booking?: string, from?: string, to?: string, trashed?: 'exclude' | 'only' | 'include' }): Promise<bookcarsTypes.RentalPayment[] | bookcarsTypes.PagedResult<bookcarsTypes.RentalPayment>> =>
+// R31 (gap-hunt #5): always one bounded server page
+// {rows,total,page,size} (no page/size defaults server-side to
+// page 1 x 50); the legacy full-array response is gone. The
+// Invoices link picker needs the whole payment set, so listAll
+// walks the bounded pages (work-order pattern).
+export interface ListParams {
+  page?: number
+  size?: number
+  status?: string
+  purpose?: string
+  booking?: string
+  from?: string
+  to?: string
+  trashed?: 'exclude' | 'only' | 'include'
+}
+
+export const list = (params: ListParams = {}): Promise<bookcarsTypes.PagedResult<bookcarsTypes.RentalPayment>> =>
   axiosInstance.get('/api/rental-payments', { params, withCredentials: true }).then((res) => res.data)
+
+export const listAll = async (params: Omit<ListParams, 'page' | 'size'> = {}): Promise<bookcarsTypes.RentalPayment[]> => {
+  const size = 100
+  const first = await list({ ...params, page: 1, size })
+  const rows = [...first.rows]
+  const pages = Math.ceil(first.total / size)
+  for (let page = 2; page <= pages; page += 1) {
+    // Sequential on purpose: one bounded page at a time (small VPS).
+    const next = await list({ ...params, page, size })
+    rows.push(...next.rows)
+  }
+  return rows
+}
+
 
 // F6 / W3 P-8 — edit / delete a stuck Pending entry.
 export const update = (paymentId: string, data: bookcarsTypes.UpdateRentalPaymentPayload): Promise<bookcarsTypes.RentalPayment> =>

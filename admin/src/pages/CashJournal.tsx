@@ -191,8 +191,12 @@ const CashJournal = () => {
     setLoading(true)
     setLoadError(false)
     try {
-      const [listedSessions, currentCash, currentBank] = await Promise.all([
-        CashService.listSessions(scope),
+      const [listedPage, currentCash, currentBank] = await Promise.all([
+        // R31: one bounded page of the newest sessions; the open
+        // sessions (currentCash/currentBank) are merged in below, so
+        // an open drawer older than the page can never vanish from
+        // the transfer selects.
+        CashService.listSessions(scope, { page: 1, size: 100 }),
         CashService.current(bookcarsTypes.CashAccountType.Cash, scope),
         CashService.current(bookcarsTypes.CashAccountType.Bank, scope),
       ])
@@ -201,7 +205,13 @@ const CashJournal = () => {
         [bookcarsTypes.CashAccountType.Bank]: currentBank,
       }
       setCurrentByAccount(currents)
-      const orderedSessions = (listedSessions || []).sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime())
+      const listedSessions = [...(listedPage?.rows || [])]
+      for (const currentSession of [currentCash, currentBank]) {
+        if (currentSession && !listedSessions.some((item) => item._id === currentSession._id)) {
+          listedSessions.push(currentSession)
+        }
+      }
+      const orderedSessions = listedSessions.sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime())
       const selectedSession = currents[accountFocus] || orderedSessions.find((item) => item.account === accountFocus) || null
       setSessions(orderedSessions)
       setSession(selectedSession)

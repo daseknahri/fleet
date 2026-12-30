@@ -25,7 +25,7 @@ import i18n from '../lang/i18n'
 import { AgencyPermission, MECHANIC_EXPENSE_AGGREGATE_WINDOW_MS, MECHANIC_EXPENSE_CAP, agencySupplierId, hasAgencyPermission, isMechanicContext, logAdminCrossAgencyAccess, mechanicAggregateExceeded, mechanicExpenseCapExceeded } from '../utils/agencyAuthorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
-import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
+import { DEFAULT_PAGE_SIZE, parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { expenseAlreadyPaid, isBankLikeExpenseMethod, isExpenseAmountBelowPaid, isExpenseOverpay } from '../utils/expensePaymentCap'
 import { backfillExpenseCategories, resolveExpenseClassification } from '../utils/maintenanceCategories'
@@ -436,12 +436,14 @@ const getCarInScope = async (carId: string, supplierId?: string, isAdmin = false
 export const list = async (req: Request, res: Response) => {
   try {
     // F6 / W3 X-1 — server-side pagination + type / date / car filters.
-    // No page/size params keeps the legacy full-array response.
+    // R31 (gap-hunt #5): always one bounded page; no page/size
+    // defaults to page 1 x DEFAULT_PAGE_SIZE, total pinned.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
       sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
     const filter: Record<string, unknown> = { ...getScope(req) }
     if (typeof req.query.type === 'string' && req.query.type) {
       if (!Object.values(bookcarsTypes.MaintenanceExpenseType).includes(req.query.type as bookcarsTypes.MaintenanceExpenseType)) {
@@ -487,28 +489,17 @@ export const list = async (req: Request, res: Response) => {
     if (from || to) {
       filter.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) }
     }
-    if (!parsed.pagination) {
-      const expenses = await MaintenanceExpense.find(filter)
-        .sort({ date: -1, createdAt: -1 })
-        .populate('car', 'name licensePlate')
-        .populate('supplier', 'fullName')
-        .populate('workOrder', 'title status')
-        .populate('category', 'name color systemKey active')
-
-      res.json(expenses.map((expense) => withPaymentState(expense)))
-      return
-    }
     const total = await MaintenanceExpense.countDocuments(filter)
     const expenses = await MaintenanceExpense.find(filter)
-      .sort({ date: -1, createdAt: -1 })
-      .skip(paginationSkip(parsed.pagination))
-      .limit(parsed.pagination.size)
+      .sort({ date: -1, createdAt: -1, _id: -1 })
+      .skip(paginationSkip(pagination))
+      .limit(pagination.size)
       .populate('car', 'name licensePlate')
       .populate('supplier', 'fullName')
       .populate('workOrder', 'title status')
       .populate('category', 'name color systemKey active')
 
-    res.json(pagedResponse(expenses.map((expense) => withPaymentState(expense)), total, parsed.pagination))
+    res.json(pagedResponse(expenses.map((expense) => withPaymentState(expense)), total, pagination))
   } catch (err) {
     logger.error(`[maintenanceExpense.list] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))

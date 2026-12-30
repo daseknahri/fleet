@@ -822,24 +822,41 @@ throw new Error('CONTRACT_OPERATION_FAILED')
 }
 
 export const uploadFile = async (req: Request, res: Response) => {
+  // R31 (gap-hunt #4): the upload lands in a temp file on disk
+  // (diskStorage, mirroring inspection-upload), never in heap. Only
+  // the sniff head is read into memory; the stored file is a
+  // copyFile. The temp file is unlinked in `finally`, so success,
+  // every refusal and every error leave tmpdir clean.
   try {
     const booking = await bookingScope(req)
     const file = req.file
     // Wave 2.8 (C6) — no file may be added to a Cancelled/Void contract.
-    if (!isLiveBooking(booking) || !file || !file.originalname) {
- res.status(404).send('Contract or file not found'); return 
+    if (!isLiveBooking(booking) || !file || !file.originalname || !file.path) {
+ res.status(404).send('Contract or file not found'); return
 }
     // GA-PAR-22: no file may be added to a trashed contract.
     if (booking.deletedAt) {
- res.status(409).send(trashedMessage('booking')); return 
+ res.status(409).send(trashedMessage('booking')); return
 }
     const ext = path.extname(file.originalname).toLowerCase()
     const requestedKind = req.body?.kind
     const isVideo = requestedKind === 'video'
     const maxBytes = isVideo ? 50 * 1024 * 1024 : 5 * 1024 * 1024
     const allowedExt = isVideo ? ['.mp4', '.m4v', '.mov', '.webm'] : ['.jpg', '.jpeg', '.png', '.webp', '.pdf']
-    if (!allowedExt.includes(ext) || file.size <= 0 || file.size > maxBytes || !contentMatchesExtension(file.buffer, ext)) {
- res.status(400).send(isVideo ? 'Invalid video file (MP4/MOV/WebM, max 50 MB)' : 'Invalid contract file'); return 
+    // Sniff head only: magic bytes sit in the first 12 bytes and the
+    // PDF header search window is 1024 bytes (+5 header), so 1032
+    // bytes decides contentMatchesExtension exactly as the whole
+    // buffer did.
+    const head = Buffer.alloc(1032)
+    const handle = await fs.open(file.path, 'r')
+    let bytesRead = 0
+    try {
+      bytesRead = (await handle.read(head, 0, head.length, 0)).bytesRead
+    } finally {
+      await handle.close()
+    }
+    if (!allowedExt.includes(ext) || file.size <= 0 || file.size > maxBytes || !contentMatchesExtension(head.subarray(0, bytesRead), ext)) {
+ res.status(400).send(isVideo ? 'Invalid video file (MP4/MOV/WebM, max 50 MB)' : 'Invalid contract file'); return
 }
     // R16 P2-8 — bind kind (+ inspection type for signatures) into
     // the stored filename; the client echo alone proved nothing.
@@ -858,11 +875,15 @@ export const uploadFile = async (req: Request, res: Response) => {
     }
     const prefix = kind === 'signature' ? `signature-${inspectionType}-` : kind === 'video' ? 'video-' : 'photo-'
     const filename = `${prefix}${crypto.randomUUID()}${ext}`
-    await fs.writeFile(contractFile(String(booking._id), filename), file.buffer, { flag: 'wx' })
+    await fs.copyFile(file.path, contractFile(String(booking._id), filename), fs.constants.COPYFILE_EXCL)
     res.status(201).json({ filename, kind, ...(kind === 'signature' ? { inspectionType } : {}) })
   } catch (err) {
- logger.error('[contractOperations.uploadFile]', err); res.status(400).send('Unable to upload contract file') 
-}
+ logger.error('[contractOperations.uploadFile]', err); res.status(400).send('Unable to upload contract file')
+  } finally {
+    if (req.file?.path) {
+      await fs.unlink(req.file.path).catch(() => undefined)
+    }
+  }
 }
 
 export const getFile = async (req: Request, res: Response) => {

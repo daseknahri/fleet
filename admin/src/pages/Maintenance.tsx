@@ -825,7 +825,7 @@ dueParts.push(`${new Intl.NumberFormat(uiLocale()).format(dueKm)} km`)
         // R19: walk every page (was: silent 1,000-car cap).
         fetchAllPages((page, size) => CarService.getCars('', { suppliers: supplierIds, includeAlreadyBookedCars: true, includeComingSoonCars: true }, page, size)),
 
-        expensesAllowed ? MaintenanceExpenseService.list() : deniedCall(),
+        expensesAllowed ? MaintenanceExpenseService.listAll() : deniedCall(),
 
         MaintenanceScheduleService.listAll(),
 
@@ -2189,7 +2189,7 @@ return
       // a stale dialog must not invite the same tap again.
       let freshRemaining = remaining
       try {
-        const rows = await MaintenanceExpenseService.list()
+        const rows = await MaintenanceExpenseService.listAll()
         setExpenses(rows || [])
         const fresh = (rows || []).find((row) => row._id === paymentTarget._id)
         if (fresh) {

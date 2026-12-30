@@ -1,7 +1,7 @@
 import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
-import { csvDocument, escapeCsvCell as escapeCsv } from '../utils/csv'
+import { CSV_BOM, CSV_EOL, escapeCsvCell as escapeCsv } from '../utils/csv'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import CashSession from '../models/CashSession'
@@ -18,7 +18,7 @@ import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from 
 import { selfDecisionAllowed } from '../utils/approvalPolicy'
 import { postedStatusOr } from '../utils/postedStatus'
 import { parseDateRange } from '../utils/casablancaDate'
-import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
+import { DEFAULT_PAGE_SIZE, parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { renderCashSessionPdf } from '../utils/cashSessionPdf'
 import { drawerTrashedReconciliation } from '../utils/moneyTruth'
 import * as env from '../config/env.config'
@@ -61,12 +61,15 @@ const getScope = (req: Request): Record<string, unknown> => {
 export const listSessions = async (req: Request, res: Response) => {
   try {
     // F6 / W3 X-1 — server-side pagination + status / account filters.
-    // No page/size params keeps the legacy full-array response.
+    // R31 (gap-hunt #5): always one bounded page; no page/size
+    // defaults to page 1 x DEFAULT_PAGE_SIZE (fines shape), total
+    // pinned so no session silently vanishes past page 1.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
       sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
     const filter: Record<string, unknown> = { ...getScope(req) }
     if (typeof req.query.status === 'string' && req.query.status) {
       if (!Object.values(bookcarsTypes.CashSessionStatus).includes(req.query.status as bookcarsTypes.CashSessionStatus)) {
@@ -82,13 +85,9 @@ export const listSessions = async (req: Request, res: Response) => {
       }
       filter.account = req.query.account
     }
-    if (!parsed.pagination) {
-      res.json(await CashSession.find(filter).sort({ openedAt: -1 }))
-      return
-    }
     const total = await CashSession.countDocuments(filter)
-    const sessions = await CashSession.find(filter).sort({ openedAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size)
-    res.json(pagedResponse(sessions, total, parsed.pagination))
+    const sessions = await CashSession.find(filter).sort({ openedAt: -1, _id: -1 }).skip(paginationSkip(pagination)).limit(pagination.size)
+    res.json(pagedResponse(sessions, total, pagination))
 } catch (err) {
  logger.error('[cash.listSessions]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
@@ -219,13 +218,14 @@ export const listMovements = async (req: Request, res: Response) => {
  res.sendStatus(404); return 
 }
     // F6 / W3 X-1 — server-side pagination + direction / source /
-    // status filters. No page/size params keeps the legacy full-array
-    // response.
+    // status filters. R31 (gap-hunt #5): always one bounded page;
+    // no page/size defaults to page 1 x DEFAULT_PAGE_SIZE.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
       sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
     const filter: Record<string, unknown> = { session: session._id, ...getScope(req) }
     if (typeof req.query.direction === 'string' && req.query.direction) {
       if (!Object.values(bookcarsTypes.CashMovementDirection).includes(req.query.direction as bookcarsTypes.CashMovementDirection)) {
@@ -248,13 +248,9 @@ export const listMovements = async (req: Request, res: Response) => {
       }
       filter.status = req.query.status
     }
-    if (!parsed.pagination) {
-      res.json(await CashMovement.find(filter).sort({ date: -1, createdAt: -1 }))
-      return
-    }
     const total = await CashMovement.countDocuments(filter)
-    const movements = await CashMovement.find(filter).sort({ date: -1, createdAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size)
-    res.json(pagedResponse(movements, total, parsed.pagination))
+    const movements = await CashMovement.find(filter).sort({ date: -1, createdAt: -1, _id: -1 }).skip(paginationSkip(pagination)).limit(pagination.size)
+    res.json(pagedResponse(movements, total, pagination))
   } catch (err) {
  logger.error('[cash.listMovements]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
@@ -1141,7 +1137,11 @@ export const computeSessionBalance = (
 
 const JOURNAL_UNLINKED_CAP = 100
 
-const buildJournal = async (req: Request) => {
+// R31 (gap-hunt #5): the journal context (session scope, Casablanca
+// date window, keyword, movement filter) is shared by the JSON
+// journal and the streamed CSV export, so both validate and scope
+// identically and every refusal lands before any CSV byte.
+const journalContext = async (req: Request) => {
   const sessionId = req.query.sessionId
   if (typeof sessionId !== 'string' || !mongoose.isValidObjectId(sessionId)) {
     throw new Error('Invalid cash session')
@@ -1165,62 +1165,18 @@ const buildJournal = async (req: Request) => {
   if (from || to) {
     movementFilter.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) }
   }
-  const movements = await CashMovement.find(movementFilter)
-    .sort({ date: -1, createdAt: -1 })
-    // R6-32 — the populate carries the linked payment's method,
-    // so the journal row (and the admin page) can show it instead
-    // of guessing the session account's method.
-    .populate({ path: 'rentalPayment', select: 'booking purpose direction status method', populate: { path: 'booking', select: 'reference deletedAt' } })
-    // 25 Dec 2026 (fullproc C) - an expense-payment Out names what it
-    // paid (type + car + plate) in the journal and CSV.
-    .populate({ path: 'expensePayment', select: 'expense method', populate: { path: 'expense', select: 'type vendor car', populate: { path: 'car', select: 'name licensePlate' } } })
-    .lean()
-  const filtered = keyword
-    ? movements.filter((movement) => {
-      const row = journalRowOf(movement as Parameters<typeof journalRowOf>[0])
-      return `${movement.reference || ''} ${movement.note || ''} ${movement.source || ''} ${row.expenseType || ''} ${row.expenseCarName || ''} ${row.expenseCarPlate || ''} ${row.expenseVendor || ''}`.toLocaleLowerCase().includes(keyword)
-    })
-    : movements
-  // Wave 2.6 — the journal's buckets come from the shared helper, the
-  // same one close() uses (M8: deposit refunds now count).
-  const buckets = computeSessionBalance(session.openingBalance, session.currency, filtered)
-  // R7-10 — expectedBalance is a point-in-time session figure
-  // (opening + ALL confirmed movements), not a period figure: under
-  // a date filter the filtered buckets would state opening + in-range
-  // movements as the session balance, disagreeing with close() and
-  // the Z-report. The row list and the period buckets stay filtered;
-  // only expectedBalance comes from the session's full movement set.
-  const fullBuckets = (from || to)
-    ? computeSessionBalance(session.openingBalance, session.currency, await CashMovement.find({ session: session._id }).lean())
-    : buckets
-  // OpFix26 A residual 3: movements linked to trashed bookings stay
-  // in every bucket and in expectedBalance (real drawer money); the
-  // totals additionally name how much of the balance they are, over
-  // the same filtered movement set as the period buckets.
-  const trashedDrawer = drawerTrashedReconciliation(filtered.map((movement) => ({
-    amount: movement.amount,
-    direction: movement.direction,
-    status: movement.status,
-    bookingTrashed: journalRowOf(movement as Parameters<typeof journalRowOf>[0]).bookingTrashed,
-  })))
-  const totals: bookcarsTypes.CashJournalTotals = {
-    openingBalance: normalizeLedgerAmount(session.openingBalance, session.currency),
-    income: buckets.income,
-    expenses: buckets.expenses,
-    deposits: buckets.deposits,
-    depositRefunds: buckets.depositRefunds,
-    net: buckets.net,
-    pendingIn: buckets.pendingIn,
-    pendingOut: buckets.pendingOut,
-    expectedBalance: fullBuckets.expectedBalance,
-    currency: session.currency,
-    trashedIn: trashedDrawer.trashedIn,
-    trashedOut: trashedDrawer.trashedOut,
-    trashedNet: trashedDrawer.trashedNet,
-    trashedCount: trashedDrawer.trashedCount,
-    trashedPendingIn: trashedDrawer.trashedPendingIn,
-    trashedPendingOut: trashedDrawer.trashedPendingOut,
-  }
+  return { session, from, to, keyword, movementFilter }
+}
+
+// R31 (gap-hunt #5): the C-7 unlinked reconciliation (cash + bank,
+// capped rows with true counts/totals) is shared by the JSON journal
+// and the streamed CSV export — one definition, byte-identical
+// figures in both artifacts.
+const journalUnlinked = async (
+  session: { supplier: mongoose.Types.ObjectId, currency: string },
+  from: Date | null,
+  to: Date | null,
+) => {
   // C-7 reconciliation: posted cash payments of this agency with no
   // drawer movement (no open session when posted, or pre-linkage).
   // Pending payments are not money yet and never listed here.
@@ -1329,15 +1285,79 @@ const buildJournal = async (req: Request) => {
     currency: payment.currency || session.currency,
   }))
   return {
-    session,
-    movements: filtered,
-    totals,
     unlinkedCashPayments,
     unlinkedCashTotal: normalizeLedgerAmount(Number(unlinkedTotalRows[0]?.total || 0), session.currency),
     unlinkedCashCount,
     unlinkedBankPayments,
     unlinkedBankTotal: normalizeLedgerAmount(Number(unlinkedBankTotalRows[0]?.total || 0), session.currency),
     unlinkedBankCount,
+  }
+}
+
+const buildJournal = async (req: Request) => {
+  const { session, from, to, keyword, movementFilter } = await journalContext(req)
+  const movements = await CashMovement.find(movementFilter)
+    .sort({ date: -1, createdAt: -1 })
+    // R6-32 — the populate carries the linked payment's method,
+    // so the journal row (and the admin page) can show it instead
+    // of guessing the session account's method.
+    .populate({ path: 'rentalPayment', select: 'booking purpose direction status method', populate: { path: 'booking', select: 'reference deletedAt' } })
+    // 25 Dec 2026 (fullproc C) - an expense-payment Out names what it
+    // paid (type + car + plate) in the journal and CSV.
+    .populate({ path: 'expensePayment', select: 'expense method', populate: { path: 'expense', select: 'type vendor car', populate: { path: 'car', select: 'name licensePlate' } } })
+    .lean()
+  const filtered = keyword
+    ? movements.filter((movement) => {
+      const row = journalRowOf(movement as Parameters<typeof journalRowOf>[0])
+      return `${movement.reference || ''} ${movement.note || ''} ${movement.source || ''} ${row.expenseType || ''} ${row.expenseCarName || ''} ${row.expenseCarPlate || ''} ${row.expenseVendor || ''}`.toLocaleLowerCase().includes(keyword)
+    })
+    : movements
+  // Wave 2.6 — the journal's buckets come from the shared helper, the
+  // same one close() uses (M8: deposit refunds now count).
+  const buckets = computeSessionBalance(session.openingBalance, session.currency, filtered)
+  // R7-10 — expectedBalance is a point-in-time session figure
+  // (opening + ALL confirmed movements), not a period figure: under
+  // a date filter the filtered buckets would state opening + in-range
+  // movements as the session balance, disagreeing with close() and
+  // the Z-report. The row list and the period buckets stay filtered;
+  // only expectedBalance comes from the session's full movement set.
+  const fullBuckets = (from || to)
+    ? computeSessionBalance(session.openingBalance, session.currency, await CashMovement.find({ session: session._id }).lean())
+    : buckets
+  // OpFix26 A residual 3: movements linked to trashed bookings stay
+  // in every bucket and in expectedBalance (real drawer money); the
+  // totals additionally name how much of the balance they are, over
+  // the same filtered movement set as the period buckets.
+  const trashedDrawer = drawerTrashedReconciliation(filtered.map((movement) => ({
+    amount: movement.amount,
+    direction: movement.direction,
+    status: movement.status,
+    bookingTrashed: journalRowOf(movement as Parameters<typeof journalRowOf>[0]).bookingTrashed,
+  })))
+  const totals: bookcarsTypes.CashJournalTotals = {
+    openingBalance: normalizeLedgerAmount(session.openingBalance, session.currency),
+    income: buckets.income,
+    expenses: buckets.expenses,
+    deposits: buckets.deposits,
+    depositRefunds: buckets.depositRefunds,
+    net: buckets.net,
+    pendingIn: buckets.pendingIn,
+    pendingOut: buckets.pendingOut,
+    expectedBalance: fullBuckets.expectedBalance,
+    currency: session.currency,
+    trashedIn: trashedDrawer.trashedIn,
+    trashedOut: trashedDrawer.trashedOut,
+    trashedNet: trashedDrawer.trashedNet,
+    trashedCount: trashedDrawer.trashedCount,
+    trashedPendingIn: trashedDrawer.trashedPendingIn,
+    trashedPendingOut: trashedDrawer.trashedPendingOut,
+  }
+  const unlinked = await journalUnlinked(session, from, to)
+  return {
+    session,
+    movements: filtered,
+    totals,
+    ...unlinked,
   }
 }
 
@@ -1434,28 +1454,273 @@ export const journal = async (req: Request, res: Response) => {
 
 
 export const journalCsv = async (req: Request, res: Response) => {
+  // R31 (gap-hunt #5) — streamed, never truncated: the journal CSV
+  // is the filed audit artifact, so there is no movement row cap.
+  // The old handler built the whole journal (every movement with
+  // populates) plus the whole CSV document in memory; now an
+  // aggregation cursor (batch 500) resolves the linked payment /
+  // booking / expense / car by $lookup and each row is written as
+  // it arrives, with drain backpressure and cursor close on client
+  // disconnect — the R27 payments-export shape. Memory is bounded
+  // by the batch, not the session. Header, column order, escaping,
+  // BOM, CRLF, summary and unlinked sections are byte-identical to
+  // the old csvDocument output; sort keeps date/createdAt desc with
+  // _id as the tiebreak the old sort left undefined, so no row can
+  // repeat or vanish between batches. Totals accumulate per row
+  // (raw sums, normalised once — computeSessionBalance semantics)
+  // and the summary is written after the rows, exactly where it
+  // always sat. The unlinked section keeps its stated 100-row cap
+  // with true counts (journalUnlinked, shared with the JSON door).
+  let cursor: { close: () => Promise<void> } | undefined
+  let streaming = false
   try {
-    const built = await buildJournal(req)
+    const { session, from, to, keyword, movementFilter } = await journalContext(req)
+    const unlinked = await journalUnlinked(session, from, to)
+    // R7-10 — expectedBalance is the session figure (opening + ALL
+    // confirmed movements), not the filtered period figure. Under a
+    // date filter it comes from one conditional-sum aggregate over
+    // the whole session, never from loading every movement.
+    let fullExpectedBalance: number | undefined
+    if (from || to) {
+      const confirmed = { $in: [{ $ifNull: ['$status', ''] }, ['', 'confirmed']] }
+      const deposit = { $eq: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Deposit] }
+      const bucket = (direction: bookcarsTypes.CashMovementDirection, isDeposit: boolean) => ({
+        $sum: {
+          $cond: [
+            { $and: [confirmed, { $eq: ['$direction', direction] }, isDeposit ? deposit : { $not: [deposit] }] },
+            '$amount',
+            0,
+          ],
+        },
+      })
+      const fullRows = await CashMovement.aggregate([
+        { $match: { session: session._id } },
+        {
+          $group: {
+            _id: null,
+            income: bucket(bookcarsTypes.CashMovementDirection.In, false),
+            expenses: bucket(bookcarsTypes.CashMovementDirection.Out, false),
+            deposits: bucket(bookcarsTypes.CashMovementDirection.In, true),
+            depositRefunds: bucket(bookcarsTypes.CashMovementDirection.Out, true),
+          },
+        },
+      ])
+      const full = fullRows[0] || { income: 0, expenses: 0, deposits: 0, depositRefunds: 0 }
+      fullExpectedBalance = normalizeLedgerAmount(
+        session.openingBalance
+        + normalizeLedgerAmount(Number(full.income || 0), session.currency)
+        + normalizeLedgerAmount(Number(full.deposits || 0), session.currency)
+        - normalizeLedgerAmount(Number(full.expenses || 0), session.currency)
+        - normalizeLedgerAmount(Number(full.depositRefunds || 0), session.currency),
+        session.currency,
+      )
+    }
+    const pipeline: mongoose.PipelineStage[] = [
+      { $match: movementFilter },
+      { $sort: { date: -1, createdAt: -1, _id: -1 } },
+      {
+        $lookup: {
+          from: 'RentalPayment',
+          localField: 'rentalPayment',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, booking: 1, method: 1 } }],
+          as: '_rp',
+        },
+      },
+      { $addFields: { _rpDoc: { $first: '$_rp' } } },
+      {
+        $lookup: {
+          from: 'Booking',
+          localField: '_rpDoc.booking',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, reference: 1, deletedAt: 1 } }],
+          as: '_booking',
+        },
+      },
+      {
+        $lookup: {
+          from: 'MaintenanceExpensePayment',
+          localField: 'expensePayment',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, expense: 1, method: 1 } }],
+          as: '_ep',
+        },
+      },
+      { $addFields: { _epDoc: { $first: '$_ep' } } },
+      {
+        $lookup: {
+          from: 'MaintenanceExpense',
+          localField: '_epDoc.expense',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, type: 1, vendor: 1, car: 1 } }],
+          as: '_exp',
+        },
+      },
+      { $addFields: { _expDoc: { $first: '$_exp' } } },
+      {
+        $lookup: {
+          from: 'Car',
+          localField: '_expDoc.car',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, name: 1, licensePlate: 1 } }],
+          as: '_car',
+        },
+      },
+      {
+        $project: {
+          _id: 1,
+          date: 1,
+          direction: 1,
+          source: 1,
+          status: 1,
+          purpose: 1,
+          reference: 1,
+          note: 1,
+          amount: 1,
+          rentalPayment: {
+            $cond: [
+              { $ifNull: ['$_rpDoc', false] },
+              { _id: '$_rpDoc._id', method: '$_rpDoc.method', booking: { $first: '$_booking' } },
+              null,
+            ],
+          },
+          expensePayment: {
+            $cond: [
+              { $ifNull: ['$_epDoc', false] },
+              {
+                _id: '$_epDoc._id',
+                method: '$_epDoc.method',
+                expense: {
+                  $cond: [
+                    { $ifNull: ['$_expDoc', false] },
+                    {
+                      _id: '$_expDoc._id',
+                      type: '$_expDoc.type',
+                      vendor: '$_expDoc.vendor',
+                      car: { $first: '$_car' },
+                    },
+                    null,
+                  ],
+                },
+              },
+              null,
+            ],
+          },
+        },
+      },
+    ]
     const header = 'date,direction,source,status,purpose,reference,note,amount,currency,linkedPayment,bookingReference,bookingTrashed,expenseType,expenseCar,expensePlate,expenseVendor'
-    const lines = built.movements.map(journalRowOf).map((row) => [
-      row.date ? new Date(row.date).toISOString() : '',
-      row.direction,
-      row.source,
-      row.status,
-      row.purpose || '',
-      row.reference || '',
-      row.note || '',
-      Number(row.amount || 0).toFixed(2),
-      built.totals.currency,
-      row.rentalPayment || '',
-      row.bookingReference || '',
-      row.bookingTrashed ? 'true' : 'false',
-      row.expenseType || '',
-      row.expenseCarName || '',
-      row.expenseCarPlate || '',
-      row.expenseVendor || '',
-    ].map(escapeCsv).join(','))
-    const t = built.totals
+    cursor = CashMovement.aggregate(pipeline).cursor({ batchSize: 500 })
+    res.type('text/csv')
+      .set('Content-Disposition', `attachment; filename="gestion-auto-cash-journal-${session._id}.csv"`)
+    streaming = true
+    const write = async (chunk: string): Promise<boolean> => {
+      if (res.writableEnded || res.destroyed) {
+        return false
+      }
+      if (res.write(chunk)) {
+        return true
+      }
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          res.removeListener('drain', done)
+          res.removeListener('close', done)
+          resolve()
+        }
+        res.once('drain', done)
+        res.once('close', done)
+      })
+      return !res.writableEnded && !res.destroyed
+    }
+    if (!await write(CSV_BOM + header + CSV_EOL)) {
+      await cursor.close()
+      return
+    }
+    // Per-row accumulators mirroring computeSessionBalance +
+    // drawerTrashedReconciliation over the filtered movement set.
+    const raw = {
+      income: 0, expenses: 0, deposits: 0, depositRefunds: 0, pendingIn: 0, pendingOut: 0,
+      trashedIn: 0, trashedOut: 0, trashedCount: 0, trashedPendingIn: 0, trashedPendingOut: 0,
+    }
+    for await (const movement of cursor as unknown as AsyncIterable<Record<string, unknown>>) {
+      const row = journalRowOf(movement as unknown as Parameters<typeof journalRowOf>[0])
+      if (keyword
+        && !`${movement.reference || ''} ${movement.note || ''} ${movement.source || ''} ${row.expenseType || ''} ${row.expenseCarName || ''} ${row.expenseCarPlate || ''} ${row.expenseVendor || ''}`.toLocaleLowerCase().includes(keyword)) {
+        continue
+      }
+      const amount = Number(movement.amount || 0)
+      const isDeposit = movement.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
+      if (movement.status === 'pending') {
+        if (movement.direction === bookcarsTypes.CashMovementDirection.In) raw.pendingIn += amount
+        else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) raw.pendingOut += amount
+      } else if (movement.direction === bookcarsTypes.CashMovementDirection.In) {
+        if (isDeposit) raw.deposits += amount
+        else raw.income += amount
+      } else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) {
+        if (isDeposit) raw.depositRefunds += amount
+        else raw.expenses += amount
+      }
+      if (row.bookingTrashed) {
+        if (movement.status === 'pending') {
+          if (movement.direction === bookcarsTypes.CashMovementDirection.In) raw.trashedPendingIn += amount
+          else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) raw.trashedPendingOut += amount
+        } else if (movement.direction === bookcarsTypes.CashMovementDirection.In) {
+          raw.trashedIn += amount
+          raw.trashedCount += 1
+        } else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) {
+          raw.trashedOut += amount
+          raw.trashedCount += 1
+        }
+      }
+      const line = [
+        row.date ? new Date(row.date).toISOString() : '',
+        row.direction,
+        row.source,
+        row.status,
+        row.purpose || '',
+        row.reference || '',
+        row.note || '',
+        Number(row.amount || 0).toFixed(2),
+        session.currency,
+        row.rentalPayment || '',
+        row.bookingReference || '',
+        row.bookingTrashed ? 'true' : 'false',
+        row.expenseType || '',
+        row.expenseCarName || '',
+        row.expenseCarPlate || '',
+        row.expenseVendor || '',
+      ].map(escapeCsv).join(',')
+      if (!await write(line + CSV_EOL)) {
+        await cursor.close()
+        return
+      }
+    }
+    const round2 = (value: number) => Math.round(value * 100) / 100
+    const income = normalizeLedgerAmount(raw.income, session.currency)
+    const expenses = normalizeLedgerAmount(raw.expenses, session.currency)
+    const deposits = normalizeLedgerAmount(raw.deposits, session.currency)
+    const depositRefunds = normalizeLedgerAmount(raw.depositRefunds, session.currency)
+    const t: bookcarsTypes.CashJournalTotals = {
+      openingBalance: normalizeLedgerAmount(session.openingBalance, session.currency),
+      income,
+      expenses,
+      deposits,
+      depositRefunds,
+      net: normalizeLedgerAmount(income - expenses, session.currency),
+      pendingIn: normalizeLedgerAmount(raw.pendingIn, session.currency),
+      pendingOut: normalizeLedgerAmount(raw.pendingOut, session.currency),
+      expectedBalance: fullExpectedBalance ?? normalizeLedgerAmount(
+        session.openingBalance + income + deposits - expenses - depositRefunds,
+        session.currency,
+      ),
+      currency: session.currency,
+      trashedIn: round2(raw.trashedIn),
+      trashedOut: round2(raw.trashedOut),
+      trashedNet: round2(round2(raw.trashedIn) - round2(raw.trashedOut)),
+      trashedCount: raw.trashedCount,
+      trashedPendingIn: round2(raw.trashedPendingIn),
+      trashedPendingOut: round2(raw.trashedPendingOut),
+    }
     const summary = [
       '',
       ['summary', 'openingBalance', t.openingBalance.toFixed(2), t.currency].map(escapeCsv).join(','),
@@ -1472,10 +1737,10 @@ export const journalCsv = async (req: Request, res: Response) => {
       ['summary', 'trashedOut', (t.trashedOut || 0).toFixed(2), t.currency].map(escapeCsv).join(','),
       ['summary', 'trashedNet', (t.trashedNet || 0).toFixed(2), t.currency].map(escapeCsv).join(','),
       ['summary', 'trashedCount', String(t.trashedCount || 0), t.currency].map(escapeCsv).join(','),
-      ['summary', 'unlinkedCashTotal', built.unlinkedCashTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
+      ['summary', 'unlinkedCashTotal', unlinked.unlinkedCashTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
       // R7-26 — the unlinked-bank total was missing from the export
       // while the unlinked-cash total was present.
-      ['summary', 'unlinkedBankTotal', built.unlinkedBankTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
+      ['summary', 'unlinkedBankTotal', unlinked.unlinkedBankTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
     ]
     // R8-26 — the CSV is the filed audit artifact: it carried the
     // unlinked totals but none of the rows, while the JSON endpoint
@@ -1496,18 +1761,34 @@ export const journalCsv = async (req: Request, res: Response) => {
     ].map(escapeCsv).join(',')
     const unlinkedSection = [
       '',
-      ['section', 'unlinkedCashPayments', `count: ${built.unlinkedCashCount} (showing ${built.unlinkedCashPayments.length})`].map(escapeCsv).join(','),
+      ['section', 'unlinkedCashPayments', `count: ${unlinked.unlinkedCashCount} (showing ${unlinked.unlinkedCashPayments.length})`].map(escapeCsv).join(','),
       unlinkedHeader,
-      ...built.unlinkedCashPayments.map(unlinkedRowOf),
-      ['section', 'unlinkedBankPayments', `count: ${built.unlinkedBankCount} (showing ${built.unlinkedBankPayments.length})`].map(escapeCsv).join(','),
+      ...unlinked.unlinkedCashPayments.map(unlinkedRowOf),
+      ['section', 'unlinkedBankPayments', `count: ${unlinked.unlinkedBankCount} (showing ${unlinked.unlinkedBankPayments.length})`].map(escapeCsv).join(','),
       unlinkedHeader,
-      ...built.unlinkedBankPayments.map(unlinkedRowOf),
+      ...unlinked.unlinkedBankPayments.map(unlinkedRowOf),
     ]
-    res.type('text/csv')
-      .set('Content-Disposition', `attachment; filename="gestion-auto-cash-journal-${built.session._id}.csv"`)
-      .send(csvDocument([header, ...lines, ...summary, ...unlinkedSection]))
+    for (const line of [...summary, ...unlinkedSection]) {
+      if (!await write(line + CSV_EOL)) {
+        await cursor.close()
+        return
+      }
+    }
+    res.end()
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Cash journal export failed'
+    if (cursor) {
+      await cursor.close().catch(() => undefined)
+    }
+    if (streaming || res.headersSent) {
+      // Headers (and possibly rows) are already on the wire: an error
+      // body would corrupt the CSV. Destroying the response is the
+      // honest signal that the export is incomplete — the accountant
+      // must never mistake a cut file for a complete one.
+      logger.error('[cash.journalCsv]', err)
+      res.destroy(err instanceof Error ? err : undefined)
+      return
+    }
     if (message === 'Cash session not found') {
       res.status(404).send(message)
       return
@@ -1516,7 +1797,6 @@ export const journalCsv = async (req: Request, res: Response) => {
     res.status(400).send(message === 'Invalid cash session' || message === 'Invalid journal date filter' ? message : i18n.t('ERROR'))
   }
 }
-
 
 // ---------------------------------------------------------------------
 // GA-PAR-24 — per-session closing (Z) report. On-demand pdf-lib PDF in

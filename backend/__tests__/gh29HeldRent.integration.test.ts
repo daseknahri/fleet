@@ -183,7 +183,7 @@ describe('GH-29 held rent on invoices', () => {
       .get('/api/invoices')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(listed.status).toBe(200)
-    const row = (listed.body as any[]).find((item) => item._id === invoice._id.toString())
+    const row = (listed.body.rows as any[]).find((item) => item._id === invoice._id.toString())
     expect(row).toBeTruthy()
     expect(row.heldRentAmount).toBe(0)
   })

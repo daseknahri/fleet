@@ -608,7 +608,7 @@ describe('F7 / W3 B-5 - GA5: ledger postings reach the issued invoice', () => {
     expect(paid.status).toBe(201)
     const listed = await get(ownerToken, '/api/invoices')
     expect(listed.status).toBe(200)
-    const row = (listed.body as Array<any>).find((inv) => inv._id === invoiceId)
+    const row = (listed.body.rows as Array<any>).find((inv) => inv._id === invoiceId)
     expect(row.paidAmount).toBe(200)
     expect(row.paymentStatus).toBe('partial')
     expect(row.payments.map(String)).toContain(paid.body._id)
@@ -635,7 +635,7 @@ describe('F7 / W3 B-5 - GA5: ledger postings reach the issued invoice', () => {
     expect(paid.status).toBe(201)
     const listed = await get(ownerToken, '/api/invoices')
     expect(listed.status).toBe(200)
-    const row = (listed.body as Array<any>).find((inv) => inv._id === invoiceId)
+    const row = (listed.body.rows as Array<any>).find((inv) => inv._id === invoiceId)
     // R7-04 — under the production transaction path the link's
     // recompute ran outside the session and paidAmount stayed 0.
     // This test only discriminates with transactions on: run it
@@ -658,12 +658,12 @@ describe('F7 / W3 B-5 - GA5: ledger postings reach the issued invoice', () => {
     })
     expect(paid.status).toBe(201)
     const before = await get(ownerToken, '/api/invoices')
-    const draft = (before.body as Array<any>).find((inv) => inv._id === invoiceId)
+    const draft = (before.body.rows as Array<any>).find((inv) => inv._id === invoiceId)
     expect(draft.paidAmount).toBe(0)
     const issued = await post(ownerToken, `/api/invoices/${invoiceId}/issue`, {})
     expect(issued.status).toBe(200)
     const after = await get(ownerToken, '/api/invoices')
-    const row = (after.body as Array<any>).find((inv) => inv._id === invoiceId)
+    const row = (after.body.rows as Array<any>).find((inv) => inv._id === invoiceId)
     expect(row.paidAmount).toBe(200)
     expect(row.paymentStatus).toBe('partial')
   })

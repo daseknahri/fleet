@@ -10,8 +10,33 @@ export type InvoiceWithApproval = bookcarsTypes.Invoice & {
   approvalNote?: string
 }
 
-export const list = (): Promise<InvoiceWithApproval[]> =>
-  axiosInstance.get('/api/invoices', { withCredentials: true }).then((res) => res.data)
+// R31 (gap-hunt #5): one bounded server page {rows,total,page,size}
+// (no page/size defaults server-side to page 1 x 50). The Invoices
+// page filters/searches the whole book client-side, so listAll
+// walks the bounded pages — every response stays bounded and no
+// invoice past page 1 silently vanishes (work-order pattern).
+export interface ListParams {
+  page?: number
+  size?: number
+  status?: bookcarsTypes.InvoiceStatus
+}
+
+export const list = (params: ListParams = {}): Promise<bookcarsTypes.PagedResult<InvoiceWithApproval>> =>
+  axiosInstance.get('/api/invoices', { params, withCredentials: true }).then((res) => res.data)
+
+export const listAll = async (params: Omit<ListParams, 'page' | 'size'> = {}): Promise<InvoiceWithApproval[]> => {
+  const size = 100
+  const first = await list({ ...params, page: 1, size })
+  const rows = [...first.rows]
+  const pages = Math.ceil(first.total / size)
+  for (let page = 2; page <= pages; page += 1) {
+    // Sequential on purpose: one bounded page at a time (small VPS).
+    const next = await list({ ...params, page, size })
+    rows.push(...next.rows)
+  }
+  return rows
+}
+
 
 export const create = (data: bookcarsTypes.CreateInvoicePayload): Promise<InvoiceWithApproval> =>
   axiosInstance.post('/api/invoices', data, { withCredentials: true }).then((res) => res.data)

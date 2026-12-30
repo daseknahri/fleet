@@ -4,12 +4,14 @@ import * as bookcarsTypes from ':bookcars-types'
 // F6 / W3 X-1 — server-side pagination for the finance list endpoints
 // (payments, invoices, expenses, cash sessions/movements), following the
 // existing `page`/`size` convention (booking/car/location lists use
-// path params; these GET lists use query params so the unpaginated
-// legacy response stays the default).
+// path params; these GET lists use query params).
 //
-// - No `page`/`size` query param: `null` — the endpoint returns the full
-//   filtered array exactly as before (existing admin pages and tests
-//   keep working while they migrate).
+// R31 (gap-hunt #5): the migration is done — every finance list is
+// always one bounded page {rows,total,page,size} (the fines shape).
+// - No `page`/`size` query param: `null` here, and the controller
+//   defaults it to page 1 x DEFAULT_PAGE_SIZE. The legacy full-array
+//   response is gone; admin callers that need the whole operational
+//   set walk the bounded pages (listAll), so no row silently vanishes.
 // - Either param present: `{ page, size }` — page defaults to 1, size
 //   defaults to DEFAULT_PAGE_SIZE, size is capped at MAX_PAGE_SIZE.
 // - Invalid values: `{ error }` — the controller answers 400 with the

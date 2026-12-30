@@ -310,16 +310,10 @@ const Payments = () => {
       setBookings(bookingResult?.rows || [])
       setPickerTotal(bookingResult?.total || 0)
       setPickerPartial(Boolean(bookingResult?.fallback))
-      // F6 / W3 X-1 — the table is server-paginated; the service returns
-      // the envelope when page/size are given (a bare array only for the
-      // legacy no-params call, which this page no longer makes).
-      if (Array.isArray(paymentPage)) {
-        setPayments(paymentPage)
-        setPaymentsTotal(paymentPage.length)
-      } else {
-        setPayments(paymentPage.rows)
-        setPaymentsTotal(paymentPage.total)
-      }
+      // F6 / W3 X-1 — the table is server-paginated. R31: the
+      // envelope {rows,total,page,size} is the only shape.
+      setPayments(paymentPage.rows)
+      setPaymentsTotal(paymentPage.total)
       loadedPageRef.current = Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1)
       loadedTrashedRef.current = (['only', 'include'] as string[]).includes(new URLSearchParams(window.location.search).get('trashed') || '')
         ? new URLSearchParams(window.location.search).get('trashed') as 'only' | 'include'
@@ -807,13 +801,8 @@ const Payments = () => {
         if (cancelled) {
           return
         }
-        if (Array.isArray(res)) {
-          setPayments(res)
-          setPaymentsTotal(res.length)
-        } else {
-          setPayments(res.rows)
-          setPaymentsTotal(res.total)
-        }
+        setPayments(res.rows)
+        setPaymentsTotal(res.total)
         loadedPageRef.current = page
         loadedTrashedRef.current = trashedFilter
       })

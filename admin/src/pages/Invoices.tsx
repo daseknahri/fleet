@@ -286,12 +286,12 @@ const Invoices = () => {
         ? bookcarsHelper.flattenSuppliers(await SupplierService.getAllSuppliers())
         : [agencyPermissions?.supplier || user._id || '']
       const [invoiceRows, bookingResult, paymentRows, approvalRows, quoteRows, carResult, driverResult] = await Promise.all([
-        InvoiceService.list(),
+        InvoiceService.listAll(),
         // R23: ONE recent slim page (was: walk the whole slim book);
         // typing in the dialogs searches server-side. Loud fallback
         // walk inside the service if the slim endpoint fails.
         BookingService.searchBookingPicker(supplierIds, Object.values(bookcarsTypes.BookingStatus), ''),
-        canReadPayments ? RentalPaymentService.list() : Promise.resolve([] as bookcarsTypes.RentalPayment[]),
+        canReadPayments ? RentalPaymentService.listAll() : Promise.resolve([] as bookcarsTypes.RentalPayment[]),
         // R27 (residual #4) - bounded page, pending first: the
         // blocking (pending) invoice approvals are the ones this
         // surface must never miss; decided state also rides on
@@ -310,7 +310,7 @@ const Invoices = () => {
       setPickerSuppliers(supplierIds)
       setBookings(bookingResult?.rows || [])
       setPickerPartial(Boolean(bookingResult?.fallback || carResult?.partial || driverResult?.partial))
-      setPayments(Array.isArray(paymentRows) ? paymentRows : paymentRows?.rows || [])
+      setPayments(paymentRows || [])
       setApprovals(approvalRows || [])
       setQuotes(quoteRows?.rows || [])
       setQuoteTotal(quoteRows?.total || 0)

@@ -185,7 +185,7 @@ const CarExpensesSection = ({ car, supplier, canSeeCredit, fixedOnly }: Props) =
         MaintenanceCategoryService.list().catch(() => []),
         // Fixed · one-time rows for this car (period bills excluded:
         // they belong to the due list, not a second group).
-        MaintenanceExpenseService.list().catch(() => []),
+        MaintenanceExpenseService.listAll(car?._id ? { car: car._id } : {}).catch(() => []),
       ])
       const rowCarId = (row: { car?: string | { _id?: string } | null }) => (
         typeof row.car === 'string' ? row.car : row.car?._id

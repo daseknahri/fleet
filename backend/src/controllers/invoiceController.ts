@@ -18,7 +18,7 @@ import { renderInvoicePdf } from '../utils/invoicePdf'
 import { emailDriver } from '../utils/driverEmail'
 import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
 import { voidInvoiceSet } from '../utils/invoiceVoid'
-import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
+import { DEFAULT_PAGE_SIZE, parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import ContractCharge from '../models/ContractCharge'
 import { buildInvoiceLines } from '../utils/invoiceLines'
 import { formatInvoiceNumber, unnumberedInvoiceFilter } from '../utils/invoiceNumber'
@@ -161,13 +161,17 @@ const withReceivedTruth = async (item: env.Invoice) => {
 
 export const list = async (req: Request, res: Response) => {
   try {
-    // F6 / W3 X-1 — server-side pagination + status filter. No
-    // page/size params keeps the legacy full-array response.
+    // F6 / W3 X-1 — server-side pagination + status filter.
+    // R31 (gap-hunt #5): always one bounded page; no page/size
+    // defaults to page 1 x DEFAULT_PAGE_SIZE, total pinned. The
+    // received-truth enrichment runs on the page only, never the
+    // whole invoice book.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
       sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
     const filter: Record<string, unknown> = { ...scope(req) }
     // OpFix25 A gap 1: invoices of trashed bookings leave the list
     // (and its count/pagination) with their booking; restoring the
@@ -187,15 +191,10 @@ export const list = async (req: Request, res: Response) => {
       }
       filter.status = req.query.status
     }
-    if (!parsed.pagination) {
-      const found = await Invoice.find(filter).sort({ createdAt: -1 }).populate(populate)
-      res.json(await Promise.all(found.map((item) => withReceivedTruth(item as unknown as env.Invoice))))
-      return
-    }
     const total = await Invoice.countDocuments(filter)
-    const invoices = await Invoice.find(filter).sort({ createdAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size).populate(populate)
+    const invoices = await Invoice.find(filter).sort({ createdAt: -1, _id: -1 }).skip(paginationSkip(pagination)).limit(pagination.size).populate(populate)
     const rows = await Promise.all(invoices.map((item) => withReceivedTruth(item as unknown as env.Invoice)))
-    res.json(pagedResponse(rows, total, parsed.pagination))
+    res.json(pagedResponse(rows, total, pagination))
 } catch (err) {
  logger.error('[invoice.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }

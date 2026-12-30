@@ -414,7 +414,7 @@ describe('LaneA 4 - clean complete, deposit return, invoice', () => {
     // Invoice: issue, link rent payment, duplicate link, delivery, unlink, relink.
     const list = await appRequest(app).get('/api/invoices').set(auth(S.ownerToken))
     expect(list.status).toBe(200)
-    const draft = (list.body as any[]).find((inv) => String(inv.booking?._id || inv.booking) === id)
+    const draft = (list.body.rows as any[]).find((inv) => String(inv.booking?._id || inv.booking) === id)
     expect(draft).toBeTruthy()
     const issued = await appRequest(app).post(`/api/invoices/${draft._id}/issue`)
       .set(auth(S.ownerToken)).send({})
@@ -444,7 +444,7 @@ describe('LaneA 4 - clean complete, deposit return, invoice', () => {
     const f = await createBooking(S.car2Id, at(20), at(22))
     expect(f.status).toBe(200)
     const list2 = await appRequest(app).get('/api/invoices').set(auth(S.ownerToken))
-    const draftF = (list2.body as any[]).find((inv) => String(inv.booking?._id || inv.booking) === f.body._id)
+    const draftF = (list2.body.rows as any[]).find((inv) => String(inv.booking?._id || inv.booking) === f.body._id)
     if (draftF) {
       const voided = await appRequest(app).post(`/api/invoices/${draftF._id}/void-draft`)
         .set(auth(S.ownerToken)).send({ reason: 'LaneA void draft test' })

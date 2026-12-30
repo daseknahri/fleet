@@ -272,7 +272,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
       .send({ payment: payment.body._id })
     expect(linked.status).toBe(409)
     const listed = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, tokenA)
-    const row = (listed.body as Array<{ _id: string; paidAmount: number; paymentStatus: string }>).find((inv) => inv._id === invoiceId)
+    const row = (listed.body.rows as Array<{ _id: string; paidAmount: number; paymentStatus: string }>).find((inv) => inv._id === invoiceId)
     expect(row?.paidAmount).toBe(500)
     expect(row?.paymentStatus).toBe('paid')
   })

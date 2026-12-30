@@ -1,10 +1,39 @@
 import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from './axiosInstance'
 
-export const list = (): Promise<bookcarsTypes.MaintenanceExpense[]> =>
+// R31 (gap-hunt #5): one bounded server page {rows,total,page,size}
+// (no page/size defaults server-side to page 1 x 50). Surfaces that
+// need the whole operational set (Maintenance counts/filters, one
+// car's fixed rows) use listAll, which walks the bounded pages —
+// every response stays bounded, nothing past page 1 vanishes.
+export interface ListParams {
+  page?: number
+  size?: number
+  type?: bookcarsTypes.MaintenanceExpenseType
+  car?: string
+  category?: string
+  from?: string
+  to?: string
+}
+
+export const list = (params: ListParams = {}): Promise<bookcarsTypes.PagedResult<bookcarsTypes.MaintenanceExpense>> =>
   axiosInstance
-    .get('/api/maintenance-expenses', { withCredentials: true })
+    .get('/api/maintenance-expenses', { params, withCredentials: true })
     .then((res) => res.data)
+
+export const listAll = async (params: Omit<ListParams, 'page' | 'size'> = {}): Promise<bookcarsTypes.MaintenanceExpense[]> => {
+  const size = 100
+  const first = await list({ ...params, page: 1, size })
+  const rows = [...first.rows]
+  const pages = Math.ceil(first.total / size)
+  for (let page = 2; page <= pages; page += 1) {
+    // Sequential on purpose: one bounded page at a time (small VPS).
+    const next = await list({ ...params, page, size })
+    rows.push(...next.rows)
+  }
+  return rows
+}
+
 
 export const create = (data: bookcarsTypes.UpsertMaintenanceExpensePayload): Promise<bookcarsTypes.MaintenanceExpense> =>
   axiosInstance

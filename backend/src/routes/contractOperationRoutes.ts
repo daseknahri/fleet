@@ -1,11 +1,24 @@
 import express from 'express'
+import os from 'node:os'
+import crypto from 'node:crypto'
 import routes from '../config/contractOperationRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import multer from 'multer'
 import * as controller from '../controllers/contractOperationController'
 const router = express.Router()
-router.post(routes.uploadFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } }).single('file'), controller.uploadFile)
+// R31 (gap-hunt #4): contract attachments (video up to 50 MB) stream
+// to a temp file on disk, mirroring the inspection-upload door —
+// memoryStorage buffered every concurrent upload in the 1 GB backend
+// heap. The controller unlinks the temp file on every exit path;
+// the ga-contract- prefix makes any leak attributable in tmpdir.
+router.post(routes.uploadFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), multer({
+  storage: multer.diskStorage({
+    destination: os.tmpdir(),
+    filename: (_req, _file, cb) => cb(null, `ga-contract-${crypto.randomUUID()}`),
+  }),
+  limits: { fileSize: 50 * 1024 * 1024, files: 1 },
+}).single('file'), controller.uploadFile)
 router.delete(routes.deleteFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), controller.deleteFile)
 router.get(routes.getFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.getFile)
 router.get(routes.list, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.list)

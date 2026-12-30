@@ -1050,25 +1050,26 @@ describe('W2 2.11 â€” admin bypass audit', () => {
     // for the platform admin).
     const adminList = await appRequest(app).get('/api/cash/sessions').set(env.X_ACCESS_TOKEN, adminToken)
     expect(adminList.status).toBe(200)
-    const adminIds = (adminList.body as Array<{ _id: string }>).map((s) => s._id)
+    const adminIds = (adminList.body.rows as Array<{ _id: string }>).map((s) => s._id)
     expect(adminIds).toContain(sessionA._id)
     expect(adminIds).toContain(sessionB._id)
 
     // Admin with an explicit selector still scopes to that agency.
     const scoped = await appRequest(app).get(`/api/cash/sessions?supplier=${a.supplier._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(scoped.status).toBe(200)
-    expect((scoped.body as Array<{ _id: string }>).map((s) => s._id)).toEqual([sessionA._id])
+    expect((scoped.body.rows as Array<{ _id: string }>).map((s) => s._id)).toEqual([sessionA._id])
 
     // Agency user, no selector: only its own agency's sessions.
     const agencyList = await appRequest(app).get('/api/cash/sessions').set(env.X_ACCESS_TOKEN, a.supplierToken)
     expect(agencyList.status).toBe(200)
-    expect((agencyList.body as Array<{ _id: string }>).map((s) => s._id)).toEqual([sessionA._id])
+    expect((agencyList.body.rows as Array<{ _id: string }>).map((s) => s._id)).toEqual([sessionA._id])
 
     // Treasury movements for the admin, no selector: 200 (the session
     // id attributes the call, as before).
     const movements = await appRequest(app).get(`/api/cash/sessions/${sessionA._id}/movements`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(movements.status).toBe(200)
-    expect(movements.body).toEqual([])
+    expect(movements.body.rows).toEqual([])
+    expect(movements.body.total).toBe(0)
   })
 
   it('a platform admin reads the current session, the journal and the invoice list unscoped (GA5: CashJournal + invoices, same class as Treasury)', async () => {
@@ -1099,12 +1100,12 @@ describe('W2 2.11 â€” admin bypass audit', () => {
     expect(createdB.status).toBe(201)
     const adminList = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, adminToken)
     expect(adminList.status).toBe(200)
-    const adminIds = (adminList.body as Array<{ _id: string }>).map((inv) => inv._id)
+    const adminIds = (adminList.body.rows as Array<{ _id: string }>).map((inv) => inv._id)
     expect(adminIds).toContain(createdA.body._id)
     expect(adminIds).toContain(createdB.body._id)
     const agencyList = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, a.supplierToken)
     expect(agencyList.status).toBe(200)
-    expect((agencyList.body as Array<{ _id: string }>).map((inv) => inv._id)).toEqual([createdA.body._id])
+    expect((agencyList.body.rows as Array<{ _id: string }>).map((inv) => inv._id)).toEqual([createdA.body._id])
   })
 })
 

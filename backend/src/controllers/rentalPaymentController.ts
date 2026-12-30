@@ -125,13 +125,15 @@ const trashedDeletedAtById = async (req: Request): Promise<Map<string, Date>> =>
 export const list = async (req: Request, res: Response) => {
   try {
     // F6 / W3 X-1 — server-side pagination + filters (same filter
-    // validation as the CSV export below). No page/size params keeps
-    // the legacy full-array response.
+    // validation as the CSV export below). R31 (gap-hunt #5):
+    // always one bounded page; no page/size defaults to page 1 x
+    // DEFAULT_PAGE_SIZE, total pinned.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
       sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
     const filter: Record<string, unknown> = { ...getScope(req) }
     if (typeof req.query.status === 'string' && req.query.status) {
       if (!Object.values(bookcarsTypes.RentalPaymentStatus).includes(req.query.status as bookcarsTypes.RentalPaymentStatus)) {
@@ -182,17 +184,12 @@ export const list = async (req: Request, res: Response) => {
       filter.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) }
     }
     const deletedAtById = trashedMode === 'exclude' ? new Map<string, Date>() : await trashedDeletedAtById(req)
-    if (!parsed.pagination) {
-      const rows = await RentalPayment.find(filter).sort({ date: -1, createdAt: -1 }).populate(populatedPaths).lean()
-      res.json(rows.map((row) => labelTrashedPayment(row, trashedIds, deletedAtById)))
-      return
-    }
     const total = await RentalPayment.countDocuments(filter)
-    const payments = await RentalPayment.find(filter).sort({ date: -1, createdAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size).populate(populatedPaths).lean()
+    const payments = await RentalPayment.find(filter).sort({ date: -1, createdAt: -1, _id: -1 }).skip(paginationSkip(pagination)).limit(pagination.size).populate(populatedPaths).lean()
     res.json(pagedResponse(
       payments.map((row) => labelTrashedPayment(row, trashedIds, deletedAtById)),
       total,
-      parsed.pagination,
+      pagination,
     ))
   } catch (err) {
     logger.error(`[rentalPayment.list] ${i18n.t('ERROR')}`, err)

@@ -389,7 +389,7 @@ describe('B NEW-B02 — the invoice list explains the held rent, payment by paym
     })
     const res = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.statusCode).toBe(200)
-    const rows = res.body as any[]
+    const rows = res.body.rows as any[]
     const row = rows.find((item) => String(item._id) === String(first._id))
     expect(row).toBeDefined()
     expect(row.heldRentAmount).toBe(150)
