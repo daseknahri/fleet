@@ -56,6 +56,7 @@ import type { DeliveryLegForm } from '@/components/DeliveryFields'
 import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
 import { defaultBookingWindow, normalizeSlotWindow, plusOneDaySameTime } from '@/utils/bookingTimes'
 import { isAgencyMidnight, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
+import { formatAgencyDate } from '@/utils/format'
 import '@/assets/css/create-booking.css'
 
 const CreateBooking = () => {
@@ -909,7 +910,7 @@ const CreateBooking = () => {
                   <ul className="reserved-periods-list">
                     {reservedPeriods.map((period) => (
                       <li key={`${period.from}-${period.to}`}>
-                        {`${new Date(period.from).toLocaleDateString(UserService.getLanguage())} - ${new Date(period.to).toLocaleDateString(UserService.getLanguage())} (${helper.getBookingStatus(period.status)})`}
+                        {`${formatAgencyDate(period.from)} - ${formatAgencyDate(period.to)} (${helper.getBookingStatus(period.status)})`}
                       </li>
                     ))}
                   </ul>

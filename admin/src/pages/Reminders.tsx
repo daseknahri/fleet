@@ -22,18 +22,15 @@ import HelpIcon from '@/components/HelpIcon'
 import { strings as blStrings } from '@/lang/booking-list'
 import SupplierSelectList from '@/components/SupplierSelectList'
 import { useUserContext, UserContextType } from '@/context/UserContext'
+import { formatDateTime } from '@/utils/format'
 
 import '@/assets/css/reminders.css'
 
 type Reminder = bookcarsTypes.Reminder
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
-const formatDate = (value?: Date | string) => (
-  value ? new Intl.DateTimeFormat(uiLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
-)
+// R31 (gap-hunt #6): agency-wall timestamps via the shared helper,
+// never the browser timezone.
+const formatDate = (value?: Date | string) => formatDateTime(value)
 const toLocalInput = (value?: Date | string) => {
   if (!value) return ''
   const d = new Date(value)

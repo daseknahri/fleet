@@ -119,3 +119,71 @@ export const resolveBrand = (env: BrandEnv): Brand => {
       || `Nuestros vehículos llegan pronto${city ? ` a ${city}` : ''}. Escríbanos por WhatsApp para disponibilidad y tarifas.`,
   }
 }
+
+/**
+ * R31 (gap-hunt #7) - brand asset files are build-time gated.
+ *
+ * The first client's logo/banner/OG files used to sit in
+ * frontend/public/, so EVERY provisioned copy shipped them and
+ * served the previous client's identity at /zho-logo.png etc. on
+ * the new client's domain. They now live in
+ * frontend/brand-assets/zho/ (outside public/) and vite.config.ts
+ * emits a file into the build output ONLY when this build's brand
+ * is that client and the matching env src points at it. A non-ZHO
+ * build referencing a /zho-* asset fails loud (the provision pack
+ * already rejects it; this closes a hand-pasted Coolify env).
+ *
+ * A new agency without artwork yet gets the neutral placeholders
+ * below (provision defaults), never another client's files; the
+ * provision checklist says to replace them before go-live.
+ */
+export const GENERIC_BRAND_LOGO_SRC = '/brand-logo.svg'
+export const GENERIC_BRAND_BANNER_SRC = '/brand-banner.svg'
+export const GENERIC_BRAND_OG_IMAGE_SRC = '/cover.png'
+
+/** Gated asset: public URL path -> source file under frontend/. */
+export const ZHO_BRAND_ASSETS: Record<string, string> = {
+  '/zho-logo.png': 'brand-assets/zho/zho-logo.png',
+  '/zho-banner.jpg': 'brand-assets/zho/zho-banner.jpg',
+  '/zho-og.jpg': 'brand-assets/zho/zho-og.jpg',
+}
+
+export const isZhoBrand = (brand: Pick<Brand, 'name'>): boolean => /zho/i.test(brand.name)
+
+/**
+ * Which gated files this build emits, and what is wrong with the
+ * asset env. `publicFileExists` is injected by vite.config.ts (fs)
+ * so this stays pure and Jest-testable: a local /path logo/banner/
+ * OG that ships in neither public/ nor the gated set would 404 on
+ * the storefront, so production builds refuse it instead of
+ * publishing a broken identity image.
+ */
+export const brandAssetPlan = (
+  brand: Pick<Brand, 'name' | 'logoSrc' | 'bannerSrc' | 'ogImageSrc'>,
+  publicFileExists: (publicPath: string) => boolean,
+): { emit: string[], errors: string[] } => {
+  const emit: string[] = []
+  const errors: string[] = []
+  const fields: Array<[string, string]> = [
+    ['VITE_BC_BRAND_LOGO_SRC', brand.logoSrc],
+    ['VITE_BC_BRAND_BANNER_SRC', brand.bannerSrc],
+    ['VITE_BC_BRAND_OG_IMAGE_SRC', brand.ogImageSrc],
+  ]
+  for (const [key, src] of fields) {
+    if (!src || /^https?:\/\//i.test(src)) {
+      continue
+    }
+    if (Object.prototype.hasOwnProperty.call(ZHO_BRAND_ASSETS, src)) {
+      if (isZhoBrand(brand)) {
+        if (!emit.includes(src)) {
+          emit.push(src)
+        }
+      } else {
+        errors.push(`${key}=${src} is the previous client's asset file; a non-ZHO storefront must ship its own (or the generic placeholder)`)
+      }
+    } else if (src.startsWith('/') && !publicFileExists(src)) {
+      errors.push(`${key}=${src} does not exist in frontend/public/; ship the file with the frontend or use an https:// URL`)
+    }
+  }
+  return { emit, errors }
+}

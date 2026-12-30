@@ -98,8 +98,23 @@ const withVersionServers = async (fn: (adminUrl: string, frontendUrl: string) =>
   const servers: http.Server[] = []
   const start = async (component: string) => {
     const server = http.createServer((req, res) => {
-      // R31: fixed frontend nginx 404s /cdn (private CDN probe).
-      if (req.url?.startsWith('/cdn/')) {
+      // R31: deploy-verify also asserts the generated frontend
+      // robots/sitemap surface and that previous-client /zho-*
+      // assets 404 - serve that shape (origin from the Host header).
+      const origin = `http://${req.headers.host}`
+      if (req.url === '/robots.txt') {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end(`User-agent: *\nAllow: /\nDisallow: /checkout\n\nSitemap: ${origin}/sitemap.xml\n`)
+        return
+      }
+      if (req.url === '/sitemap.xml') {
+        res.writeHead(200, { 'content-type': 'application/xml' })
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${origin}/</loc></url>\n</urlset>\n`)
+        return
+      }
+      // R31: fixed frontend nginx 404s /cdn (private CDN probe)
+      // and previous-client /zho-* assets 404 on this storefront.
+      if (req.url && (req.url.startsWith('/cdn/') || req.url.startsWith('/zho-'))) {
         res.writeHead(404, { 'content-type': 'text/plain' })
         res.end('not found')
         return
@@ -156,6 +171,10 @@ describe('R28 deploy-verify against mock /health (disk + backup CDN)', () => {
         expect(run.out).toContain('PASS disk.state')
         expect(run.out).toContain('PASS admin.commit')
         expect(run.out).toContain('PASS frontend.commit')
+        expect(run.out).toContain('PASS frontend.privateCdn')
+    expect(run.out).toContain('PASS frontend.robots')
+        expect(run.out).toContain('PASS frontend.sitemap')
+        expect(run.out).toContain('PASS frontend.brand-assets')
         expect(run.out).toContain('PASS env.backupCdn')
         expect(run.out).toContain('PASS env.mail')
         expect(run.code).toBe(0)

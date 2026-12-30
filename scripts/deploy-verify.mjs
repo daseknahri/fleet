@@ -112,7 +112,7 @@ const args = process.argv.slice(2)
 if (args.includes('--help') || args.includes('-h')) {
   console.log('Usage: node scripts/deploy-verify.mjs --base-url <url> [--deploy --expect-commit <sha> --admin-url <url> --frontend-url <url> --env-file <file>...] [--backup-env-file <file>...] [--allow-catcher-ack] [--allow-unknown-commit] [--backup-max-age-hours N] [--health-path /health] [--timeout-ms N]')
   console.log('   or: node scripts/deploy-verify.mjs --env-only --env-file <file>... [--backup-env-file <file>...] [--expect-commit <sha>]')
-  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
+  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + frontend robots/sitemap/previous-client-asset surface (R31) + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
   process.exit(0)
 }
 const opt = { envFiles: [], backupEnvFiles: [], healthPath: '/health', backupMaxAgeHours: 36, timeoutMs: 10000 }
@@ -170,6 +170,10 @@ const printSummaryAndExit = ({ url = null, httpStatus = null, body = null, versi
   process.exit(failed.length === 0 ? 0 : 1)
 }
 
+// R31: brand identity shapes the frontend surface checks need
+// (name/site/indexable only - values are never printed).
+const envBrand = { name: '', siteUrl: '', indexable: true }
+
 const runEnvAssertions = () => {
   // ---- env-file assertions (value SHAPES; values never printed,
   // fail by key name only - R30 gap-hunt #6). Runs BEFORE any fetch
@@ -193,6 +197,9 @@ const runEnvAssertions = () => {
     skip('env.trio', 'no --env-file given; mail/backup env names unchecked')
   } else {
     const env = readEnvFiles(opt.envFiles)
+    envBrand.name = env.get('VITE_BC_BRAND_NAME') || ''
+    envBrand.siteUrl = (env.get('VITE_BC_BRAND_SITE_URL') || '').replace(/\/+$/, '')
+    envBrand.indexable = String(env.get('VITE_BC_ROBOTS_INDEXABLE') ?? '').trim().toLowerCase() !== 'false'
     const present = (k) => env.has(k) && env.get(k) !== ''
     const missingBrand = BRAND_VARS.filter((k) => !present(k))
     const placeholderBrand = BRAND_VARS.filter((k) => present(k) && !isUsableBrandValue(env.get(k)))
@@ -477,5 +484,61 @@ const assertPrivateCdnClosed = async (origin) => {
     : pass(name, 'private CDN directories 404 on the storefront (licenses/contracts/temp/client-documents/car-documents)')
 }
 await assertPrivateCdnClosed(opt.frontendUrl)
+// R31 (gap-hunt #7): the storefront rank/brand surface. robots.txt
+// and sitemap.xml are generated at build time from the brand env;
+// the first client's asset files are build-gated to that client
+// and must 404 on every other storefront. A pre-R31 image (static
+// allow-all robots, no sitemap, /zho-* shipped in every copy)
+// fails here instead of passing on version stamps alone.
+const assertFrontendSeo = async (origin) => {
+  if (!origin) {
+    skip('frontend.seo', 'no --frontend-url given; robots/sitemap/brand-asset surface unchecked')
+    return
+  }
+  const base = origin.replace(/\/+$/, '')
+  const fetchText = async (path) => {
+    try {
+      const res = await fetch(base + path, { method: 'GET', signal: AbortSignal.timeout(opt.timeoutMs) })
+      return { status: res.status, text: await res.text() }
+    } catch (e) {
+      return { status: null, text: '', error: e.cause?.message || e.message }
+    }
+  }
+  const robots = await fetchText('/robots.txt')
+  if (robots.status !== 200) {
+    fail('frontend.robots', `GET ${base}/robots.txt ${robots.status ? `HTTP ${robots.status}` : `failed (${robots.error})`} - generated robots missing (pre-R31 image?); rebuild the frontend`)
+  } else if (!envBrand.indexable) {
+    /^Disallow:\s*\/$/m.test(robots.text)
+      ? pass('frontend.robots', 'indexing held back: disallow-all robots, no sitemap advertised')
+      : fail('frontend.robots', 'VITE_BC_ROBOTS_INDEXABLE=false but robots.txt is not disallow-all - rebuild the frontend with the toggle set')
+  } else if (robots.text.includes(`Sitemap: ${base}/sitemap.xml`) && /^Disallow:\s*\/checkout$/m.test(robots.text)) {
+    pass('frontend.robots', 'robots.txt disallows auth/checkout and advertises the brand sitemap')
+  } else {
+    fail('frontend.robots', 'robots.txt lacks the brand Sitemap line or the checkout disallow (static allow-all pre-R31 robots?); rebuild the frontend')
+  }
+  if (envBrand.indexable) {
+    const sitemap = await fetchText('/sitemap.xml')
+    if (sitemap.status !== 200 || !sitemap.text.includes('<urlset')) {
+      fail('frontend.sitemap', `GET ${base}/sitemap.xml ${sitemap.status ? `HTTP ${sitemap.status}` : `failed (${sitemap.error})`} - generated sitemap missing (pre-R31 image?); rebuild the frontend`)
+    } else if (!sitemap.text.includes(`<loc>${base}/</loc>`) || /<loc>[^<]*\/(checkout|sign-in|bookings)/.test(sitemap.text)) {
+      fail('frontend.sitemap', 'sitemap.xml does not list the brand home page, or lists auth/checkout routes - rebuild the frontend from the brand env')
+    } else {
+      pass('frontend.sitemap', 'sitemap.xml lists public pages on the brand origin only')
+    }
+  }
+  if (envBrand.name && !/zho/i.test(envBrand.name)) {
+    const leaked = []
+    for (const path of ['/zho-logo.png', '/zho-banner.jpg', '/zho-og.jpg']) {
+      const res = await fetchText(path)
+      if (res.status === 200) leaked.push(path)
+    }
+    leaked.length === 0
+      ? pass('frontend.brand-assets', 'previous-client /zho-* assets 404 on this storefront')
+      : fail('frontend.brand-assets', `previous-client assets served on this storefront: ${leaked.join(', ')} - rebuild from a head with build-gated brand assets (R31)`)
+  } else if (!envBrand.name) {
+    skip('frontend.brand-assets', 'no env brand name given; previous-client asset check needs --env-file')
+  }
+}
+await assertFrontendSeo(opt.frontendUrl)
 
 printSummaryAndExit({ url, httpStatus, body, versionCommits })

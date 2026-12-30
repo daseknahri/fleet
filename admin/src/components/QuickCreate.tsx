@@ -51,6 +51,7 @@ import StatusList from './StatusList'
 import DatePicker from './DatePicker'
 import DateTimePicker from './DateTimePicker'
 import { defaultBookingWindow, plusOneDaySameTime } from '@/utils/bookingTimes'
+import { formatAgencyDate } from '@/utils/format'
 import CarTypeList from './CarTypeList'
 import GearboxList from './GearboxList'
 import SeatsList from './SeatsList'
@@ -896,7 +897,7 @@ const QuickCreate = () => {
               <ul style={{ margin: '4px 0 0', paddingInlineStart: 18 }}>
                 {bookingReservedPeriods.map((period) => (
                   <li key={`${period.from}-${period.to}`} style={{ fontSize: 13, lineHeight: 1.6 }}>
-                    {`${new Date(period.from).toLocaleDateString(UserService.getLanguage())} - ${new Date(period.to).toLocaleDateString(UserService.getLanguage())} (${helper.getBookingStatus(period.status)})`}
+                    {`${formatAgencyDate(period.from)} - ${formatAgencyDate(period.to)} (${helper.getBookingStatus(period.status)})`}
                   </li>
                 ))}
               </ul>

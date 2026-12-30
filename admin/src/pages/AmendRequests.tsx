@@ -26,9 +26,9 @@ import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
 import * as helper from '@/utils/helper'
-import * as langHelper from '@/utils/langHelper'
 import * as BookingService from '@/services/BookingService'
 import * as SupplierService from '@/services/SupplierService'
+import { formatAgencyDate, formatDateTime } from '@/utils/format'
 
 /**
  * R10-C16 — amend-request queue (admin surface), mirroring the
@@ -59,7 +59,6 @@ const AmendRequests = () => {
   const [reasonTouched, setReasonTouched] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const language = langHelper.getLanguage() || env.DEFAULT_LANGUAGE
   const reasonValid = reason.trim().length >= 3 && reason.trim().length <= 1000
   const canConfirm = reasonValid
 
@@ -170,13 +169,13 @@ const AmendRequests = () => {
       field: 'dates',
       headerName: strings.DATES,
       flex: 1.2,
-      valueGetter: (_value, row) => `${new Date(row.booking.from).toLocaleDateString(language)} → ${new Date(row.booking.to).toLocaleDateString(language)}`,
+      valueGetter: (_value, row) => `${formatAgencyDate(row.booking.from)} → ${formatAgencyDate(row.booking.to)}`,
     },
     {
       field: 'requestedDates',
       headerName: strings.REQUESTED_DATES,
       flex: 1.2,
-      valueGetter: (_value, row) => (row.requestedFrom && row.requestedTo ? `${new Date(row.requestedFrom).toLocaleDateString(language)} → ${new Date(row.requestedTo).toLocaleDateString(language)}` : ''),
+      valueGetter: (_value, row) => (row.requestedFrom && row.requestedTo ? `${formatAgencyDate(row.requestedFrom)} → ${formatAgencyDate(row.requestedTo)}` : ''),
     },
     {
       field: 'requestedPickup',
@@ -200,7 +199,7 @@ const AmendRequests = () => {
       field: 'requestedAt',
       headerName: strings.REQUESTED,
       flex: 1,
-      valueGetter: (_value, row) => (row.requestedAt ? new Date(row.requestedAt).toLocaleString(language) : ''),
+      valueGetter: (_value, row) => (row.requestedAt ? formatDateTime(row.requestedAt) : ''),
     },
     {
       field: 'actions',

@@ -32,6 +32,7 @@ import ClientDocuments, { clientStatusLabel, clientTypeLabel } from '@/component
 import Error from './Error'
 import NoMatch from './NoMatch'
 import * as SupplierService from '@/services/SupplierService'
+import { formatAgencyDate, formatCalendarDate } from '@/utils/format'
 
 import '@/assets/css/user.css'
 
@@ -290,21 +291,21 @@ const User = () => {
                 {user.cinNumber && (
                   <Typography variant="body2" className="user-info">
                     {`${commonStrings.CIN_NUMBER}: ${user.cinNumber}`}
-                    {user.cinExpiry && ` — ${commonStrings.EXPIRY_DATE}: ${new Date(user.cinExpiry).toLocaleDateString(loggedUser.language)}`}
+                    {user.cinExpiry && ` — ${commonStrings.EXPIRY_DATE}: ${formatCalendarDate(user.cinExpiry)}`}
                     {user.cinExpiry && new Date(user.cinExpiry) < new Date() && ` (${commonStrings.EXPIRED})`}
                   </Typography>
                 )}
                 {user.passportNumber && (
                   <Typography variant="body2" className="user-info">
                     {`${commonStrings.PASSPORT_NUMBER}: ${user.passportNumber}`}
-                    {user.passportExpiry && ` — ${commonStrings.EXPIRY_DATE}: ${new Date(user.passportExpiry).toLocaleDateString(loggedUser.language)}`}
+                    {user.passportExpiry && ` — ${commonStrings.EXPIRY_DATE}: ${formatCalendarDate(user.passportExpiry)}`}
                     {user.passportExpiry && new Date(user.passportExpiry) < new Date() && ` (${commonStrings.EXPIRED})`}
                   </Typography>
                 )}
                 {user.licenseNumber && (
                   <Typography variant="body2" className="user-info">
                     {`${commonStrings.LICENSE_NUMBER}: ${user.licenseNumber}`}
-                    {user.licenseExpiry && ` — ${commonStrings.EXPIRY_DATE}: ${new Date(user.licenseExpiry).toLocaleDateString(loggedUser.language)}`}
+                    {user.licenseExpiry && ` — ${commonStrings.EXPIRY_DATE}: ${formatCalendarDate(user.licenseExpiry)}`}
                     {user.licenseExpiry && new Date(user.licenseExpiry) < new Date() && ` (${commonStrings.EXPIRED})`}
                   </Typography>
                 )}
@@ -328,7 +329,7 @@ const User = () => {
                   <Typography variant="body2" className="user-info">
                     {`${commonStrings.OLDEST_DUE}: `}
                     <Link href={`/payments?clientId=${user._id}`}>
-                      {oldestDue.toLocaleDateString(loggedUser.language)}
+                      {formatAgencyDate(oldestDue)}
                     </Link>
                   </Typography>
                 )}

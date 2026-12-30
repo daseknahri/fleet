@@ -10,24 +10,20 @@ import AccessDenied from '@/components/AccessDenied'
 import env from '@/config/env.config'
 import { strings } from '@/lang/admin-access-log'
 import * as helper from '@/utils/helper'
-import * as UserService from '@/services/UserService'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import * as SupplierService from '@/services/SupplierService'
 import * as AdminAccessLogService from '@/services/AdminAccessLogService'
 import type { AdminAccessLogRow } from '@/services/AdminAccessLogService'
+import { formatDateTime } from '@/utils/format'
 import {
   collapseAccessLogRows, accessLogLabelKey, humanizeAccessPath, humanizeAccessAction,
   accessLogBoundaryContinuation,
 } from '@/utils/accessLogLabels'
 import type { AdminAccessLogBoundary } from '@/services/AdminAccessLogService'
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
-const formatDate = (value?: string) => (
-  value ? new Intl.DateTimeFormat(uiLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
-)
+// R31 (gap-hunt #6): agency-wall timestamps via the shared helper,
+// never the browser timezone.
+const formatDate = (value?: string) => formatDateTime(value)
 const displayName = (value: AdminAccessLogRow['actor'] | AdminAccessLogRow['agency']) => {
   if (!value) {
     return '—'

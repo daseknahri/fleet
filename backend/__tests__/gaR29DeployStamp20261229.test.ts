@@ -148,8 +148,23 @@ const withServers = async (
   const servers: http.Server[] = []
   const start = async (reply: MockReply) => {
     const server = http.createServer((req, res) => {
-      // R31: fixed frontend nginx 404s /cdn (private CDN probe).
-      if (req.url?.startsWith('/cdn/')) {
+      // R31: deploy-verify also asserts the generated frontend
+      // robots/sitemap surface and that previous-client /zho-*
+      // assets 404 - serve that shape (origin from the Host header).
+      const origin = `http://${req.headers.host}`
+      if (req.url === '/robots.txt') {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end(`User-agent: *\nAllow: /\nDisallow: /checkout\n\nSitemap: ${origin}/sitemap.xml\n`)
+        return
+      }
+      if (req.url === '/sitemap.xml') {
+        res.writeHead(200, { 'content-type': 'application/xml' })
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${origin}/</loc></url>\n</urlset>\n`)
+        return
+      }
+      // R31: fixed frontend nginx 404s /cdn (private CDN probe)
+      // and previous-client /zho-* assets 404 on this storefront.
+      if (req.url && (req.url.startsWith('/cdn/') || req.url.startsWith('/zho-'))) {
         res.writeHead(404, { 'content-type': 'text/plain' })
         res.end('not found')
         return
@@ -216,6 +231,10 @@ describe('R29 deploy-verify asserts all three baked stamps (partial build fails)
       expect(run.out).toContain('PASS commit')
       expect(run.out).toContain('PASS admin.commit')
       expect(run.out).toContain('PASS frontend.commit')
+      expect(run.out).toContain('PASS frontend.privateCdn')
+    expect(run.out).toContain('PASS frontend.robots')
+      expect(run.out).toContain('PASS frontend.sitemap')
+      expect(run.out).toContain('PASS frontend.brand-assets')
       expect(run.out).toContain('PASS env.commit')
       expect(run.code).toBe(0)
     })

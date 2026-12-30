@@ -37,6 +37,7 @@ import '@/assets/css/dashboard.css'
 import * as langHelper from '@/utils/langHelper'
 import * as BookingService from '@/services/BookingService'
 import * as SupplierService from '@/services/SupplierService'
+import { formatAgencyDate, formatDateTime } from '@/utils/format'
 
 /**
  * F3 / W1 #9 — cancel-request queue (admin surface).
@@ -190,13 +191,13 @@ const CancelRequests = () => {
       field: 'dates',
       headerName: strings.DATES,
       flex: 1.2,
-      valueGetter: (_value, row) => `${new Date(row.booking.from).toLocaleDateString(language)} → ${new Date(row.booking.to).toLocaleDateString(language)}`,
+      valueGetter: (_value, row) => `${formatAgencyDate(row.booking.from)} → ${formatAgencyDate(row.booking.to)}`,
     },
     {
       field: 'requestedAt',
       headerName: strings.REQUESTED,
       flex: 1,
-      valueGetter: (_value, row) => (row.requestedAt ? new Date(row.requestedAt).toLocaleString(language) : ''),
+      valueGetter: (_value, row) => (row.requestedAt ? formatDateTime(row.requestedAt) : ''),
     },
     {
       field: 'rentPaid',

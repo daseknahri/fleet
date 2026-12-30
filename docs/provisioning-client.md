@@ -79,6 +79,17 @@ fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
   the next production deploy of ANY stack, set its full
   `VITE_BC_BRAND_*` set in Coolify env or the frontend build fails
   (by design - the previous identity must never leak onto a copy).
+- Brand asset files are build-gated (R31): the first client's
+  `/zho-*` files live in `frontend/brand-assets/zho/` and are
+  emitted only for that client's build; a new agency defaults to
+  the neutral `/brand-logo.svg` + `/brand-banner.svg` placeholders
+  (replace before go-live) and the build fails on a local asset
+  path with no shipped file. `robots.txt`/`sitemap.xml` are
+  generated from the brand site URL (public pages only,
+  auth/checkout disallowed); `VITE_BC_ROBOTS_INDEXABLE=false`
+  holds a pre-launch copy out of Google. Deploy-verify asserts
+  the robots/sitemap surface and that `/zho-*` 404s on a non-ZHO
+  storefront.
 - Daily backup + off-host copy + restore drill per stack, Coolify
   env included in the backup. Before go-live also run the REAL
   restore drill (`scripts/restore-drill.mjs`, R30): restore.mjs

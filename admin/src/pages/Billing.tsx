@@ -7,14 +7,15 @@ import HelpIcon from '@/components/HelpIcon'
 import * as CommercialService from '@/services/CommercialService'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import * as helper from '@/utils/helper'
-import { isolateBidi, uiLocale } from '@/utils/format'
+import { formatAgencyDate, isolateBidi, uiLocale } from '@/utils/format'
 import { isMoneyValue } from '@/utils/formValidation'
 
 import '@/assets/css/commercial.css'
 
-// Bidi-isolated (Arabic digit groups reorder otherwise) and pinned
-// to the UI locale instead of the browser's.
-const fmtDate = (value?: string) => (value ? isolateBidi(new Date(value).toLocaleDateString(uiLocale())) : '—')
+// Agency-wall date (Africa/Casablanca, R31 gap-hunt #6): the
+// shared helper is bidi-isolated and UI-locale pinned, and the
+// day no longer shifts with the browser timezone.
+const fmtDate = (value?: string) => formatAgencyDate(value)
 const fmtMoney = (amount: number, currency: string) =>
   isolateBidi(`${amount.toLocaleString(uiLocale(), { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ${currency}`)
 

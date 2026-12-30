@@ -35,3 +35,5 @@ vite.config.js
 # tsc --build (tsconfig.node) emit for the vite-config brand import
 src/config/brandCore.js
 src/config/brandCore.d.ts
+src/config/seoCore.js
+src/config/seoCore.d.ts

@@ -1,9 +1,12 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { defineConfig, loadEnv } from 'vite'
+import type { Plugin } from 'vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { createHtmlPlugin } from 'vite-plugin-html'
 import babelPlugin from '@rolldown/plugin-babel'
-import { missingBrandEnv, resolveBrand } from './src/config/brandCore'
+import { brandAssetPlan, missingBrandEnv, resolveBrand, ZHO_BRAND_ASSETS } from './src/config/brandCore'
+import { buildRobotsTxt, buildSitemapXml, robotsIndexable } from './src/config/seoCore'
 
 // https://vitejs.dev/config/
 export default ({ mode }: { mode: string }) => {
@@ -25,12 +28,59 @@ export default ({ mode }: { mode: string }) => {
     }
   }
   const brand = resolveBrand(process.env)
+
+  // R31 (gap-hunt #7): brand asset files are build-time gated. The
+  // first client's files live in brand-assets/zho/ (outside
+  // public/, so they no longer ship in every copy) and are emitted
+  // only for that client's build; a non-ZHO build referencing them,
+  // or a local logo/banner/OG path with no shipped file, fails loud
+  // in production instead of publishing another client's identity
+  // or a broken image. robots.txt/sitemap.xml are generated from
+  // the brand site URL (seoCore.ts) - the old static allow-all
+  // robots with no sitemap is gone.
+  const assetPlan = brandAssetPlan(brand, (publicPath) => fs.existsSync(path.resolve(__dirname, 'public', `.${publicPath}`)))
+  if (mode === 'production' && assetPlan.errors.length > 0) {
+    throw new Error(`Storefront brand asset env is not shippable: ${assetPlan.errors.join('; ')}`)
+  }
+  const robotsTxt = buildRobotsTxt(brand.siteUrl, robotsIndexable(process.env))
+  const sitemapXml = buildSitemapXml(brand.siteUrl)
+  const brandSeoPlugin: Plugin = {
+    name: 'ga-brand-assets-seo',
+    generateBundle() {
+      const emit = (fileName: string, source: string | Buffer) => {
+        this.emitFile({ type: 'asset', fileName, source })
+      }
+      for (const publicPath of assetPlan.emit) {
+        emit(publicPath.replace(/^\//, ''), fs.readFileSync(path.resolve(__dirname, ZHO_BRAND_ASSETS[publicPath])))
+      }
+      emit('robots.txt', robotsTxt)
+      emit('sitemap.xml', sitemapXml)
+    },
+    configureServer(server) {
+      // Dev parity: serve the generated files (and gated assets)
+      // exactly as the production build emits them.
+      server.middlewares.use((req, res, next) => {
+        const url = (req.url || '').split('?')[0]
+        if (url === '/robots.txt' || url === '/sitemap.xml') {
+          res.setHeader('Content-Type', url.endsWith('.txt') ? 'text/plain; charset=utf-8' : 'application/xml; charset=utf-8')
+          res.end(url === '/robots.txt' ? robotsTxt : sitemapXml)
+          return
+        }
+        if (assetPlan.emit.includes(url)) {
+          res.end(fs.readFileSync(path.resolve(__dirname, ZHO_BRAND_ASSETS[url])))
+          return
+        }
+        next()
+      })
+    },
+  }
   const ogImage = brand.ogImageSrc
     ? (/^https?:\/\//.test(brand.ogImageSrc) ? brand.ogImageSrc : `${brand.siteUrl}${brand.ogImageSrc}`)
     : ''
 
   return defineConfig({
     plugins: [
+      brandSeoPlugin,
       react(),
       babelPlugin({
         plugins: [

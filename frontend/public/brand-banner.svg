@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Car rental">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0A0A0A"/>
+      <stop offset="1" stop-color="#1A1A1A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <circle cx="1280" cy="180" r="340" fill="none" stroke="#C9A227" stroke-opacity="0.35" stroke-width="3"/>
+  <circle cx="1280" cy="180" r="240" fill="none" stroke="#C9A227" stroke-opacity="0.22" stroke-width="3"/>
+  <rect x="0" y="690" width="1600" height="6" fill="#C9A227" fill-opacity="0.65"/>
+  <g transform="translate(430 120) scale(1.6)">
+    <path d="M116 322 L148 238 Q154 220 176 216 L212 146 Q220 130 240 130 L306 130 Q324 130 334 146 L368 216 Q396 222 400 244 L400 322 Q400 338 384 338 L356 338 A52 52 0 0 0 252 338 L196 338 A52 52 0 0 0 92 338 L128 338 Q116 338 116 322 Z" fill="#C9A227"/>
+    <circle cx="144" cy="338" r="34" fill="#0A0A0A" stroke="#E8C766" stroke-width="10"/>
+    <circle cx="304" cy="338" r="34" fill="#0A0A0A" stroke="#E8C766" stroke-width="10"/>
+  </g>
+</svg>

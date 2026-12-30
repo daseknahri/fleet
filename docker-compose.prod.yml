@@ -325,6 +325,9 @@ services:
         VITE_BC_BRAND_EMPTY_FLEET_EN: ${VITE_BC_BRAND_EMPTY_FLEET_EN:-}
         VITE_BC_BRAND_EMPTY_FLEET_AR: ${VITE_BC_BRAND_EMPTY_FLEET_AR:-}
         VITE_BC_BRAND_EMPTY_FLEET_ES: ${VITE_BC_BRAND_EMPTY_FLEET_ES:-}
+        # R31: generated robots/sitemap indexing toggle (default
+        # indexable; false holds a pre-launch copy out of Google).
+        VITE_BC_ROBOTS_INDEXABLE: ${VITE_BC_ROBOTS_INDEXABLE:-true}
     # R13-INF-05 — 512m / 0.5 CPU.
     mem_limit: 512m
     cpus: 0.5

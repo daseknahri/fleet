@@ -34,24 +34,21 @@ import { strings } from '@/lang/trash'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as csStrings } from '@/lang/cars'
 import * as helper from '@/utils/helper'
-import * as langHelper from '@/utils/langHelper'
 import * as BookingService from '@/services/BookingService'
 import * as UserService from '@/services/UserService'
 import * as CarService from '@/services/CarService'
 import * as SupplierService from '@/services/SupplierService'
+import { formatDateTime } from '@/utils/format'
 
 type TrashTab = 'bookings' | 'clients' | 'cars'
 
-const formatTrashedAt = (value: Date | string | null | undefined, language: string) => {
+const formatTrashedAt = (value: Date | string | null | undefined) => {
   if (!value) {
     return ''
   }
-  // §5.3: trashed-at renders in Africa/Casablanca.
-  return new Intl.DateTimeFormat(language, {
-    timeZone: 'Africa/Casablanca',
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value))
+  // R31 (gap-hunt #6): shared agency-wall helper (Casablanca +
+  // ar-MA locale + bidi isolate), same as every admin surface.
+  return formatDateTime(value)
 }
 
 const Trash = () => {
@@ -107,7 +104,6 @@ const Trash = () => {
   const busyRef = useRef(false)
   const [busy, setBusy] = useState(false)
 
-  const language = langHelper.getLanguage() || env.DEFAULT_LANGUAGE
   const visibleTabs: TrashTab[] = [
     ...(canManageBookings ? ['bookings' as TrashTab] : []),
     ...(canManageClients ? ['clients' as TrashTab] : []),
@@ -391,7 +387,7 @@ const Trash = () => {
   }
 
   const trashedColumns: GridColDef[] = [
-    { field: 'deletedAt', headerName: strings.TRASHED_AT, width: 190, valueFormatter: (value: Date | string) => formatTrashedAt(value, language) },
+    { field: 'deletedAt', headerName: strings.TRASHED_AT, width: 190, valueFormatter: (value: Date | string) => formatTrashedAt(value) },
     { field: 'deletedByName', headerName: strings.TRASHED_BY, width: 150 },
     { field: 'deleteReason', headerName: strings.REASON, width: 260, flex: 1 },
   ]

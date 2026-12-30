@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Car rental">
+  <rect width="512" height="512" rx="96" fill="#0A0A0A"/>
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#C9A227" stroke-width="14"/>
+  <path d="M116 322 L148 238 Q154 220 176 216 L212 146 Q220 130 240 130 L306 130 Q324 130 334 146 L368 216 Q396 222 400 244 L400 322 Q400 338 384 338 L356 338 A52 52 0 0 0 252 338 L196 338 A52 52 0 0 0 92 338 L128 338 Q116 338 116 322 Z" fill="#C9A227" transform="translate(25 20) scale(0.94)"/>
+  <circle cx="160" cy="338" r="34" fill="#0A0A0A" stroke="#E8C766" stroke-width="10"/>
+  <circle cx="311" cy="338" r="34" fill="#0A0A0A" stroke="#E8C766" stroke-width="10"/>
+</svg>
