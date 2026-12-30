@@ -390,7 +390,7 @@ describe('R29 #4 restore script guards (no real restore)', () => {
     expect(read('../package.json')).toContain('"restore": "node scripts/restore.mjs"')
     const runbook = read('../docs/backup-restore-runbook.md')
     expect(runbook).toContain('scripts/restore.mjs')
-    expect(runbook).toContain('--confirm ga-backup-')
+    expect(runbook).toContain("--confirm 'ga-backup-")
     expect(runbook).toContain('pre-restore-<timestamp>')
   })
 
@@ -402,7 +402,8 @@ describe('R29 #4 restore script guards (no real restore)', () => {
       expect(res.stdout).toContain('"cars":2')
       expect(res.stdout).toContain('files verified against manifest: 1 file(s)')
       expect(res.stdout).toContain('nothing written, nothing dropped')
-      expect(res.stdout).toContain(`--confirm ${backupName}`)
+      // R30: confirm names backup+target (db@host+cdn), not backup alone.
+      expect(res.stdout).toContain(`--confirm '${backupName}@bookcars@<target-host>+${cdnDir}'`)
     }
     // Nothing landed: no CDN dir, no snapshot, no lock.
     expect(fs.existsSync(cdnDir)).toBe(false)
@@ -413,11 +414,16 @@ describe('R29 #4 restore script guards (no real restore)', () => {
     const uri = { BC_DB_URI: 'mongodb://127.0.0.1:1/bookcars' }
     const noConfirm = runRestore([backupDir], uri)
     expect(noConfirm.status).toBe(1)
-    expect(noConfirm.stderr).toContain(`--confirm ${backupName}`)
+    expect(noConfirm.stderr).toContain(`--confirm '${backupName}@bookcars@127.0.0.1:1+${cdnDir}'`)
 
     const wrong = runRestore([backupDir, '--confirm', 'ga-backup-1999-01-01_00-00-00-000Z'], uri)
     expect(wrong.status).toBe(1)
-    expect(wrong.stderr).toContain('does not name the backup being restored')
+    expect(wrong.stderr).toContain('does not name the backup+target being restored')
+
+    // R30: the old R29 backup-only confirm form refuses too.
+    const backupOnly = runRestore([backupDir, '--confirm', backupName], uri)
+    expect(backupOnly.status).toBe(1)
+    expect(backupOnly.stderr).toContain('does not name the backup+target being restored')
 
     expect(fs.existsSync(cdnDir)).toBe(false)
     expect(fs.readdirSync(path.join(root, 'backups'))).toEqual([backupName])
@@ -453,10 +459,12 @@ describe('R29 #4 restore script guards (no real restore)', () => {
 
   it('pure helpers: confirm decision, manifest gate, snapshot naming', async () => {
     const lib = await import('../../scripts/backup-lib.mjs')
-    expect(lib.evaluateRestoreConfirm({ backupName: 'ga-backup-x', dryRun: true }).ok).toBe(true)
-    expect(lib.evaluateRestoreConfirm({ backupName: 'ga-backup-x' }).ok).toBe(false)
-    expect(lib.evaluateRestoreConfirm({ backupName: 'ga-backup-x', confirm: 'other' }).ok).toBe(false)
-    expect(lib.evaluateRestoreConfirm({ backupName: 'ga-backup-x', confirm: 'ga-backup-x' }).ok).toBe(true)
+    const target = { backupName: 'ga-backup-x', targetDbName: 'bookcars', targetHost: 'mongo:27017', targetCdnDir: '/var/www/cdn/bookcars' }
+    expect(lib.evaluateRestoreConfirm({ ...target, dryRun: true }).ok).toBe(true)
+    expect(lib.evaluateRestoreConfirm({ ...target }).ok).toBe(false)
+    expect(lib.evaluateRestoreConfirm({ ...target, confirm: 'other' }).ok).toBe(false)
+    expect(lib.evaluateRestoreConfirm({ ...target, confirm: 'ga-backup-x' }).ok).toBe(false)
+    expect(lib.evaluateRestoreConfirm({ ...target, confirm: lib.restoreConfirmToken(target) }).ok).toBe(true)
     expect(lib.restoreManifestFailures(manifest, { targetDbName: 'bookcars' })).toEqual([])
     expect(lib.restoreManifestFailures(manifest, { targetDbName: 'otherdb' }).join(' ')).toContain('does not match')
     expect(lib.restoreManifestFailures({ ...manifest, db: { ...manifest.db, totalDocs: 99 } }, {}).join(' '))

@@ -11,8 +11,12 @@
  *      archive size+sha256, every files-manifest entry re-hashed,
  *      target identity (redacted URI + db + CDN dir) printed.
  *      Any mismatch refuses BEFORE anything is written or dropped.
- *   2. explicit confirmation: --confirm <backup-dir-name> must name
- *      the exact backup being restored. No confirm = refusal.
+ *   2. explicit confirmation (R30 gap-hunt #5): --confirm must name
+ *      BOTH the backup and the target -
+ *      '<backup-dir-name>@<targetDb>@<targetHost>+<cdnDir>' -
+ *      exactly as preflight prints it (URI redacted). The R29
+ *      backup-only form refuses: a stale target env from another
+ *      client's job must never silently receive this backup.
  *   3. pre-restore snapshot of the CURRENT database + CDN/files
  *      into <backupRoot>/pre-restore-<timestamp>/ (archive +
  *      manifest + files copy, hash-verified). If the snapshot
@@ -39,7 +43,8 @@
  * BC_BACKUP_LOCK_MAX_AGE_HOURS (6).
  *
  * Flags: <backupDir> [--preflight|--dry-run]
- *        [--confirm <backup-dir-name>] [--cdn-dir <dir>]
+ *        [--confirm '<backup>@<targetDb>@<targetHost>+<cdnDir>']
+ *        [--cdn-dir <dir>]
  *        [--snapshot-dir <dir>] [--allow-missing-files]
  *        [--allow-unverified]
  * --allow-missing-files / --allow-unverified are deliberate
@@ -59,6 +64,8 @@ import {
   DEFAULT_LOCK_MAX_AGE_HOURS,
   evaluateBackupLock,
   evaluateRestoreConfirm,
+  restoreConfirmToken,
+  targetHostFromUri,
   dbNameFromUri,
   parsePositiveInt,
   preRestoreDirName,
@@ -86,7 +93,8 @@ for (let i = 0; i < args.length; i += 1) {
 
 if (flag('--help') || flag('-h')) {
   console.log('Usage: node scripts/restore.mjs <backupDir> [--preflight|--dry-run]')
-  console.log('       node scripts/restore.mjs <backupDir> --confirm <backup-dir-name> [--cdn-dir <dir>]')
+  console.log("       node scripts/restore.mjs <backupDir> --confirm '<backup>@<targetDb>@<targetHost>+<cdnDir>' [--cdn-dir <dir>]")
+  console.log('Run --preflight first: it prints the exact --confirm token naming backup+target (URI redacted).')
   console.log('See docs/backup-restore-runbook.md (FR/EN). Stop the backend before executing.')
   process.exit(0)
 }
@@ -491,7 +499,10 @@ const preflight = async () => {
   log(`backup ${backupDir} createdAt=${manifest?.createdAt || '?'} status=${manifest?.status || '?'}${allowUnverified && manifest?.status !== 'verified' ? ' (--allow-unverified ack)' : ''}`)
   log(`archive ${archiveName} bytes=${archiveStat?.size ?? 0} collections=${Object.keys(counts).length} docs=${manifest?.db?.totalDocs ?? '?'} ${JSON.stringify(counts)}`)
   log(`files verified against manifest: ${filesChecked} file(s), ${filesBytes} bytes${allowMissingFiles ? ' (--allow-missing-files ack)' : ''}`)
-  log(`target db=${targetDbName} uri=${targetUri ? redactUri(targetUri) : '(BC_BACKUP_DB_URI/BC_DB_URI not set)'} cdn=${cdnDir || '(not set)'}`)
+  const targetHost = targetHostFromUri(targetUri)
+  const confirmToken = restoreConfirmToken({ backupName, targetDbName, targetHost, targetCdnDir: cdnDir })
+  log(`target db=${targetDbName} host=${targetHost || '(unknown)'} uri=${targetUri ? redactUri(targetUri) : '(BC_BACKUP_DB_URI/BC_DB_URI not set)'} cdn=${cdnDir || '(not set)'}`)
+  log(`confirm token (names backup+target, copy verbatim to execute): --confirm '${confirmToken}'`)
   for (const fileset of copiedFilesets(manifest)) {
     log(`files ${fileset.label} -> ${filesetTarget(fileset) || '(no target)'}`)
   }
@@ -499,14 +510,22 @@ const preflight = async () => {
   if (failures.length) {
     fail(`preflight FAILED, nothing written or dropped: ${[...new Set(failures)].join('; ')}`)
   }
-  return { manifest, archive, targetDbName, filesBytes }
+  return { manifest, archive, targetDbName, targetHost, confirmToken, filesBytes }
 }
 
 const execute = async () => {
-  const confirmVerdict = evaluateRestoreConfirm({ backupName, confirm: opt('--confirm'), dryRun: false })
-  if (!confirmVerdict.ok) fail(confirmVerdict.reason)
   if (!targetUri) fail('BC_BACKUP_DB_URI (or BC_DB_URI) is required to execute a restore')
-  const { manifest, archive, targetDbName, filesBytes } = await preflight()
+  // Preflight first (read-only): it identifies the target the
+  // confirmation must name. The confirm gate runs after it and
+  // before the lock/snapshot/drop - a wrong-target confirm still
+  // refuses before a single byte is written or dropped (R30 #5).
+  const { manifest, archive, targetDbName, targetHost, filesBytes } = await preflight()
+  const confirmVerdict = evaluateRestoreConfirm({
+    backupName, targetDbName, targetHost, targetCdnDir: cdnDir,
+    confirm: opt('--confirm'), dryRun: false,
+  })
+  if (!confirmVerdict.ok) fail(confirmVerdict.reason)
+  log(confirmVerdict.reason)
 
   // Free-space sanity before the snapshot: snapshot + restored
   // files need roughly the archive + files bytes again.
@@ -578,7 +597,7 @@ const execute = async () => {
       verifyFailures.push(...failures)
     }
     if (verifyFailures.length) {
-      fail(`POST-RESTORE VERIFICATION FAILED: ${verifyFailures.join('; ')} - the pre-restore snapshot of the previous data is at ${snapshotDir} (restore it back with: node scripts/restore.mjs ${snapshotDir} --confirm ${path.basename(snapshotDir)} --allow-unverified)`)
+      fail(`POST-RESTORE VERIFICATION FAILED: ${verifyFailures.join('; ')} - the pre-restore snapshot of the previous data is at ${snapshotDir} (restore it back with: node scripts/restore.mjs ${snapshotDir} --confirm '${restoreConfirmToken({ backupName: path.basename(snapshotDir), targetDbName, targetHost, targetCdnDir: cdnDir })}' --allow-unverified)`)
     }
     log(`post-restore verification ok: counts match manifest ${JSON.stringify(restoredCounts)}, ${restoredFilesChecked} file(s) re-hashed in place`)
     log(`done: ${backupName} restored into db=${targetDbName}; previous data snapshot kept at ${snapshotDir} (delete it by hand once the restore is trusted)`)
@@ -590,8 +609,8 @@ const execute = async () => {
 
 try {
   if (dryRun) {
-    await preflight()
-    log(`dry-run/preflight ok: nothing written, nothing dropped. To execute (backend stopped): node scripts/restore.mjs ${backupDir} --confirm ${backupName}`)
+    const { confirmToken } = await preflight()
+    log(`dry-run/preflight ok: nothing written, nothing dropped. To execute (backend stopped): node scripts/restore.mjs ${backupDir} --confirm '${confirmToken}'`)
   } else {
     await execute()
   }

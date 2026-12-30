@@ -11,6 +11,12 @@
 // cannot restamp an old image) and --deploy asserts all three
 // images, so a partial build (backend rebuilt, admin/frontend
 // stale or skipped) fails instead of passing on the API alone.
+// R30 (gap-hunt #6): env assertions check VALUE SHAPES, not just
+// presence - provision TODO placeholders (GIT_COMMIT, brand23,
+// backup paths) FAIL by key name at env-preflight time, before any
+// fetch; --env-only runs just that preflight (no server needed), so
+// a forgotten placeholder is caught before a three-image rebuild,
+// not after it. Values are still never printed.
 //
 // WHY: GET /health returns HTTP 200 even when mail goes to a catcher and
 // no backup stamp exists (healthRoutes.ts by design: first deploy must
@@ -56,13 +62,25 @@
 //                             --frontend-url stamps matching the head;
 //                             skips become FAIL
 //   --timeout-ms N            default 10000
+//   --env-only                env-file preflight only: value-shape
+//                             assertions (brand23/commit/backup
+//                             paths/SMTP), NO fetch, no --base-url
+//                             needed. Cannot combine with --deploy.
 //
 // EXIT: 0 = all assertions pass (WARNs allowed, printed) |
 //       1 = assertion failure | 2 = usage / transport / non-JSON error.
 // OUTPUT: one line per check + final JSON summary (machine-readable).
-// READ-ONLY: single GET, no auth, no mutation, no secret values printed.
+// READ-ONLY: env preflight + single GETs, no auth, no mutation,
+// no secret values printed.
 
 import { readFileSync } from 'node:fs'
+import {
+  commitShapeMatches,
+  isAbsolutePathValue,
+  isHexCommit,
+  isPlaceholderValue,
+  isUsableBrandValue,
+} from './deploy-env-lib.mjs'
 
 // The 23 VITE_BC_BRAND_* keys (gap-hunt R23 §B.6), verified by grep at
 // head dfb19b6c. VITE_BC_BRAND_EMPTY_FLEET_ (trailing underscore) is a
@@ -93,7 +111,8 @@ const BOOKING_PERF_LABELS = [
 const args = process.argv.slice(2)
 if (args.includes('--help') || args.includes('-h')) {
   console.log('Usage: node scripts/deploy-verify.mjs --base-url <url> [--deploy --expect-commit <sha> --admin-url <url> --frontend-url <url> --env-file <file>...] [--backup-env-file <file>...] [--allow-catcher-ack] [--allow-unknown-commit] [--backup-max-age-hours N] [--health-path /health] [--timeout-ms N]')
-  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + env names (brand23/price/SMTP-or-ack/backup stamp/backup CDN/GIT_COMMIT build arg). Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed.')
+  console.log('   or: node scripts/deploy-verify.mjs --env-only --env-file <file>... [--backup-env-file <file>...] [--expect-commit <sha>]')
+  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
   process.exit(0)
 }
 const opt = { envFiles: [], backupEnvFiles: [], healthPath: '/health', backupMaxAgeHours: 36, timeoutMs: 10000 }
@@ -111,13 +130,16 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--env-file') opt.envFiles.push(next())
   else if (a === '--backup-env-file') opt.backupEnvFiles.push(next())
   else if (a === '--deploy') opt.deploy = true
+  else if (a === '--env-only') opt.envOnly = true
   else if (a === '--timeout-ms') opt.timeoutMs = Number(next())
   else { console.error(`unknown argument: ${a}`); process.exit(2) }
 }
 opt.baseUrl = opt.baseUrl || process.env.GA_BASE_URL
 opt.adminUrl = opt.adminUrl || process.env.GA_ADMIN_URL
 opt.frontendUrl = opt.frontendUrl || process.env.GA_FRONTEND_URL
-if (!opt.baseUrl) { console.error('FAIL usage: --base-url <url> (or GA_BASE_URL) is required'); process.exit(2) }
+if (opt.envOnly && opt.deploy) { console.error('FAIL usage: --env-only cannot combine with --deploy (env preflight proves no deploy)'); process.exit(2) }
+if (!opt.baseUrl && !opt.envOnly) { console.error('FAIL usage: --base-url <url> (or GA_BASE_URL) is required (or --env-only for the env preflight alone)'); process.exit(2) }
+if (opt.envOnly && opt.envFiles.length === 0 && opt.backupEnvFiles.length === 0) { console.error('FAIL usage: --env-only requires at least one --env-file or --backup-env-file'); process.exit(2) }
 if (opt.deploy && !opt.expectCommit) { console.error('FAIL usage: --deploy requires --expect-commit <sha>'); process.exit(2) }
 if (opt.deploy && opt.envFiles.length === 0) { console.error('FAIL usage: --deploy requires at least one --env-file'); process.exit(2) }
 
@@ -127,6 +149,147 @@ const pass = (n, d) => add(n, 'PASS', d)
 const fail = (n, d) => add(n, 'FAIL', d)
 const warn = (n, d) => add(n, 'WARN', d)
 const skip = (n, d) => (opt.deploy ? fail(n, `${d} (required under --deploy)`) : add(n, 'SKIP', d))
+
+const printSummaryAndExit = ({ url = null, httpStatus = null, body = null, versionCommits = {} } = {}) => {
+  const failed = checks.filter((c) => c.result === 'FAIL')
+  const summary = {
+    tool: 'ga-deploy-verify', url, httpStatus,
+    verdict: failed.length === 0 ? 'PASS' : 'FAIL',
+    counts: {
+      pass: checks.filter((c) => c.result === 'PASS').length,
+      fail: failed.length,
+      warn: checks.filter((c) => c.result === 'WARN').length,
+      skip: checks.filter((c) => c.result === 'SKIP').length,
+    },
+    failedChecks: failed.map((c) => c.name),
+    version: body?.version ?? null, commit: body?.commit ?? null,
+    adminCommit: versionCommits.admin ?? null, frontendCommit: versionCommits.frontend ?? null,
+    checks,
+  }
+  console.log(JSON.stringify(summary, null, 2))
+  process.exit(failed.length === 0 ? 0 : 1)
+}
+
+const runEnvAssertions = () => {
+  // ---- env-file assertions (value SHAPES; values never printed,
+  // fail by key name only - R30 gap-hunt #6). Runs BEFORE any fetch
+  // so a provision TODO placeholder fails the cheap preflight, not
+  // the post-rebuild gate. ----
+  const readEnvFiles = (files) => {
+    const env = new Map()
+    for (const file of files) {
+      let text
+      try { text = readFileSync(file, 'utf8') } catch { console.error(`FAIL usage: cannot read env file ${file}`); process.exit(2) }
+      for (const line of text.split(/\r?\n/)) {
+        const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/)
+        if (m) env.set(m[1], m[2].trim().replace(/^(['"])(.*)\1$/, '$2'))
+      }
+    }
+    return env
+  }
+  if (opt.envFiles.length === 0) {
+    skip('env.brand23', 'no --env-file given; 23 VITE_BC_BRAND_* build keys unchecked')
+    skip('env.price', 'no --env-file given; price ruled/setup unchecked')
+    skip('env.trio', 'no --env-file given; mail/backup env names unchecked')
+  } else {
+    const env = readEnvFiles(opt.envFiles)
+    const present = (k) => env.has(k) && env.get(k) !== ''
+    const missingBrand = BRAND_VARS.filter((k) => !present(k))
+    const placeholderBrand = BRAND_VARS.filter((k) => present(k) && !isUsableBrandValue(env.get(k)))
+    if (missingBrand.length === 0 && placeholderBrand.length === 0) {
+      pass('env.brand23', 'all 23 VITE_BC_BRAND_* present, non-empty, non-TODO (names only reported)')
+    } else {
+      const parts = []
+      if (missingBrand.length) parts.push(`${missingBrand.length}/23 missing or empty: ${missingBrand.join(', ')}`)
+      if (placeholderBrand.length) parts.push(`${placeholderBrand.length}/23 still TODO placeholder: ${placeholderBrand.join(', ')}`)
+      fail('env.brand23', `${parts.join('; ')} - fill every brand value with this agency identity before building (values not printed)`)
+    }
+    // Founding price ruling (19 Dec): ruled=true, setup=0, monthly=149.
+    // Asserted as booleans — actual values are not echoed.
+    const ruled = (env.get('BC_SUBSCRIPTION_PRICE_RULED') ?? '').toLowerCase() === 'true'
+    const setup0 = Number(env.get('BC_SUBSCRIPTION_SETUP_MAD')) === 0 && present('BC_SUBSCRIPTION_SETUP_MAD')
+    const monthly149 = Number(env.get('BC_SUBSCRIPTION_MONTHLY_MAD')) === 149
+    ruled ? pass('env.price.ruled', 'BC_SUBSCRIPTION_PRICE_RULED is true') : fail('env.price.ruled', 'BC_SUBSCRIPTION_PRICE_RULED is not true (missing/false reintroduces the unruled-price class)')
+    setup0 ? pass('env.price.setup', 'BC_SUBSCRIPTION_SETUP_MAD is 0 (founding setup waived)') : fail('env.price.setup', 'BC_SUBSCRIPTION_SETUP_MAD is not 0 — founding agencies would be charged a waived setup fee')
+    monthly149 ? pass('env.price.monthly', 'BC_SUBSCRIPTION_MONTHLY_MAD is 149') : warn('env.price.monthly', 'BC_SUBSCRIPTION_MONTHLY_MAD is not 149 — confirm this is the ruled founding price for this batch')
+    // Deploy env trio (mail / brand / backup): brand above; mail + backup here.
+    // Real deploy env (provision pack / compose / Coolify) names the
+    // set BC_SMTP_*; SMTP_* is the in-container legacy set. Either
+    // complete set passes; a half-filled set fails by name.
+    const smtpSets = [
+      ['BC_SMTP_HOST', 'BC_SMTP_PORT', 'BC_SMTP_USER', 'BC_SMTP_PASS', 'BC_SMTP_FROM'],
+      ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM'],
+    ]
+    // A TODO placeholder SMTP value is not a filled value (a TODO-
+    // host blocks the catcher fallback and boot refuses): shape it
+    // as missing, by name.
+    const smtpFilled = (k) => present(k) && !isPlaceholderValue(env.get(k))
+    const missingBySet = smtpSets.map((set) => set.filter((k) => !smtpFilled(k)))
+    const completeSet = missingBySet.findIndex((missing) => missing.length === 0)
+    const missingSmtp = missingBySet[0].length <= missingBySet[1].length ? missingBySet[0] : missingBySet[1]
+    const catcherAck = (env.get('MAIL_CATCHER_ACK') ?? '').toLowerCase()
+    if (catcherAck === 'false') fail('env.mail', 'MAIL_CATCHER_ACK=false is forbidden (gap-hunt §B.6: real SMTP or =true, never =false)')
+    else if (completeSet >= 0) pass('env.mail', `${smtpSets[completeSet][0].replace(/_HOST$/, '')}_* SMTP set complete (names only)`)
+    else if (catcherAck === 'true' && opt.allowCatcherAck) warn('env.mail', `SMTP incomplete (${missingSmtp.join(', ')}) but MAIL_CATCHER_ACK=true explicitly allowed`)
+    else fail('env.mail', `SMTP names missing/empty: ${missingSmtp.join(', ')} and no allowed catcher ack`)
+    const stampFileBad = present('BC_BACKUP_STAMP_FILE') && !isAbsolutePathValue(env.get('BC_BACKUP_STAMP_FILE'))
+    const lastAtBad = present('BC_BACKUP_LAST_AT')
+      && (isPlaceholderValue(env.get('BC_BACKUP_LAST_AT')) || Number.isNaN(Date.parse(env.get('BC_BACKUP_LAST_AT'))))
+    if (stampFileBad || lastAtBad) {
+      fail('env.backup', `${[stampFileBad && 'BC_BACKUP_STAMP_FILE is not an absolute path', lastAtBad && 'BC_BACKUP_LAST_AT is not a parseable timestamp'].filter(Boolean).join('; ')} (names only) - /health backup stamp source is mis-shaped`)
+    } else if (present('BC_BACKUP_LAST_AT') || present('BC_BACKUP_STAMP_FILE')) {
+      pass('env.backup', 'BC_BACKUP_LAST_AT or BC_BACKUP_STAMP_FILE set with a usable shape (stamp source wired)')
+    } else {
+      fail('env.backup', 'neither BC_BACKUP_LAST_AT nor BC_BACKUP_STAMP_FILE set — /health backup can never go ok')
+    }
+    // R29: GIT_COMMIT is the build-arg source for all three baked
+    // stamps. A runtime BC_GIT_COMMIT in the env file stamps nothing
+    // (compose does not forward it, /health never reads it) - warn so
+    // nobody trusts it, and fail when the build arg itself is absent.
+    if (!present('GIT_COMMIT')) {
+      fail('env.commit', 'GIT_COMMIT missing/empty in env file - images would bake an unknown stamp; set it to the deploy head before building')
+    } else if (!isHexCommit(env.get('GIT_COMMIT'))) {
+      fail('env.commit', 'GIT_COMMIT is not a 7-64 hex SHA (still the provision TODO placeholder?) - images would bake an unknown stamp; set it to the deploy head before building (value not printed)')
+    } else if (opt.expectCommit && !commitShapeMatches(env.get('GIT_COMMIT'), opt.expectCommit)) {
+      fail('env.commit', 'GIT_COMMIT does not match --expect-commit - building would stamp a different head than the deploy claim (value not printed)')
+    } else {
+      pass('env.commit', 'GIT_COMMIT is a hex SHA build arg (stamps backend/admin/frontend images)')
+    }
+    if (present('BC_GIT_COMMIT')) {
+      warn('env.commit.runtimeIgnored', 'BC_GIT_COMMIT is set but ignored since R29 (bake-only stamp); remove it so nobody trusts a runtime claim')
+    }
+  }
+
+  // Backup-job env (R27 CDN fail-loud + R28 #3): the job env lives on
+  // the host/scheduler, not in the app env, so it is asserted only
+  // when supplied — and loudly WARNed as unverified when it is not.
+  if (opt.backupEnvFiles.length === 0) {
+    warn('env.backupCdn', 'no --backup-env-file given; backup-job BC_BACKUP_CDN_DIR unverified (unset CDN dir = files-less backup that must never stamp, R27). Pass the backup job env file to assert it')
+  } else {
+    const benv = readEnvFiles(opt.backupEnvFiles)
+    const bpresent = (k) => benv.has(k) && benv.get(k) !== ''
+    if (!bpresent('BC_BACKUP_CDN_DIR')) {
+      fail('env.backupCdn', 'BC_BACKUP_CDN_DIR missing/empty in backup-job env — backup would refuse to stamp (or worse, stamp files-less with --allow-missing-files); set it explicitly (prod: /var/www/cdn/bookcars)')
+    } else if (!isAbsolutePathValue(benv.get('BC_BACKUP_CDN_DIR'))) {
+      fail('env.backupCdn', 'BC_BACKUP_CDN_DIR is not an absolute path (TODO placeholder or relative?) in backup-job env - the files half would land wherever the job cwd is; set an absolute path (value not printed)')
+    } else {
+      pass('env.backupCdn', 'BC_BACKUP_CDN_DIR is an absolute path in backup-job env (files half configured, R27)')
+    }
+    const missingJob = ['BC_BACKUP_DIR', 'BC_BACKUP_STAMP_FILE'].filter((k) => !bpresent(k))
+    const misshapedJob = ['BC_BACKUP_DIR', 'BC_BACKUP_STAMP_FILE']
+      .filter((k) => bpresent(k) && !isAbsolutePathValue(benv.get(k)))
+    if (missingJob.length === 0 && misshapedJob.length === 0) {
+      pass('env.backupJob', 'BC_BACKUP_DIR + BC_BACKUP_STAMP_FILE are absolute paths in backup-job env (names only)')
+    } else {
+      const parts = []
+      if (missingJob.length) parts.push(`missing/empty: ${missingJob.join(', ')}`)
+      if (misshapedJob.length) parts.push(`not absolute paths (TODO placeholder or relative?): ${misshapedJob.join(', ')}`)
+      fail('env.backupJob', `backup-job env ${parts.join('; ')} — scheduled backup cannot write its stamp where /health reads it (values not printed)`)
+    }
+  }
+}
+runEnvAssertions()
+if (opt.envOnly) printSummaryAndExit()
 
 // ---- fetch /health (GET only) ----
 const url = opt.baseUrl.replace(/\/+$/, '') + opt.healthPath
@@ -280,102 +443,4 @@ const assertVersionStamp = async (component, origin) => {
 await assertVersionStamp('admin', opt.adminUrl)
 await assertVersionStamp('frontend', opt.frontendUrl)
 
-// ---- env-file assertions (names only; values never printed) ----
-const readEnvFiles = (files) => {
-  const env = new Map()
-  for (const file of files) {
-    let text
-    try { text = readFileSync(file, 'utf8') } catch { console.error(`FAIL usage: cannot read env file ${file}`); process.exit(2) }
-    for (const line of text.split(/\r?\n/)) {
-      const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/)
-      if (m) env.set(m[1], m[2].trim().replace(/^(['"])(.*)\1$/, '$2'))
-    }
-  }
-  return env
-}
-if (opt.envFiles.length === 0) {
-  skip('env.brand23', 'no --env-file given; 23 VITE_BC_BRAND_* build keys unchecked')
-  skip('env.price', 'no --env-file given; price ruled/setup unchecked')
-  skip('env.trio', 'no --env-file given; mail/backup env names unchecked')
-} else {
-  const env = readEnvFiles(opt.envFiles)
-  const present = (k) => env.has(k) && env.get(k) !== ''
-  const missingBrand = BRAND_VARS.filter((k) => !present(k))
-  missingBrand.length === 0
-    ? pass('env.brand23', `all 23 VITE_BC_BRAND_* present and non-empty (names only checked)`)
-    : fail('env.brand23', `${missingBrand.length}/23 missing or empty: ${missingBrand.join(', ')}`)
-  // Founding price ruling (19 Dec): ruled=true, setup=0, monthly=149.
-  // Asserted as booleans — actual values are not echoed.
-  const ruled = (env.get('BC_SUBSCRIPTION_PRICE_RULED') ?? '').toLowerCase() === 'true'
-  const setup0 = Number(env.get('BC_SUBSCRIPTION_SETUP_MAD')) === 0 && present('BC_SUBSCRIPTION_SETUP_MAD')
-  const monthly149 = Number(env.get('BC_SUBSCRIPTION_MONTHLY_MAD')) === 149
-  ruled ? pass('env.price.ruled', 'BC_SUBSCRIPTION_PRICE_RULED is true') : fail('env.price.ruled', 'BC_SUBSCRIPTION_PRICE_RULED is not true (missing/false reintroduces the unruled-price class)')
-  setup0 ? pass('env.price.setup', 'BC_SUBSCRIPTION_SETUP_MAD is 0 (founding setup waived)') : fail('env.price.setup', 'BC_SUBSCRIPTION_SETUP_MAD is not 0 — founding agencies would be charged a waived setup fee')
-  monthly149 ? pass('env.price.monthly', 'BC_SUBSCRIPTION_MONTHLY_MAD is 149') : warn('env.price.monthly', 'BC_SUBSCRIPTION_MONTHLY_MAD is not 149 — confirm this is the ruled founding price for this batch')
-  // Deploy env trio (mail / brand / backup): brand above; mail + backup here.
-  // Real deploy env (provision pack / compose / Coolify) names the
-  // set BC_SMTP_*; SMTP_* is the in-container legacy set. Either
-  // complete set passes; a half-filled set fails by name.
-  const smtpSets = [
-    ['BC_SMTP_HOST', 'BC_SMTP_PORT', 'BC_SMTP_USER', 'BC_SMTP_PASS', 'BC_SMTP_FROM'],
-    ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM'],
-  ]
-  const missingBySet = smtpSets.map((set) => set.filter((k) => !present(k)))
-  const completeSet = missingBySet.findIndex((missing) => missing.length === 0)
-  const missingSmtp = missingBySet[0].length <= missingBySet[1].length ? missingBySet[0] : missingBySet[1]
-  const catcherAck = (env.get('MAIL_CATCHER_ACK') ?? '').toLowerCase()
-  if (catcherAck === 'false') fail('env.mail', 'MAIL_CATCHER_ACK=false is forbidden (gap-hunt §B.6: real SMTP or =true, never =false)')
-  else if (completeSet >= 0) pass('env.mail', `${smtpSets[completeSet][0].replace(/_HOST$/, '')}_* SMTP set complete (names only)`)
-  else if (catcherAck === 'true' && opt.allowCatcherAck) warn('env.mail', `SMTP incomplete (${missingSmtp.join(', ')}) but MAIL_CATCHER_ACK=true explicitly allowed`)
-  else fail('env.mail', `SMTP names missing/empty: ${missingSmtp.join(', ')} and no allowed catcher ack`)
-  ;(present('BC_BACKUP_LAST_AT') || present('BC_BACKUP_STAMP_FILE'))
-    ? pass('env.backup', 'BC_BACKUP_LAST_AT or BC_BACKUP_STAMP_FILE set (stamp source wired)')
-    : fail('env.backup', 'neither BC_BACKUP_LAST_AT nor BC_BACKUP_STAMP_FILE set — /health backup can never go ok')
-  // R29: GIT_COMMIT is the build-arg source for all three baked
-  // stamps. A runtime BC_GIT_COMMIT in the env file stamps nothing
-  // (compose does not forward it, /health never reads it) - warn so
-  // nobody trusts it, and fail when the build arg itself is absent.
-  if (present('GIT_COMMIT')) {
-    pass('env.commit', 'GIT_COMMIT present (build arg stamps backend/admin/frontend images)')
-  } else {
-    fail('env.commit', 'GIT_COMMIT missing/empty in env file - images would bake an unknown stamp; set it to the deploy head before building')
-  }
-  if (present('BC_GIT_COMMIT')) {
-    warn('env.commit.runtimeIgnored', 'BC_GIT_COMMIT is set but ignored since R29 (bake-only stamp); remove it so nobody trusts a runtime claim')
-  }
-}
-
-// Backup-job env (R27 CDN fail-loud + R28 #3): the job env lives on
-// the host/scheduler, not in the app env, so it is asserted only
-// when supplied — and loudly WARNed as unverified when it is not.
-if (opt.backupEnvFiles.length === 0) {
-  warn('env.backupCdn', 'no --backup-env-file given; backup-job BC_BACKUP_CDN_DIR unverified (unset CDN dir = files-less backup that must never stamp, R27). Pass the backup job env file to assert it')
-} else {
-  const benv = readEnvFiles(opt.backupEnvFiles)
-  const bpresent = (k) => benv.has(k) && benv.get(k) !== ''
-  bpresent('BC_BACKUP_CDN_DIR')
-    ? pass('env.backupCdn', 'BC_BACKUP_CDN_DIR present in backup-job env (files half configured, R27)')
-    : fail('env.backupCdn', 'BC_BACKUP_CDN_DIR missing/empty in backup-job env — backup would refuse to stamp (or worse, stamp files-less with --allow-missing-files); set it explicitly (prod: /var/www/cdn/bookcars)')
-  const missingJob = ['BC_BACKUP_DIR', 'BC_BACKUP_STAMP_FILE'].filter((k) => !bpresent(k))
-  missingJob.length === 0
-    ? pass('env.backupJob', 'BC_BACKUP_DIR + BC_BACKUP_STAMP_FILE present in backup-job env (names only)')
-    : fail('env.backupJob', `backup-job env missing/empty: ${missingJob.join(', ')} — scheduled backup cannot write its stamp where /health reads it`)
-}
-
-const failed = checks.filter((c) => c.result === 'FAIL')
-const summary = {
-  tool: 'ga-deploy-verify', url, httpStatus,
-  verdict: failed.length === 0 ? 'PASS' : 'FAIL',
-  counts: {
-    pass: checks.filter((c) => c.result === 'PASS').length,
-    fail: failed.length,
-    warn: checks.filter((c) => c.result === 'WARN').length,
-    skip: checks.filter((c) => c.result === 'SKIP').length,
-  },
-  failedChecks: failed.map((c) => c.name),
-  version: body?.version ?? null, commit: body?.commit ?? null,
-  adminCommit: versionCommits.admin, frontendCommit: versionCommits.frontend,
-  checks,
-}
-console.log(JSON.stringify(summary, null, 2))
-process.exit(failed.length === 0 ? 0 : 1)
+printSummaryAndExit({ url, httpStatus, body, versionCommits })

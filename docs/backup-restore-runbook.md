@@ -169,13 +169,18 @@ never improvise `mongorestore --drop` by hand on the prod host.
    (`--dry-run` is the same read-only check. Config is the backup
    job's env: `BC_BACKUP_DB_URI`/`BC_DB_URI`, `BC_BACKUP_DB_NAME`,
    `BC_BACKUP_DIR`, `BC_BACKUP_CDN_DIR`, mongo tools/network vars.)
-3. Execute with the explicit confirmation naming that exact backup:
+3. Execute with the explicit confirmation naming BOTH that exact
+   backup and the target (R30 gap-hunt #5). Preflight prints the
+   exact token (target URI redacted) - copy it verbatim:
    ```sh
    node scripts/restore.mjs <BC_BACKUP_DIR>/ga-backup-<timestamp> \
-     --confirm ga-backup-<timestamp>
+     --confirm 'ga-backup-<timestamp>@<targetDb>@<targetHost>+<cdnDir>'
    ```
-   Without `--confirm <backup-dir-name>` (or with a wrong name) the
-   script refuses before writing or dropping anything. It then, in
+   Without `--confirm` naming backup+target (the old backup-only
+   form included), or with a token for a different target, the
+   script refuses before writing or dropping anything - a stale
+   `BC_BACKUP_DB_URI`/`BC_BACKUP_CDN_DIR` from another client's job
+   can no longer silently receive this backup. It then, in
    order: re-runs the preflight; snapshots the **current** database
    + CDN/files into `<BC_BACKUP_DIR>/pre-restore-<timestamp>/`
    (archive + manifest + hash-verified files copy — if the snapshot
@@ -197,6 +202,27 @@ never improvise `mongorestore --drop` by hand on the prod host.
 6. Run a fresh backup + drill; the stamp updates itself. Delete the
    `pre-restore-<timestamp>` snapshot by hand once the restore is
    trusted (retention never prunes it).
+
+### Throwaway restore drill (per client, before go-live)
+
+`scripts/restore-drill.mjs` (R30 gap-hunt #5) exercises the real
+`restore.mjs` execute path - snapshot, `mongorestore --drop`, CDN
+mirror, count/hash verification - into a throwaway Mongo + temp
+CDN dir, so its first real execution is a drill, not a disaster.
+Set `BC_RESTORE_DRILL_DB_URI` (throwaway instance, SAME db name as
+the backup - the manifest gate refuses a renamed database; never
+the live URI), `BC_RESTORE_DRILL_CDN_DIR` (temp dir, never the
+live CDN), and optionally `BC_RESTORE_DRILL_SNAPSHOT_DIR`. The
+default run is plan + preflight only (writes nothing) and refuses
+if the drill target equals the live target named by
+`BC_BACKUP_DB_URI`/`BC_DB_URI`/`BC_BACKUP_CDN_DIR` in the same
+shell, or if the backup has copied non-CDN filesets (those mirror
+into their recorded source dirs and cannot be redirected).
+Execute with the printed token:
+`node scripts/restore-drill.mjs <backupDir> --execute --confirm '<backup>@<targetDb>@<targetHost>+<cdnDir>'`.
+Afterwards inspect the pre-restore snapshot dir, verify counts and
+hashes passed, then delete the throwaway database, temp CDN dir,
+and snapshot dir by hand.
 
 ---
 
@@ -281,9 +307,19 @@ choisir la sauvegarde `verified` la plus récente, la vérifier en
 lecture seule (`node scripts/restore.mjs <dossier> --preflight` :
 manifeste + sha256 de l'archive + chaque fichier re-hashé + cible
 affichée, rien n'est écrit), puis exécuter avec la confirmation
-explicite nommant cette sauvegarde exacte
-(`--confirm ga-backup-<timestamp>` ; sans elle, ou avec un mauvais
-nom, refus avant toute écriture). Le script photographie d'abord la
+explicite nommant cette sauvegarde ET la cible (R30 ; le préflight
+affiche le jeton exact, URI masquée, à copier tel quel :
+`--confirm 'ga-backup-<timestamp>@<baseCible>@<hôteCible>+<dossierCdn>'` ;
+sans elle, avec l'ancienne forme nom-seul, ou avec un jeton pour
+une autre cible, refus avant toute écriture). Avant la mise en
+production de chaque client, exercer ce chemin réel en exercice
+jetable : `scripts/restore-drill.mjs` avec
+`BC_RESTORE_DRILL_DB_URI` (instance jetable, MÊME nom de base,
+jamais l'URI réelle) + `BC_RESTORE_DRILL_CDN_DIR` (dossier
+temporaire), d'abord en plan/préflight, puis `--execute` avec le
+jeton affiché ; inspecter l'instantané, vérifier comptages et
+hashes, puis supprimer base jetable, CDN temporaire et instantané
+à la main. Le script photographie d'abord la
 base + les fichiers **actuels** dans
 `<BC_BACKUP_DIR>/pre-restore-<timestamp>/` (si l'instantané échoue,
 rien ne démarre), restaure (`mongorestore --drop`, `--oplogReplay`

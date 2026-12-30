@@ -80,7 +80,13 @@ fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
   `VITE_BC_BRAND_*` set in Coolify env or the frontend build fails
   (by design - the previous identity must never leak onto a copy).
 - Daily backup + off-host copy + restore drill per stack, Coolify
-  env included in the backup.
+  env included in the backup. Before go-live also run the REAL
+  restore drill (`scripts/restore-drill.mjs`, R30): restore.mjs
+  execute into a throwaway Mongo (same db name, never the live URI)
+  + temp CDN dir, confirm token naming backup+target, snapshot
+  inspected, throwaway deleted by hand. Env placeholders fail
+  early: `deploy-verify.mjs --env-only` value-shape preflight
+  (TODO GIT_COMMIT/brand/backup paths) runs before building.
 - Cash / wire / WhatsApp-confirm first; Stripe/PayPal stay disabled
   until real credentials exist.
 - Updates: batched releases from the same `ga-deploy` head to every

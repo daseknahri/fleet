@@ -37,6 +37,7 @@
     "check:i18n": "node scripts/check-i18n-parity.mjs",
     "backup": "node scripts/backup.mjs",
     "restore": "node scripts/restore.mjs",
+    "restore-drill": "node scripts/restore-drill.mjs",
     "deploy-verify": "node scripts/deploy-verify.mjs",
     "backup:prune": "node scripts/backup.mjs --prune-only"
   },

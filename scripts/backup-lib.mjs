@@ -210,21 +210,124 @@ export const DEFAULT_FREE_SPACE_FACTOR = 2
 export const preRestoreDirName = (date = new Date()) => `pre-restore-${date.toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', 'Z')}`
 
 /**
- * R29 (gap-hunt #4) - restore confirmation decision (pure).
- * Executing a restore requires --confirm naming the exact backup
- * directory being restored; a dry-run/preflight never needs it.
- * Anything else refuses before a single byte is written or dropped.
+ * R30 (gap-hunt #5) - target host (hostname[:port], never userinfo)
+ * from a Mongo URI, or '' when absent/unparsable. Safe to log: the
+ * password never leaves the URI through this helper.
  */
-export const evaluateRestoreConfirm = ({ backupName = '', confirm = undefined, dryRun = false } = {}) => {
+export const targetHostFromUri = (uri) => {
+  try {
+    return new URL(String(uri ?? '')).host || ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * R30 (gap-hunt #5) - the exact --confirm token for a restore:
+ *   <backup-dir-name>@<targetDbName>@<targetHost>+<targetCdnDir>
+ * ('no-cdn' when no CDN dir is configured, e.g. a deliberate
+ * --allow-missing-files disaster ack; '<target-host>' when the URI
+ * host is unknown, which execute then refuses - see below).
+ * R29 bound only the backup name, so a stale BC_BACKUP_DB_URI /
+ * BC_BACKUP_CDN_DIR from the previous client's job restored client
+ * A's backup over client B's live DB + CDN. The token now names
+ * BOTH halves; preflight prints it verbatim (URI redacted) and the
+ * operator copies it back - acknowledging the target, not just
+ * the backup. No secret is in the token (host/db/path only).
+ */
+export const restoreConfirmToken = ({ backupName = '', targetDbName = '', targetHost = '', targetCdnDir = '' } = {}) =>
+  `${backupName}@${targetDbName || '<target-db>'}@${targetHost || '<target-host>'}+${targetCdnDir || 'no-cdn'}`
+
+/**
+ * R29 (gap-hunt #4) + R30 (gap-hunt #5) - restore confirmation
+ * decision (pure). Executing a restore requires --confirm naming
+ * the exact backup AND target (db + host + CDN dir, see
+ * restoreConfirmToken); a dry-run/preflight never needs it.
+ * Anything else - including the old R29 backup-only form - refuses
+ * before a single byte is written or dropped. The supplied confirm
+ * is never echoed back (names-only/redacted discipline).
+ */
+export const evaluateRestoreConfirm = ({
+  backupName = '', targetDbName = '', targetHost = '', targetCdnDir = '',
+  confirm = undefined, dryRun = false,
+} = {}) => {
   if (dryRun) return { ok: true, reason: 'dry-run/preflight: read-only, no confirmation needed' }
   if (!backupName) return { ok: false, reason: 'a backup directory is required' }
+  if (!targetDbName || !targetHost) {
+    return { ok: false, reason: 'refusing to restore: the target database/host could not be identified from BC_BACKUP_DB_URI/BC_DB_URI - set a valid target URI and re-run --preflight so the confirmation can name the target' }
+  }
+  const expected = restoreConfirmToken({ backupName, targetDbName, targetHost, targetCdnDir })
   if (!confirm) {
-    return { ok: false, reason: `refusing to restore without confirmation: re-run with --confirm ${backupName} (backend stopped), or --preflight to verify read-only first` }
+    return { ok: false, reason: `refusing to restore without confirmation naming backup+target: re-run with --confirm '${expected}' (backend stopped), or --preflight to verify read-only first` }
   }
-  if (confirm !== backupName) {
-    return { ok: false, reason: `--confirm ${confirm} does not name the backup being restored (${backupName}) - refusing, nothing written or dropped` }
+  if (confirm !== expected) {
+    return { ok: false, reason: `--confirm does not name the backup+target being restored (expected '${expected}') - refusing, nothing written or dropped; re-run --preflight and copy the exact token for THIS target` }
   }
-  return { ok: true, reason: `confirmed restore of ${backupName}` }
+  return { ok: true, reason: `confirmed restore of ${backupName} into db=${targetDbName} host=${targetHost} cdn=${targetCdnDir || 'no-cdn'}` }
+}
+
+/** Normalise a path for identity comparison (pure, no I/O). */
+const normalizePathForCompare = (value) => {
+  let out = String(value ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '')
+  if (/^[a-zA-Z]:\//.test(out)) out = out.toLowerCase()
+  return out
+}
+
+const pathsOverlap = (a, b) => {
+  const x = normalizePathForCompare(a)
+  const y = normalizePathForCompare(b)
+  if (!x || !y) return false
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)
+}
+
+/**
+ * R30 (gap-hunt #5) - throwaway restore-drill target decision
+ * (pure). The provision drill must exercise the REAL restore.mjs
+ * execute path, but only into a throwaway Mongo + temp CDN: it
+ * refuses when the drill target is missing/unidentifiable, when it
+ * is the live stack (same host+db or same CDN dir as the live
+ * backup env in the same shell), or when the drill CDN/snapshot
+ * overlaps the backup dir (the mirror would delete the backup).
+ * The drill db NAME must equal the backup db name (the manifest
+ * gate in restoreManifestFailures enforces that) - throwaway means
+ * a different Mongo instance/host, not a renamed database.
+ * Returns failure strings; empty = drill target is throwaway-safe.
+ * URIs are compared by host+db only - credentials never compared
+ * or echoed.
+ */
+export const evaluateRestoreDrillTarget = ({
+  backupDir = '', drillUri = '', drillCdnDir = '', drillSnapshotDir = '',
+  liveUri = '', liveCdnDir = '',
+} = {}) => {
+  const failures = []
+  const drillHost = targetHostFromUri(drillUri)
+  const drillDb = dbNameFromUri(drillUri)
+  if (!String(drillUri ?? '').trim()) {
+    failures.push('BC_RESTORE_DRILL_DB_URI is not set - the drill needs an explicit throwaway Mongo URI (never the live stack URI)')
+  } else if (!drillHost || !drillDb) {
+    failures.push('BC_RESTORE_DRILL_DB_URI does not name a host and database - refusing an unidentifiable drill target')
+  }
+  if (!String(drillCdnDir ?? '').trim()) {
+    failures.push('BC_RESTORE_DRILL_CDN_DIR is not set - the drill needs an explicit temp CDN dir (never the live CDN dir)')
+  }
+  const liveHost = targetHostFromUri(liveUri)
+  const liveDb = dbNameFromUri(liveUri)
+  if (drillHost && liveHost && drillHost === liveHost && drillDb && liveDb && drillDb === liveDb) {
+    failures.push(`drill target db=${drillDb} host=${drillHost} is the LIVE stack target from BC_BACKUP_DB_URI/BC_DB_URI - refusing to drill a restore over live data; point BC_RESTORE_DRILL_DB_URI at a throwaway Mongo`)
+  }
+  if (drillCdnDir && liveCdnDir && normalizePathForCompare(drillCdnDir) === normalizePathForCompare(liveCdnDir)) {
+    failures.push('BC_RESTORE_DRILL_CDN_DIR is the LIVE BC_BACKUP_CDN_DIR - refusing to mirror-restore over the live CDN; use a temp dir')
+  }
+  if (backupDir && drillCdnDir && pathsOverlap(backupDir, drillCdnDir)) {
+    failures.push('BC_RESTORE_DRILL_CDN_DIR overlaps the backup dir - the mirror would delete the backup being drilled')
+  }
+  if (backupDir && drillSnapshotDir && pathsOverlap(backupDir, drillSnapshotDir)) {
+    failures.push('drill snapshot dir overlaps the backup dir - keep snapshots outside the backup being drilled')
+  }
+  if (drillCdnDir && drillSnapshotDir && pathsOverlap(drillCdnDir, drillSnapshotDir)) {
+    failures.push('drill snapshot dir overlaps BC_RESTORE_DRILL_CDN_DIR - the mirror would delete the pre-restore snapshot')
+  }
+  return failures
 }
 
 /**
