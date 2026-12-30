@@ -10,7 +10,7 @@ import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import { completeScheduleForWorkOrder, updateCarOdometerKm, WorkOrderScheduleCompletion } from '../utils/maintenanceSchedule'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { agencySupplierId, isMechanicContext, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { isWorkOrderStale, staleWorkOrderCutoff, workOrderStaleDays } from '../utils/workOrderStale'
 import { resolveWorkClassification, SCHEDULE_MONEY_TYPES } from '../utils/maintenanceCategories'
 
@@ -172,11 +172,20 @@ export const list = async (req: Request, res: Response) => {
       { $group: { _id: '$workOrder', total: { $sum: '$amount' }, count: { $sum: 1 } } },
     ])
     const byId = new Map(totals.map((row) => [row._id.toString(), { total: Number(row.total), count: row.count }]))
+    // R29 (gap-hunt #3): Mechanic holds ReadExpenses for his own
+    // surface, but this list aggregated EVERY expense linked to each
+    // job - manager-recorded costs above his own cap and other
+    // staff's spend, per car/job. The total key is dropped for
+    // mechanic context (absent, not zero, so set-vs-unset stays
+    // indistinguishable); expenseCount stays (the delete guard and
+    // the row label need it, and a count is not money). Owner /
+    // Manager / Accountant / ReadOnly / Admin rows are unchanged.
+    const mechanic = isMechanicContext(req.agency)
     res.json(rows.map((row) => {
       const obj = row.toObject() as unknown as Record<string, unknown>
       const total = byId.get(row._id.toString())
       const stale = isWorkOrderStale(row.status, row.scheduledStart)
-      return { ...obj, expenseTotal: total ? Number(total.total.toFixed(2)) : 0, expenseCount: total ? total.count : 0, stale, daysStale: stale ? workOrderStaleDays(row.scheduledStart) : 0 }
+      return { ...obj, ...(mechanic ? {} : { expenseTotal: total ? Number(total.total.toFixed(2)) : 0 }), expenseCount: total ? total.count : 0, stale, daysStale: stale ? workOrderStaleDays(row.scheduledStart) : 0 }
     }))
   } catch (err) {
  logger.error(`[workOrder.list] ${i18n.t('ERROR')}`, err); sendCaughtError(res, err, i18n.t('ERROR'))

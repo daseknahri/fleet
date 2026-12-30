@@ -47,6 +47,7 @@ import Quote from '../models/Quote'
 import RecurringObligation from '../models/RecurringObligation'
 import { resolveStoredFilePath } from '../utils/storedFile'
 import { syncCarPaperObligations } from '../utils/carPaperObligations'
+import { publicCarRow } from '../utils/carPublicRow'
 
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
   !!user && (user.type === bookcarsTypes.UserType.Admin || (user.type === bookcarsTypes.UserType.Supplier && user._id.toString() === supplierId))
@@ -3262,12 +3263,22 @@ export const getBookingCars = async (req: Request, res: Response) => {
       { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } },
     )
 
-    for (const car of cars) {
+    // R29 car-leak (gap-hunt #1): this picker door returned the whole
+    // car document, so Mechanic / CounterAgent / Accountant /
+    // ReadOnly read financing, GPS location, insurance policy,
+    // franchise/paper fields and the private documents array here
+    // although getCars strips them. Non-credit-privileged callers
+    // now get the shared public allowlist row (the picker re-reads
+    // the chosen car through getCar for franchise/insurance
+    // defaults); Owner / Manager / Admin rows are unchanged.
+    const creditPrivileged = canSeeCarCredit(req)
+    const rows = cars.map((car) => {
       const { _id, fullName, avatar, priceChangeRate } = car.supplier
       car.supplier = { _id, fullName, avatar, priceChangeRate }
-    }
+      return creditPrivileged ? car : publicCarRow(car)
+    })
 
-    res.json(cars)
+    res.json(rows)
   } catch (err) {
     logger.error(`[car.getBookingCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
@@ -3833,14 +3844,23 @@ export const getFrontendCars = async (req: Request, res: Response) => {
     const oneWayFeeBySupplier = new Map(
       settingsRows.map((settings): [string, number] => [settings.supplier.toString(), Number(settings.oneWayFee || 0)]),
     )
-    for (const car of data[0].resultData) {
+    // R29 car-leak (gap-hunt #1, P1): this door is unauthenticated
+    // and returned the whole aggregate car document - financing,
+    // lastKnownLocation, insurance policy, franchise/paper amounts
+    // and expiry dates, the private documents array, garage/service
+    // blocks, even the aggregate's overlappingBookings /
+    // maxAllowedCars. Every row now leaves through the shared
+    // public allowlist (utils/carPublicRow), whatever the caller;
+    // the card/checkout fields are preserved exactly.
+    data[0].resultData = data[0].resultData.map((car) => {
       car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
       // R30: a non-listed supplier (seed/test agency) keeps its cars
       // bookable but its name/avatar never reach the storefront —
       // the card shows the platform brand instead.
       maskSupplierIdentity(car.supplier, env.WEBSITE_NAME)
       delete car.supplier.publiclyListed
-    }
+      return publicCarRow(car)
+    })
 
     res.json(data)
   } catch (err) {
