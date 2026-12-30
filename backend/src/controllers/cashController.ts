@@ -1651,19 +1651,19 @@ export const journalCsv = async (req: Request, res: Response) => {
       const amount = Number(movement.amount || 0)
       const isDeposit = movement.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
       if (movement.status === 'pending') {
-        if (movement.direction === bookcarsTypes.CashMovementDirection.In) raw.pendingIn += amount
-        else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) raw.pendingOut += amount
+        if (movement.direction === bookcarsTypes.CashMovementDirection.In) { raw.pendingIn += amount }
+        else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) { raw.pendingOut += amount }
       } else if (movement.direction === bookcarsTypes.CashMovementDirection.In) {
-        if (isDeposit) raw.deposits += amount
-        else raw.income += amount
+        if (isDeposit) { raw.deposits += amount }
+        else { raw.income += amount }
       } else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) {
-        if (isDeposit) raw.depositRefunds += amount
-        else raw.expenses += amount
+        if (isDeposit) { raw.depositRefunds += amount }
+        else { raw.expenses += amount }
       }
       if (row.bookingTrashed) {
         if (movement.status === 'pending') {
-          if (movement.direction === bookcarsTypes.CashMovementDirection.In) raw.trashedPendingIn += amount
-          else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) raw.trashedPendingOut += amount
+          if (movement.direction === bookcarsTypes.CashMovementDirection.In) { raw.trashedPendingIn += amount }
+          else if (movement.direction === bookcarsTypes.CashMovementDirection.Out) { raw.trashedPendingOut += amount }
         } else if (movement.direction === bookcarsTypes.CashMovementDirection.In) {
           raw.trashedIn += amount
           raw.trashedCount += 1
