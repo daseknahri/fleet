@@ -12,6 +12,8 @@ import { strings as paymentStrings } from '@/lang/payments'
 import * as helper from '@/utils/helper'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import SignaturePad from '@/components/SignaturePad'
+import DamageZonePicker from '@/components/DamageZonePicker'
+import { damageZoneLabel } from '@/utils/damageZones'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatDateTime as formatAgencyDateTime, formatAmount, formatDateForLanguage, MAX_MONEY_AMOUNT } from '@/utils/format'
@@ -135,6 +137,7 @@ const localizedContractError = (err: unknown): string => {
     return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${code})`
   }
   if (raw.includes('DEPOSIT_SETTLEMENT_')) return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${raw.split(':')[0]})`
+  if (code === 'INVALID_DAMAGE_ZONE' || raw.includes('INVALID_DAMAGE_ZONE')) return strings.DAMAGE_ZONE_INVALID
   if (code.startsWith('OVERPAID_') || raw.includes('OVERPAID_')) return strings.OVERPAID_REQUIRED_ERROR
   return raw
 }
@@ -209,6 +212,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
   // for the life of the page.
   const signatureThumbsRef = useRef<Record<string, string>>({})
   const [checklist, setChecklist] = useState<bookcarsTypes.InspectionChecklist>({})
+  const [damageZones, setDamageZones] = useState<bookcarsTypes.DamageZone[]>([])
   const [slotPhotos, setSlotPhotos] = useState<Partial<Record<bookcarsTypes.InspectionPhotoSlot, string>>>({})
   const [videoFiles, setVideoFiles] = useState<string[]>([])
   const videoInput = useRef<HTMLInputElement>(null)
@@ -703,6 +707,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
         fuelLevel: form.fuelLevel ? Number(form.fuelLevel) : undefined,
         condition: form.condition,
         damageNote: form.damageNote,
+        damageZones: damageZones.length ? damageZones : undefined,
       }
       const result = await ContractOperationService.createInspection(bookingId, type, payload, supplierId)
       setCurrentLifecycle(result.booking.lifecycle)
@@ -720,6 +725,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
       setQrLink(undefined)
       setPhoneMedia([])
       setChecklist({})
+      setDamageZones([])
       setSignatureFile('')
       setShowSignaturePad(false)
       await reload()
@@ -1132,7 +1138,10 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
         <ConfirmActionDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} onSuccess={(m) => setSuccess(m)} successMessage={confirmSuccess} />
         {loading ? <Typography>{strings.LOADING}</Typography> : (
           <>
-            <details open={currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
+            {/* App-shape: inspections open only while an inspection is
+                the next job (handover from Draft/Confirmed, return
+                from Active); closed fold in every other state. */}
+            <details open={currentLifecycle === bookcarsTypes.ContractLifecycle.Draft || currentLifecycle === bookcarsTypes.ContractLifecycle.Confirmed || currentLifecycle === bookcarsTypes.ContractLifecycle.Active ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.INSPECTIONS}</summary>
             <HelpIcon text={`${strings.HELP_INSPECTIONS} ${helpStrings.BK_H22} ${helpStrings.BK_H23} ${helpStrings.BK_H24}`} />
             {!inspections.length && <Typography color="text.secondary">{strings.EMPTY_INSPECTIONS}</Typography>}
@@ -1142,6 +1151,11 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
                   {`${inspectionTypeLabel(x.type)} | ${formatDateTime(x.occurredAt)} | ${strings.ODOMETER}: ${x.odometer ?? '-'} | ${strings.FUEL}: ${x.fuelLevel ?? '-'}%`}
                   {isLowFuel(x.fuelLevel) && <Chip size="small" color="warning" label={strings.LOW_FUEL} style={{ marginInlineStart: 6 }} />}
                 </Typography>
+                {!!x.damageZones?.length && (
+                  <Typography variant="body2" color="text.secondary">
+                    {strings.DAMAGE_ZONES}: {x.damageZones.map((zone) => damageZoneLabel(zone)).join(' · ')}
+                  </Typography>
+                )}
                 {(x.condition || x.damageNote) && (
                   <Typography variant="body2" color="text.secondary">
                     {`${x.condition ? `${strings.CONDITION}: ${x.condition}` : ''}${x.condition && x.damageNote ? ' | ' : ''}${x.damageNote ? `${strings.DAMAGE}: ${x.damageNote}` : ''}`}
@@ -1206,7 +1220,13 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               <TextField label={strings.DAMAGE} value={form.damageNote} onChange={(e) => setForm({ ...form, damageNote: e.target.value })} />
             </div>
             {isLowFuel(form.fuelLevel === '' ? undefined : Number(form.fuelLevel)) && <Alert severity="warning" sx={{ mt: 1 }}>{strings.LOW_FUEL}</Alert>}
-            <Typography variant="subtitle2" component="h4">{strings.CHECKLIST}</Typography>
+            {/* Exact-shape lane A: condition detail (damage zones +
+                checklist) is one fold; the daily readings above stay
+                visible. Force-open once anything is recorded so a
+                marked zone / ticked item never hides. */}
+            <details open={damageZones.length > 0 || Object.values(checklist).some(Boolean) ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.CHECKLIST}</summary>
+            <DamageZonePicker value={damageZones} onChange={setDamageZones} disabled={busy} />
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
               {CHECKLIST_ITEMS.map((item) => (
                 <span key={item.key}>
@@ -1220,6 +1240,14 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
                 </span>
               ))}
             </div>
+            </details>
+            {/* Exact-shape lane A: the whole proof cluster (mode,
+                QR, guided slots, uploads, signature, attachments)
+                is one fold, force-open while proof for the next
+                inspection is still missing or a QR/signature pad is
+                live, so required proof never hides. */}
+            <details open={(proofNeedsPhotos && photoFiles.length === 0 && !Object.values(slotPhotos).some(Boolean)) || (proofNeedsVideo && videoFiles.length === 0) || !!qrLink || showSignaturePad ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{`${strings.PROOF_MODE} — ${proofModeLabel(proofMode)}`}</summary>
             <Typography variant="caption" color="text.secondary" display="block">{strings.PROOF_MODE_HELP}</Typography>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
               <FormControl size="small" sx={{ minWidth: 220 }}>
@@ -1259,8 +1287,9 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               <Typography variant="subtitle2" component="h4">{`${strings.VIDEO_PROOF}${videoFiles.length ? ' ✓' : ''}`}</Typography>
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              {proofUi.qr && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('handover')}>{qrLabel('handover')}</Button>}
-              {proofUi.qr && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('return')}>{qrLabel('return')}</Button>}
+              {/* One QR door: the next inspection leg only. */}
+              {proofUi.qr && currentLifecycle !== bookcarsTypes.ContractLifecycle.Active && <Button size="small" variant="outlined" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('handover')}>{qrLabel('handover')}</Button>}
+              {proofUi.qr && currentLifecycle === bookcarsTypes.ContractLifecycle.Active && <Button size="small" variant="outlined" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('return')}>{qrLabel('return')}</Button>}
               {qrLink && (
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 340, minWidth: 0 }}>
                   <Typography variant="subtitle2">{qrLabel(qrLink.type === bookcarsTypes.InspectionType.Return ? 'return' : 'handover')}</Typography>
@@ -1385,12 +1414,18 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
                 </span>
               )}
             </div>
+            </details>
+            {/* One inspection door: the lifecycle-next one only,
+                outlined - the sticky next-action bar carries the
+                page's one contained primary. No disabled twin. */}
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-              <Button disabled={busy || loading || (currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed)} variant="contained" onClick={() => askInspection('handover')}>{strings.HANDOVER}</Button>
-              <Button disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.Active} variant="contained" onClick={() => askInspection('return')}>{strings.RETURN}</Button>
+              {(currentLifecycle === bookcarsTypes.ContractLifecycle.Draft || currentLifecycle === bookcarsTypes.ContractLifecycle.Confirmed) && (
+                <Button disabled={busy || loading} variant="outlined" onClick={() => askInspection('handover')}>{strings.HANDOVER}</Button>
+              )}
+              {currentLifecycle === bookcarsTypes.ContractLifecycle.Active && (
+                <Button disabled={busy || loading} variant="outlined" onClick={() => askInspection('return')}>{strings.RETURN}</Button>
+              )}
             </div>
-            {(currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed) && <Typography variant="caption" color="text.secondary">{strings.HANDOVER_DISABLED_REASON}</Typography>}
-            {currentLifecycle !== bookcarsTypes.ContractLifecycle.Active && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary" style={{ display: 'block' }}>{strings.RETURN_DISABLED_REASON}</Typography>}
             </details>
             {(earlyReturn || !!amendmentHistory?.length) && (
             <details style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
@@ -1415,7 +1450,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               </>
             )}
             </details>)}
-            <details open={hasPendingCharge || currentLifecycle === bookcarsTypes.ContractLifecycle.Active || currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
+            <details open={hasPendingCharge || currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{`${strings.CHARGES}${hasPendingCharge ? ` — ${strings.PENDING}: ${formatAmount(pendingTotal, cur)}` : ''}`}</summary>
             <HelpIcon text={`${strings.HELP_CHARGES} ${helpStrings.BK_H25} ${helpStrings.HELP_CHARGE_KEPT_VS_CASH}`} />
             {!charges.length && <Typography color="text.secondary">{strings.EMPTY_CHARGES}</Typography>}
@@ -1541,7 +1576,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               {currentLifecycle === bookcarsTypes.ContractLifecycle.Completed ? (
                 <Typography variant="body2">{strings.COMPLETED_NOTE}</Typography>
               ) : (
-                <Button variant="contained" disabled={busy || loading || !moneyKnown || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview || !!completeBlockedReason} onClick={askComplete}>{strings.COMPLETE}</Button>
+                <Button variant="outlined" disabled={busy || loading || !moneyKnown || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview || !!completeBlockedReason} onClick={askComplete}>{strings.COMPLETE}</Button>
               )}
               <HelpIcon text={`${strings.HELP_COMPLETE} ${helpStrings.BK_H28}`} />
               {currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary">{strings.COMPLETE_DISABLED_REASON}</Typography>}
@@ -1552,7 +1587,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
             <details style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.SECTION_DOCUMENTS}</summary>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
-              <Button variant="contained" disabled={busy} onClick={() => openBlob(() => ContractOperationService.fetchPrintContractUrl(bookingId, supplierId))}>{strings.PRINT_CONTRACT}</Button>
+              <Button variant="outlined" disabled={busy} onClick={() => openBlob(() => ContractOperationService.fetchPrintContractUrl(bookingId, supplierId))}>{strings.PRINT_CONTRACT}</Button>
               <HelpIcon text={strings.HELP_PRINT_CONTRACT} />
               <Button variant="outlined" disabled={busy || !snapshotReady} onClick={() => makeSnapshot(false)}>{strings.SNAPSHOT}</Button>
               <HelpIcon text={strings.HELP_SNAPSHOT} />

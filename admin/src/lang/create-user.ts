@@ -5,6 +5,7 @@ const strings = new LocalizedStrings({
   fr: {
     CREATE_USER_HEADING: 'Nouvelle utilisateur',
     CREATE_CLIENT_HEADING: 'Nouveau client',
+    MORE_OPTIONAL: 'Plus (optionnel)',
     IDENTITY_HEADING: 'Identité du client',
     BIRTH_DATE: 'Date de naissance',
     EMAIL_ALREADY_EXISTS: 'Cet e-mail existe déjà — ouvrez le client existant ou utilisez un autre e-mail.',
@@ -18,6 +19,7 @@ const strings = new LocalizedStrings({
   en: {
     CREATE_USER_HEADING: 'New user',
     CREATE_CLIENT_HEADING: 'New customer',
+    MORE_OPTIONAL: 'More (optional)',
     IDENTITY_HEADING: 'Client identity',
     BIRTH_DATE: 'Birth date',
     EMAIL_ALREADY_EXISTS: 'This email already exists — open the existing client or use another email.',
@@ -31,6 +33,7 @@ const strings = new LocalizedStrings({
   ar: {
     CREATE_USER_HEADING: 'مستخدم جديد',
     CREATE_CLIENT_HEADING: 'عميل جديد',
+    MORE_OPTIONAL: 'المزيد (اختياري)',
     IDENTITY_HEADING: 'هوية العميل',
     BIRTH_DATE: 'تاريخ الميلاد',
     EMAIL_ALREADY_EXISTS: 'هذا البريد موجود مسبقا — افتح العميل الموجود أو استخدم بريدا آخر.',
@@ -44,6 +47,7 @@ const strings = new LocalizedStrings({
   es: {
     CREATE_USER_HEADING: 'Nuevo usuario',
     CREATE_CLIENT_HEADING: 'Nuevo cliente',
+    MORE_OPTIONAL: 'Más (opcional)',
     IDENTITY_HEADING: 'Identidad del cliente',
     BIRTH_DATE: 'Fecha de nacimiento',
     EMAIL_ALREADY_EXISTS: 'Este correo ya existe: abre el cliente existente o usa otro correo.',

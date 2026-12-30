@@ -1152,10 +1152,18 @@ const UpdateBooking = () => {
                   {strings.MONEY_PAID.split('{amount}')[0]}
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language)}</bdi>
                 </span>
+                {/* Outstanding once: the rent-due chip above already
+                    carries this amount while money is owed on a live
+                    contract; the plain remaining chip shows only
+                    when that warning chip does not. */}
+                {!(moneyRow.outstanding > 0.005
+                  && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
+                  && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled) && (
                 <span className="booking-state-strip__chip">
                   {strings.MONEY_REMAINING.split('{amount}')[0]}
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language)}</bdi>
                 </span>
+                )}
                 {/* Deposit once: held and still-due in the same chip. */}
                 <span className="booking-state-strip__chip" data-testid="booking-deposit-chip">
                   {(moneyRow.depositHeld <= 0.005 && moneyRow.depositDue > 0.005 ? strings.MONEY_DEPOSIT_NOT_COLLECTED : strings.MONEY_DEPOSIT_HELD).split('{amount}')[0]}
@@ -1179,7 +1187,7 @@ const UpdateBooking = () => {
               <span className="booking-state-strip__chip">{helpStrings.LOAD_FAILED_RETRY}</span>
             )}
             {!readOnlyInspection && booking.status !== bookcarsTypes.BookingStatus.Cancelled && booking.status !== bookcarsTypes.BookingStatus.Void && (
-              <Button variant="contained" className="btn-primary" size="small" onClick={() => setRecordPaymentOpen(true)}>
+              <Button variant="outlined" size="small" onClick={() => setRecordPaymentOpen(true)}>
                 {feedbackStrings.RECORD_PAYMENT}
               </Button>
             )}
@@ -1298,14 +1306,10 @@ const UpdateBooking = () => {
               <div>
                 <div className="buttons">
 
-                  {canAmend && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
-                      {strings.AMEND_BOOKING}
-                    </Button>
-                  )}
+                  {/* Lane D: Amend lives once, beside the dates it changes. */}
                   {/* R15/19 Dec — Confirm lives once, in the sticky bar. */}
                   {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation} disabled={resendBusy}>
+                    <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleResendConfirmation} disabled={resendBusy}>
                       {strings.RESEND_CONFIRMATION}
                     </Button>
                   )}
@@ -1988,7 +1992,7 @@ const UpdateBooking = () => {
                   id="resv-signing"
                   title={strings.SIGNING_TITLE}
                   summary={booking.onlineSignature?.signedAt ? strings.SIGNING_SIGNED : strings.SIGNING_UNSIGNED}
-                  forceOpen={!!signingLink || !!booking.onlineSignature?.signedAt}
+                  forceOpen={!!signingLink}
                 >
                 {booking.onlineSignature?.signedAt ? (
                   <p>{`${strings.SIGNING_SIGNED} — ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</p>
@@ -2009,16 +2013,16 @@ const UpdateBooking = () => {
                       <p>{strings.SIGNING_EXPIRES.replace('{date}', formatAgencyDateTime(signingExpiresAt))}</p>
                     )}
                     <div className="buttons">
-                      <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" onClick={handleIssueSigningLink} disabled={signingBusy}>
+                      <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleIssueSigningLink} disabled={signingBusy}>
                         {strings.SIGNING_ISSUE}
                       </Button>
                       {signingLink && (
-                        <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleCopySigningLink} disabled={signingBusy}>
+                        <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleCopySigningLink} disabled={signingBusy}>
                           {strings.SIGNING_COPY}
                         </Button>
                       )}
                       {signingLink && (
-                        <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleWhatsAppSigningLink} disabled={signingBusy || !signingWaUrl()} title={!signingWaUrl() ? strings.SIGNING_WA_NO_PHONE : undefined}>
+                        <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleWhatsAppSigningLink} disabled={signingBusy || !signingWaUrl()} title={!signingWaUrl() ? strings.SIGNING_WA_NO_PHONE : undefined}>
                           {strings.SIGNING_WHATSAPP}
                         </Button>
                       )}

@@ -113,7 +113,7 @@ describe('R3 B3/B4/B5 reports truth', () => {
   it('collections: true rate includes charge credits, legacy counted, EUR grouped', async () => {
     const res = await appRequest(app).get('/api/rental-payments/collections-summary').set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(200)
-    expect(res.body.metricDictionaryVersion).toBe('2026-12-28.2')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-29.1')
     expect(res.body.contractAmount).toBe(6400)
     expect(res.body.collected).toBe(4400)
     expect(res.body.collectedCharges).toBe(1500)

@@ -27,6 +27,9 @@ import { strings } from '@/lang/recurring-obligations'
 import { strings as maintenanceStrings } from '@/lang/maintenance'
 import { strings as simpleStrings } from '@/lang/expense-simple'
 import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
+import LoanDetailDialog from '@/components/LoanDetailDialog'
+import MoneyCard from '@/components/MoneyCard'
+import LoanImportDialog from '@/components/LoanImportDialog'
 import { addMonthsClamped, frequencyMonthsOf as simpleFrequencyMonthsOf } from '@/utils/expenseSimple'
 import { Link } from 'react-router-dom'
 import * as helper from '@/utils/helper'
@@ -191,14 +194,6 @@ const YEARLY_SUGGESTED_KINDS = [
   bookcarsTypes.RecurringObligationKind.Visite,
 ]
 
-const superLabel = (value?: bookcarsTypes.CarExpenseSuperCategory): string => {
-  switch (value) {
-    case bookcarsTypes.CarExpenseSuperCategory.Paper: return strings.SUPER_PAPER
-    case bookcarsTypes.CarExpenseSuperCategory.Credit: return strings.SUPER_CREDIT
-    default: return strings.SUPER_OTHERS
-  }
-}
-
 const isPaperItem = (item: bookcarsTypes.RecurringDueItem): boolean => (
   item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper
 )
@@ -288,11 +283,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
   const [wizardInitial, setWizardInitial] = useState<AddExpenseInitial | null>(null)
   // Lender search (28 Dec): car / plate / lender(vendor) / title.
   const [search, setSearch] = useState('')
-  // Loan schedule import preview (parse-only, saves nothing).
+  // Loan import (3 plain steps, reviewed save) + loan detail.
   const [loanOpen, setLoanOpen] = useState(false)
-  const [loanText, setLoanText] = useState('')
-  const [loanPreview, setLoanPreview] = useState<RecurringObligationService.LoanSchedulePreview | null>(null)
-  const [loanBusy, setLoanBusy] = useState(false)
+  const [loanDetailKey, setLoanDetailKey] = useState<string | null>(null)
   const load = useCallback(async () => {
     setLoading(true)
     try {
@@ -445,17 +438,6 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
   }
   const visibleItems = items.filter(matchesSearch)
   const visibleComingLater = comingLater.filter(matchesSearch)
-  const runLoanPreview = async () => {
-    setLoanBusy(true)
-    try {
-      setLoanPreview(await RecurringObligationService.loanImportPreview(loanText))
-    } catch {
-      setLoanPreview(null)
-      setNotice({ severity: 'error', text: strings.SAVE_ERROR })
-    } finally {
-      setLoanBusy(false)
-    }
-  }
 
   return (
     <section className="agency-maintenance__panel" aria-label={strings.TITLE}>
@@ -470,80 +452,59 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField size="small" label={strings.SEARCH_LENDER} value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 260 }} />
         {canManage && canSeeCredit && (
-          <Button variant="outlined" size="small" onClick={() => { setLoanOpen(true); setLoanPreview(null) }}>{strings.LOAN_IMPORT}</Button>
+          <Button variant="outlined" size="small" onClick={() => setLoanOpen(true)}>{strings.LOAN_IMPORT}</Button>
         )}
       </div>
       <Typography component="h3">{strings.DUE_TITLE}</Typography>
       {loading && <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={64} /><Skeleton height={64} /></div>}
       {!loading && !loadError && items.length === 0 && <p className="agency-maintenance__hint">{strings.EMPTY}</p>}
       {!loading && !loadError && items.length > 0 && visibleItems.length === 0 && <p className="agency-maintenance__hint">{strings.SEARCH_NO_MATCH}</p>}
-      {visibleItems.map((item) => (
-        <Card key={`${item.key}|${item.period}`} className="agency-maintenance__recurring-card">
-          <CardContent className="agency-maintenance__recurring-card-body">
-            <div>
-              <strong>{typeLabelOf(item)}{item.title && item.title !== typeLabelOf(item) ? ` — ${item.title}` : ''}</strong>
-              {item.car?.licensePlate ? <> (<bdi dir="ltr">{item.car.licensePlate}</bdi>)</> : ''}
-              <div>
-                {strings.DUE_ON.replace('{date}', formatDate(item.dueDate))}
-                {' · '}{frequencyLabel(item.frequency, item.frequencyMonths)}
-                {item.identity ? ` · ${item.identity}` : item.vendor ? ` · ${item.vendor}` : ''}
-              </div>
-              {item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
-                && item.source !== 'expense' && (
-                <div>{creditLine(item)}</div>
-              )}
-              <div className="car-paper-chips">
-                <span className="car-paper-chip car-paper-chip--warn">{item.expenseKind === bookcarsTypes.ExpenseKind.Fixed ? simpleStrings.KIND_FIXED : superLabel(item.superCategory)}</span>
-                {isPaperItem(item) && (
-                  <>
-                    <span className={`car-paper-chip ${item.status === 'paid' ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
-                      {item.status === 'paid' ? strings.STATUS_PAID : item.status === 'partial' ? strings.STATUS_PARTIAL : strings.PAPER_NOT_PAID}
-                    </span>
-                    <span className={`car-paper-chip ${item.paperFiled ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
-                      {item.paperFiled ? strings.PAPER_FILED : strings.PAPER_REPLACE}
-                    </span>
-                  </>
-                )}
-              </div>
-              <div>
-                <strong>{statusLabel(item.status)}</strong>
-                {item.needsAmount
-                  ? ` · ${strings.NEEDS_AMOUNT}`
-                  : ` · ${formatAmount(item.amount)}${item.remainingAmount > 0 && item.remainingAmount !== item.amount ? ` · ${strings.REMAINING.replace('{amount}', formatAmount(item.remainingAmount))}` : ''}`}
-                {item.source === 'financing' ? ` · ${strings.FROM_FINANCING}` : ''}
-                {item.autoDebit ? ` · ${strings.AUTO_DEBIT}` : ''}
-              </div>
-            </div>
-            {canManage && item.needsAmount && (
-              <Button
-                className="agency-maintenance__pay-action"
-                variant="outlined"
-                onClick={() => setWizardInitial({
-                  scope: item.car?._id ? 'car' : 'agency',
-                  carId: item.car?._id || '',
-                  kind: 'paper',
-                  categoryId: categories.find((row) => (
-                    (item.kind === bookcarsTypes.RecurringObligationKind.Insurance
-                      && row.systemKey === bookcarsTypes.MaintenanceExpenseType.Insurance)
-                    || (item.kind === bookcarsTypes.RecurringObligationKind.Vignette
-                      && row.systemKey === bookcarsTypes.MaintenanceExpenseType.Vignette)
-                    || (item.kind === bookcarsTypes.RecurringObligationKind.Visite
-                      && row.systemKey === bookcarsTypes.MaintenanceExpenseType.VisiteTechnique)
-                  ))?._id || '',
-                  firstDueDate: new Date(item.dueDate).toISOString().slice(0, 10),
-                })}
-              >
-                {strings.ADD_PREMIUM}
-              </Button>
-            )}
-            {canManage && !item.needsAmount && item.status !== 'paid' && (
-              <Button variant="contained" className="agency-maintenance__pay-action" onClick={() => openPay(item)}>
-                {strings.RECORD_PAYMENT} {typeLabelOf(item)}{item.car?.licensePlate ? <> · <bdi dir="ltr">{item.car.licensePlate}</bdi></> : ''}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      ))}
+      {visibleItems.map((item) => {
+        const loanDoor = canSeeCredit && item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit && item.source !== 'expense'
+        return (
+          <MoneyCard
+            key={`${item.key}|${item.period}`}
+            title={`${typeLabelOf(item)}${item.title && item.title !== typeLabelOf(item) ? ` — ${item.title}` : ''}`}
+            statusLabel={statusLabel(item.status)}
+            status={item.status === 'paid' ? 'paid' : 'unpaid'}
+            date={`${strings.DUE_ON.replace('{date}', formatDate(item.dueDate))} · ${frequencyLabel(item.frequency, item.frequencyMonths)}`}
+            pairs={[
+              ...(item.identity || item.vendor ? [{ label: strings.SEARCH_LENDER, value: item.identity || item.vendor || '' }] : []),
+              ...(item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit && item.source !== 'expense'
+                ? [{ label: strings.LOAN_DETAIL, value: creditLine(item) }] : []),
+              ...(isPaperItem(item)
+                ? [{ label: strings.PAPER_FILED, value: item.paperFiled ? strings.PAPER_FILED : strings.PAPER_REPLACE }] : []),
+              ...(item.autoDebit ? [{ label: strings.AUTO_DEBIT, value: strings.AUTO_DEBIT }] : []),
+              ...(item.source === 'financing' ? [{ label: strings.FROM_FINANCING, value: strings.FROM_FINANCING }] : []),
+            ]}
+            linked={item.car?.licensePlate ? <bdi dir="ltr">{item.car.name ? `${item.car.name} · ` : ''}{item.car.licensePlate}</bdi> : undefined}
+            money={item.needsAmount ? strings.NEEDS_AMOUNT : formatAmount(item.remainingAmount > 0 ? item.remainingAmount : item.amount)}
+            moneyLabel={item.needsAmount ? undefined : strings.REMAINING.replace('{amount}', '').trim()}
+            primaryLabel={canManage && item.needsAmount ? strings.ADD_PREMIUM
+              : canManage && !item.needsAmount && item.status !== 'paid' ? strings.RECORD_PAYMENT
+                : loanDoor ? strings.LOAN_DETAIL : undefined}
+            onPrimary={canManage && item.needsAmount ? () => setWizardInitial({
+              scope: item.car?._id ? 'car' : 'agency',
+              carId: item.car?._id || '',
+              kind: 'paper',
+              categoryId: categories.find((row) => (
+                (item.kind === bookcarsTypes.RecurringObligationKind.Insurance
+                  && row.systemKey === bookcarsTypes.MaintenanceExpenseType.Insurance)
+                || (item.kind === bookcarsTypes.RecurringObligationKind.Vignette
+                  && row.systemKey === bookcarsTypes.MaintenanceExpenseType.Vignette)
+                || (item.kind === bookcarsTypes.RecurringObligationKind.Visite
+                  && row.systemKey === bookcarsTypes.MaintenanceExpenseType.VisiteTechnique)
+              ))?._id || '',
+              firstDueDate: new Date(item.dueDate).toISOString().slice(0, 10),
+            })
+              : canManage && !item.needsAmount && item.status !== 'paid' ? () => openPay(item)
+                : loanDoor ? () => setLoanDetailKey(item.key) : undefined}
+            secondary={loanDoor && canManage && !item.needsAmount && item.status !== 'paid'
+              ? <Button size="small" variant="text" onClick={() => setLoanDetailKey(item.key)}>{strings.LOAN_DETAIL}</Button>
+              : undefined}
+          />
+        )
+      })}
 
       {(
         // Coming later (27 Dec 2026): backend due read - every
@@ -560,20 +521,20 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
               <p className="agency-maintenance__example-row">{simpleStrings.EXAMPLE_ROW}</p>
             )}
             {visibleComingLater.map((row) => (
-              <div key={`${row.key}|${row.period}`} className="agency-maintenance__expense-row">
-                <div>
-                  <strong>{typeLabelOf(row)}{row.title && row.title !== typeLabelOf(row) ? ` — ${row.title}` : ''}</strong>
-                  {row.car?.licensePlate ? <> · <bdi dir="ltr">{row.car.licensePlate}</bdi></> : ''}
-                  <div>
-                    {simpleStrings.NEXT_DUE.replace('{date}', formatDate(row.dueDate))}
-                    {' · '}{frequencyLabel(row.frequency, row.frequencyMonths)}
-                    {row.identity ? ` · ${row.identity}` : ''}
-                    {row.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
-                      && row.source !== 'expense' ? ` · ${creditLine(row)}` : ''}
-                  </div>
-                </div>
-                <strong>{row.needsAmount ? strings.NEEDS_AMOUNT : formatAmount(row.amount)}</strong>
-              </div>
+              <MoneyCard
+                key={`${row.key}|${row.period}`}
+                title={`${typeLabelOf(row)}${row.title && row.title !== typeLabelOf(row) ? ` — ${row.title}` : ''}`}
+                statusLabel={statusLabel(row.status)}
+                status={row.status === 'paid' ? 'paid' : 'neutral'}
+                date={`${simpleStrings.NEXT_DUE.replace('{date}', formatDate(row.dueDate))} · ${frequencyLabel(row.frequency, row.frequencyMonths)}`}
+                pairs={[
+                  ...(row.identity ? [{ label: strings.SEARCH_LENDER, value: row.identity }] : []),
+                  ...(row.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit && row.source !== 'expense'
+                    ? [{ label: strings.LOAN_DETAIL, value: creditLine(row) }] : []),
+                ]}
+                linked={row.car?.licensePlate ? <bdi dir="ltr">{row.car.name ? `${row.car.name} · ` : ''}{row.car.licensePlate}</bdi> : undefined}
+                money={row.needsAmount ? strings.NEEDS_AMOUNT : formatAmount(row.amount)}
+              />
             ))}
           </AccordionDetails>
         </Accordion>
@@ -613,34 +574,25 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
         </AccordionDetails>
       </Accordion>)}
       </div>
-      <Dialog open={loanOpen} onClose={() => setLoanOpen(false)} fullWidth maxWidth="sm">
-        <DialogTitle>{strings.LOAN_IMPORT}</DialogTitle>
-        <DialogContent className="agency-maintenance__form">
-          <p className="agency-maintenance__hint">{strings.LOAN_IMPORT_HELP}</p>
-          <TextField label={strings.LOAN_IMPORT} placeholder={strings.LOAN_IMPORT_PLACEHOLDER} value={loanText} onChange={(e) => setLoanText(e.target.value)} multiline minRows={6} fullWidth slotProps={{ htmlInput: { dir: 'ltr' } }} />
-          {loanPreview && (
-            <div>
-              <Typography sx={{ mt: 1 }}>
-                {strings.LOAN_IMPORT_TOTAL.replace('{count}', String(loanPreview.rows.length)).replace('{total}', formatAmount(loanPreview.totalInstalments)).replace('{from}', loanPreview.firstDueDate || '—').replace('{to}', loanPreview.lastDueDate || '—')}
-              </Typography>
-              {loanPreview.warnings.map((warning) => <Alert key={warning} severity="warning" sx={{ mt: 1 }}>{warning}</Alert>)}
-              {loanPreview.rows.slice(0, 24).map((row) => (
-                <Typography key={`${row.dueDate}-${row.instalment}`} variant="body2">
-                  <bdi dir="ltr">{row.dueDate}</bdi> · {formatAmount(row.instalment)}
-                  {row.principal !== undefined ? ` · ${formatAmount(row.principal)}` : ''}
-                  {row.interest !== undefined ? ` · ${formatAmount(row.interest)}` : ''}
-                  {row.balanceAfter !== undefined ? ` · ${formatAmount(row.balanceAfter)}` : ''}
-                </Typography>
-              ))}
-              <Alert severity="info" sx={{ mt: 1 }}>{strings.LOAN_IMPORT_NOT_SAVED}</Alert>
-            </div>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setLoanOpen(false)}>{strings.CLOSE}</Button>
-          <Button variant="contained" disabled={loanBusy || !loanText.trim()} onClick={() => void runLoanPreview()}>{strings.LOAN_IMPORT_RUN}</Button>
-        </DialogActions>
-      </Dialog>
+      <LoanImportDialog
+        open={loanOpen}
+        cars={cars}
+        onClose={() => setLoanOpen(false)}
+        onSaved={(message) => {
+          setLoanOpen(false)
+          setNotice({ severity: 'success', text: message })
+          void load()
+          onPaid?.()
+        }}
+      />
+      <LoanDetailDialog
+        loanKey={loanDetailKey}
+        onClose={() => setLoanDetailKey(null)}
+        onPay={(item) => {
+          setLoanDetailKey(null)
+          openPay(item)
+        }}
+      />
       <Dialog open={!!payTarget} onClose={() => !saving && setPayTarget(null)} fullWidth maxWidth="sm">
         <DialogTitle>{payTarget ? strings.PAY_TITLE.replace('{title}', payTarget.title) : ''}</DialogTitle>
         <DialogContent className="agency-maintenance__form">
@@ -678,6 +630,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
             <MenuItem value={bookcarsTypes.RentalPaymentMethod.Cash}>{strings.METHOD_CASH}</MenuItem>
             <MenuItem value={bookcarsTypes.RentalPaymentMethod.BankTransfer}>{strings.METHOD_BANK}</MenuItem>
             <MenuItem value={bookcarsTypes.RentalPaymentMethod.Card}>{strings.METHOD_CARD}</MenuItem>
+            <MenuItem value={bookcarsTypes.RentalPaymentMethod.Cheque}>{strings.METHOD_CHEQUE}</MenuItem>
             <MenuItem value={bookcarsTypes.RentalPaymentMethod.Other}>{strings.METHOD_OTHER}</MenuItem>
           </TextField>
           <TextField label={strings.REFERENCE} value={payReference} onChange={(e) => setPayReference(e.target.value)} />

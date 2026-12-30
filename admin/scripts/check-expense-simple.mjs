@@ -33,14 +33,15 @@ for (const file of ['src/lang/expense-simple.ts', 'src/lang/recurring-obligation
 }
 
 const simple = read('src/lang/expense-simple.ts')
-check('Fixed label says one-time (en)', simple.includes("KIND_FIXED: 'Fixed · one-time'"))
-check('Fixed label says one-time (fr)', simple.includes('Fixe · une seule fois'))
-check('Fixed label says one-time (ar)', simple.includes('ثابت · لمرة واحدة'))
-check('Fixed label says one-time (es)', simple.includes('Fijo · una sola vez'))
+// Lane C: operator word only, no Fixed taxonomy in the label.
+check('One-time label, no taxonomy (en)', simple.includes("KIND_FIXED: 'One-time'"))
+check('One-time label, no taxonomy (fr)', simple.includes("KIND_FIXED: 'Une seule fois'"))
+check('One-time label, no taxonomy (ar)', simple.includes("KIND_FIXED: 'مرة واحدة'"))
+check('One-time label, no taxonomy (es)', simple.includes("KIND_FIXED: 'Una sola vez'"))
 
 const wizard = read('src/components/AddExpenseWizard.tsx')
-check('wizard: For car/agency', wizard.includes("pickScope('car')") && wizard.includes("pickScope('agency')"))
-check('wizard: four kinds', wizard.includes('visibleKinds.map'))
+check('wizard: one car/agency select (Car-Pro shape)', wizard.includes('VEHICLE_OR_AGENCY') && wizard.includes("pickScope('car')") && wizard.includes("pickScope('agency')"))
+check('wizard: four kinds under More, chips first', wizard.includes('visibleKinds.map') && wizard.includes('commonExpenseChips') && wizard.includes('MORE_OPTIONS'))
 check('wizard: Mechanic fixed-only gate', wizard.includes('canSeeRecurrent || kind === \'fixed\''))
 check('wizard: credit hidden gate', wizard.includes("canSeeCredit || kind !== 'credit'"))
 check('wizard: preview before save', wizard.includes('PREVIEW_FIXED_UNPAID') && wizard.includes('{preview &&'))
@@ -70,7 +71,7 @@ check('page: primary + Add expense wizard', maintenance.includes('setWizardIniti
 check('page: unpaid one-offs only without due read (one pay door)',
   maintenance.includes('canReadExpenses && !canReadReports ? unpaidOneOffs(expenses)'))
 check('page: credit balance label lives in groups component (below)', true)
-check('page: accountant total labelled', maintenance.includes('TOTAL_EXCLUDES_CREDIT'))
+check('page: accountant total labelled (due panel cashflow)', read('src/components/RecurringObligations.tsx').includes('TOTAL_EXCLUDES_CREDIT'))
 check('page: guide accordion removed (one memory line)', !maintenance.includes('MaintenanceGuide'))
 
 const cash = read('src/pages/CashJournal.tsx')
@@ -97,8 +98,10 @@ check('due panel: no edit-form rhythm picker (edit lives in groups)',
   !recurring.includes('Object.values(bookcarsTypes.RecurringFrequency)'))
 
 const carSection = read('src/components/CarExpensesSection.tsx')
-check('groups: four kinds, car|agency scope, no add door inside',
-  carSection.includes('visibleKinds.map') && carSection.includes('car?: bookcarsTypes.Car')
+// Lane C: ONE list, no taxonomy group headings; permission filters stay.
+check('groups: one list, car|agency scope, no add door inside',
+  carSection.includes('visibleObligations') && !carSection.includes('kindGroupLabel')
+  && carSection.includes('car?: bookcarsTypes.Car')
   && !carSection.includes('AddExpenseWizard') && !carSection.includes('ADD_EXPENSE'))
 check('groups: once excluded + credit end label',
   carSection.includes('RECURRING_FREQUENCIES.map') && carSection.includes('CREDIT_END_NOT_SET')
@@ -151,6 +154,31 @@ check('wizard: usual keys by scope+kind, scope switch clears type',
 check('oil money type: car recurrent+fixed matrix', (util.match(/MaintenanceExpenseType\.Oil/g)||[]).length>=2)
 check('groups: edit door scoped', carSection.includes('USUAL_TYPE_KEYS[sectionScope][sectionKind]'))
 check('bill door: fixed types scoped', maintenance.includes("USUAL_TYPE_KEYS[form.car === 'agency' ? 'agency' : 'car'].fixed"))
+
+// 29 Dec 2026 Car-Pro shape: one plain modal, minimal visible fields
+check('wizard: what chips set type+kind, other type opens More',
+  wizard.includes('pickChip') && wizard.includes('OTHER_TYPE') && wizard.includes('setMoreOpen(true)'))
+check('wizard: paid/to-pay segmented, repeat only when repeatable',
+  wizard.includes('PAID_CASH_SHORT') && wizard.includes('TO_PAY_SHORT')
+  && wizard.includes('canRepeatAsRecurrent') && wizard.includes('EVERY_MONTH'))
+check('wizard: defaults fixed/today, inline amount+type errors',
+  wizard.includes(": 'fixed'") && wizard.includes('AMOUNT_REQUIRED') && wizard.includes('TYPE_REQUIRED'))
+check('util: common chips + plan presets + oil guide preset',
+  util.includes('commonExpenseChips') && util.includes('PLAN_PRESETS')
+  && util.includes('OIL_PLAN_PRESET') && util.includes('PLAN_JOB_KEYS'))
+check('plan: vehicle+job chips+every presets+summary, rest under More',
+  maintenance.includes('PLAN_WHAT') && maintenance.includes('PLAN_EVERY')
+  && maintenance.includes('PLAN_SUMMARY') && maintenance.includes('scheduleMoreOpen')
+  && maintenance.includes('PLAN_PRESETS.map'))
+check('plan: single car preselected, edit opens More',
+  maintenance.includes('cars.length === 1') && maintenance.includes('setScheduleMoreOpen(true)'))
+check('bill dialog: paid segmented + More collapse',
+  maintenance.includes('expenseMoreOpen') && maintenance.includes('PAID_CASH_SHORT'))
+const maintLang = read('src/lang/maintenance.ts')
+check('plan i18n keys in 4 languages', (maintLang.match(/PLAN_WHAT:/g) || []).length === 4
+  && (maintLang.match(/PLAN_SUMMARY:/g) || []).length === 4)
+check('expense i18n what/more keys in 4 languages',
+  (simple.match(/WHAT:/g) || []).length === 4 && (simple.match(/MORE_OPTIONS:/g) || []).length === 4)
 
 if (failures > 0) {
   console.error(`${failures} check(s) failed`)

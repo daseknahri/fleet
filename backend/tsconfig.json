@@ -155,6 +155,8 @@
     "__tests__/gaR32Deploy20261229.test.ts",
     "__tests__/gaR33Deploy20261229.test.ts",
     "__tests__/gaR33MediaAnalytics20261229.test.ts",
+    "__tests__/gaReaFirstTime20261229.test.ts",
+    "__tests__/loanImportDetail20261229.test.ts",
     "dist",
     "node_modules"
   ],

@@ -11,6 +11,7 @@ export interface ListParams {
   size?: number
   status?: string
   purpose?: string
+  method?: string
   booking?: string
   from?: string
   to?: string

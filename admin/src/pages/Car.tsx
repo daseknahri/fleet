@@ -1,18 +1,8 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Button } from '@mui/material'
 import {
-  Button,
-  Tooltip,
-} from '@mui/material'
-import {
-  LocalGasStation as FuelIcon,
-  AccountTree as GearboxIcon,
   Person as SeatsIcon,
-  AcUnit as AirconIcon,
-  DirectionsCar as MileageIcon,
-  Check as CheckIcon,
-  Clear as UncheckIcon,
-  LocationOn as LocationIcon,
 } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -28,7 +18,8 @@ import Backdrop from '@/components/SimpleBackdrop'
 import NoMatch from './NoMatch'
 import Error from './Error'
 import Avatar from '@/components/Avatar'
-import SupplierLogo from '@/components/SupplierLogo'
+import { CAR_PHOTO_SLOTS, carPhotoSlotLabel } from '@/components/CarPhotoSlots'
+import { fleetStatusClass, fleetStatusLabel, fleetStatusOfCar } from '@/utils/fleetStatus'
 import BookingList from '@/components/BookingList'
 import * as helper from '@/utils/helper'
 
@@ -122,7 +113,6 @@ const Car = () => {
 
   const edit = user && car && car.supplier && (user.type === bookcarsTypes.RecordType.Admin || user._id === car.supplier._id)
   const statuses = helper.expandBookingStatuses(helper.getBookingStatuses().map((status) => status.value))
-  const fr = (user && user.language === 'fr') || false
 
   return (
     <Layout onLoad={onLoad} strict>
@@ -130,8 +120,25 @@ const Car = () => {
         <div className="car">
           <div className="col-1">
             <section className="car-sec">
-              <div className="name">
-                <h2>{car.name}</h2>
+              {/* Exact-copy card grammar (29 Dec 2026): title + one
+                  status chip, plate, cover + 4 labelled angles,
+                  label/value pairs, big price + deposit. The
+                  marketplace extras list and supplier logo block are
+                  gone; those prices live on the car form. */}
+              <div className="car-detail-head">
+                <div className="name">
+                  <h2>{car.name}</h2>
+                </div>
+                {(() => {
+                  const fleetStatus = fleetStatusOfCar(car)
+                  return fleetStatus ? (
+                    <span className={`car-status-chip ${fleetStatusClass(fleetStatus)}`}>{fleetStatusLabel(fleetStatus)}</span>
+                  ) : (
+                    <span className={`car-status-chip ${car.available ? 'car-available' : 'car-unavailable'}`}>
+                      {car.available ? strings.AVAILABLE : strings.UNAVAILABLE}
+                    </span>
+                  )
+                })()}
               </div>
               {car.licensePlate && <div className="license-plate">{car.licensePlate}</div>}
               <div className="car-img">
@@ -147,148 +154,58 @@ const Car = () => {
                   color="disabled"
                   className="avatar-ctn"
                 />
-                <div className="car-supplier">
-                  <span className="car-supplier-logo">
-                    <SupplierLogo name={car.supplier.fullName} avatar={car.supplier.avatar} />
-                  </span>
-                  <span className="car-supplier-info">{car.supplier.fullName}</span>
-                </div>
               </div>
-              <div className="price">{`${bookcarsHelper.formatPrice(car.dailyPrice, commonStrings.CURRENCY, language)}${commonStrings.DAILY}`}</div>
-              <div className="car-info">
-                <ul className="car-info-list">
-                  <li className="car-type">
-                    <Tooltip title={helper.getCarTypeTooltip(car.type)} placement="top">
-                      <div className="car-info-list-item">
-                        <FuelIcon />
-                        <span className="car-info-list-text">{helper.getCarTypeShort(car.type)}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li className="gearbox">
-                    <Tooltip title={helper.getGearboxTooltip(car.gearbox)} placement="top">
-                      <div className="car-info-list-item">
-                        <GearboxIcon />
-                        <span className="car-info-list-text">{helper.getGearboxTypeShort(car.gearbox)}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li className="seats">
-                    <Tooltip title={helper.getSeatsTooltip(car.seats)} placement="top">
-                      <div className="car-info-list-item">
-                        <SeatsIcon />
-                        <span className="car-info-list-text">{car.seats}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li className="doors">
-                    <Tooltip title={helper.getDoorsTooltip(car.doors)} placement="top">
-                      <div className="car-info-list-item">
-                        <img src={DoorsIcon} alt="" className="car-doors" />
-                        <span className="car-info-list-text">{car.doors}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  {car.aircon && (
-                    <li className="aircon">
-                      <Tooltip title={strings.AIRCON_TOOLTIP} placement="top">
-                        <div className="car-info-list-item">
-                          <AirconIcon />
-                        </div>
-                      </Tooltip>
-                    </li>
-                  )}
-                  <li className="mileage">
-                    <Tooltip title={helper.getMileageTooltip(car.mileage, language)} placement="left">
-                      <div className="car-info-list-item">
-                        <MileageIcon />
-                        <span className="car-info-list-text">{`${strings.MILEAGE}${fr ? ' : ' : ': '}${helper.getMileage(car.mileage, language)}`}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li className="fuel-policy">
-                    <Tooltip title={helper.getFuelPolicyTooltip(car.fuelPolicy)} placement="left">
-                      <div className="car-info-list-item">
-                        <FuelIcon />
-                        <span className="car-info-list-text">{`${strings.FUEL_POLICY}${fr ? ' : ' : ': '}${helper.getFuelPolicy(car.fuelPolicy)}`}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                </ul>
-                <ul className="extras-list">
-                  <li className={car.available ? 'car-available' : 'car-unavailable'}>
-                    <Tooltip title={car.available ? strings.CAR_AVAILABLE_TOOLTIP : strings.CAR_UNAVAILABLE_TOOLTIP}>
-                      <div className="car-info-list-item">
-                        {car.available ? <CheckIcon /> : <UncheckIcon />}
-                        {car.available ? <span className="car-info-list-text">{strings.CAR_AVAILABLE}</span> : <span className="car-info-list-text">{strings.CAR_UNAVAILABLE}</span>}
-                      </div>
-                    </Tooltip>
-                  </li>
-                  {/* Oil/filter km display removed 25 Dec 2026:
-                      maintenance schedules own due state. */}
-                  <li>
-                    <Tooltip title={car.cancellation > -1 ? strings.CANCELLATION_TOOLTIP : helper.getCancellation(car.cancellation, language)} placement="left">
-                      <div className="car-info-list-item">
-                        {car.cancellation > -1 ? <CheckIcon /> : <UncheckIcon />}
-                        <span className="car-info-list-text">{helper.getCancellation(car.cancellation, language)}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li>
-                    <Tooltip title={car.amendments > -1 ? strings.AMENDMENTS_TOOLTIP : helper.getAmendments(car.amendments, language)} placement="left">
-                      <div className="car-info-list-item">
-                        {car.amendments > -1 ? <CheckIcon /> : <UncheckIcon />}
-                        <span className="car-info-list-text">{helper.getAmendments(car.amendments, language)}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li>
-                    <Tooltip title={car.theftProtection > -1 ? strings.THEFT_PROTECTION_TOOLTIP : helper.getTheftProtection(car.theftProtection, language)} placement="left">
-                      <div className="car-info-list-item">
-                        {car.theftProtection > -1 ? <CheckIcon /> : <UncheckIcon />}
-                        <span className="car-info-list-text">{helper.getTheftProtection(car.theftProtection, language)}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li>
-                    <Tooltip
-                      title={car.collisionDamageWaiver > -1 ? strings.COLLISION_DAMAGE_WAIVER_TOOLTIP : helper.getCollisionDamageWaiver(car.collisionDamageWaiver, language)}
-                      placement="left"
-                    >
-                      <div className="car-info-list-item">
-                        {car.collisionDamageWaiver > -1 ? <CheckIcon /> : <UncheckIcon />}
-                        <span className="car-info-list-text">{helper.getCollisionDamageWaiver(car.collisionDamageWaiver, language)}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li>
-                    <Tooltip title={car.fullInsurance > -1 ? strings.FULL_INSURANCE_TOOLTIP : helper.getFullInsurance(car.fullInsurance, language)} placement="left">
-                      <div className="car-info-list-item">
-                        {car.fullInsurance > -1 ? <CheckIcon /> : <UncheckIcon />}
-                        <span className="car-info-list-text">{helper.getFullInsurance(car.fullInsurance, language)}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                  <li>
-                    <Tooltip title={helper.getAdditionalDriver(car.additionalDriver, language)} placement="left">
-                      <div className="car-info-list-item">
-                        {car.additionalDriver > -1 ? <CheckIcon /> : <UncheckIcon />}
-                        <span className="car-info-list-text">{helper.getAdditionalDriver(car.additionalDriver, language)}</span>
-                      </div>
-                    </Tooltip>
-                  </li>
-                </ul>
-                <ul className="locations-list">
-                  {car.locations.map((location) => (
-                    <li key={location._id}>
-                      <div className="car-info-list-item">
-                        <LocationIcon />
-                        <span className="car-info-list-text">{location.name}</span>
-                      </div>
-                    </li>
+              {CAR_PHOTO_SLOTS.some((slot) => car.imageSlots?.[slot]) && (
+                <div className="car-angles">
+                  {CAR_PHOTO_SLOTS.filter((slot) => car.imageSlots?.[slot]).map((slot) => (
+                    <figure key={slot} className="car-angle">
+                      <img src={bookcarsHelper.joinURL(env.CDN_CARS, car.imageSlots?.[slot] as string) || undefined} alt={carPhotoSlotLabel(slot)} />
+                      <figcaption>{carPhotoSlotLabel(slot)}</figcaption>
+                    </figure>
                   ))}
-                </ul>
-              </div>
+                </div>
+              )}
+              <div className="price">{`${bookcarsHelper.formatPrice(car.dailyPrice, commonStrings.CURRENCY, language)}${commonStrings.DAILY}`}</div>
+              <dl className="car-pairs">
+                <div className="car-pair">
+                  <dt>{strings.DEPOSIT}</dt>
+                  <dd>{bookcarsHelper.formatPrice(car.deposit, commonStrings.CURRENCY, language)}</dd>
+                </div>
+                <div className="car-pair">
+                  <dt>{strings.ENGINE}</dt>
+                  <dd>{helper.getCarTypeShort(car.type)}</dd>
+                </div>
+                <div className="car-pair">
+                  <dt>{strings.GEARBOX}</dt>
+                  <dd>{helper.getGearboxTypeShort(car.gearbox)}</dd>
+                </div>
+                {car.seats > 0 && (
+                  <div className="car-pair">
+                    <dt><SeatsIcon fontSize="small" /></dt>
+                    <dd>{car.seats}</dd>
+                  </div>
+                )}
+                {car.doors > 0 && (
+                  <div className="car-pair">
+                    <dt><img src={DoorsIcon} alt="" className="car-doors" /></dt>
+                    <dd>{car.doors}</dd>
+                  </div>
+                )}
+                <div className="car-pair">
+                  <dt>{strings.MILEAGE}</dt>
+                  <dd>{helper.getMileage(car.mileage, language)}</dd>
+                </div>
+                <div className="car-pair">
+                  <dt>{strings.FUEL_POLICY}</dt>
+                  <dd>{helper.getFuelPolicy(car.fuelPolicy)}</dd>
+                </div>
+                {car.locations.length > 0 && (
+                  <div className="car-pair">
+                    <dt>{strings.LOCATIONS}</dt>
+                    <dd>{car.locations.map((location) => location.name).join(' · ')}</dd>
+                  </div>
+                )}
+              </dl>
             </section>
             {edit && (
               <section className="buttons action">

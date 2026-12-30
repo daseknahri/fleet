@@ -22,6 +22,9 @@ const schema = new Schema<env.Quote>({
   subtotal: { type: Number, required: true, min: 0 },
   taxAmount: { type: Number, required: true, min: 0 },
   taxRate: { type: Number, min: 0, max: 100, default: null },
+  // Devis TVA incluse: true when the operator entered a TTC price and
+  // subtotal (HT) + taxAmount were derived from it server-side.
+  taxIncluded: { type: Boolean, default: false },
   total: { type: Number, required: true, min: 0 },
   booking: { type: Schema.Types.ObjectId, ref: 'Booking', index: true },
   client: { type: Schema.Types.ObjectId, ref: 'User', index: true },

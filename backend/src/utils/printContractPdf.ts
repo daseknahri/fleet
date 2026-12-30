@@ -22,8 +22,8 @@ export interface PrintContractInput {
   additionalDriverName?: string
   car: { name?: string, make?: string, model?: string, year?: number, licensePlate?: string, fuelPolicy?: string, mileageAllowance?: number, odometerKm?: number, insuranceProvider?: string, insurancePolicyNumber?: string, insuranceExpiryDate?: Date | string, technicalInspectionExpiryDate?: Date | string }
   rental: { from: Date | string, to: Date | string, pickupLocation?: string, dropOffLocation?: string, rentalTotal?: number, currency: string, deliveryAddress?: string, collectionAddress?: string, depositAmount?: number, depositMethod?: string, insuranceType?: string, franchiseAmount?: number, franchiseReducedAmount?: number, buybackTaken?: string, liabilityCap?: number, rcOnlyFullLiability?: boolean }
-  handover?: { occurredAt?: Date | string, odometer?: number | null, fuelLevel?: number | null, condition?: string, damageNote?: string, checklist?: { spareWheelAndTools?: boolean, radio?: boolean, washed?: boolean } | null } | null
-  returnInspection?: { occurredAt?: Date | string, odometer?: number | null, fuelLevel?: number | null, condition?: string, damageNote?: string, checklist?: { spareWheelAndTools?: boolean, radio?: boolean, washed?: boolean } | null } | null
+  handover?: { occurredAt?: Date | string, odometer?: number | null, fuelLevel?: number | null, condition?: string, damageNote?: string, damageZones?: string[], checklist?: { spareWheelAndTools?: boolean, radio?: boolean, washed?: boolean } | null } | null
+  returnInspection?: { occurredAt?: Date | string, odometer?: number | null, fuelLevel?: number | null, condition?: string, damageNote?: string, damageZones?: string[], checklist?: { spareWheelAndTools?: boolean, radio?: boolean, washed?: boolean } | null } | null
   signatureImage?: Buffer | Uint8Array | null
   signedAt?: Date | string | null
   stampImage?: Buffer | Uint8Array | null
@@ -53,6 +53,13 @@ return ''
 const fmtDay = (v?: Date | string | null): string => fmtDate(v).slice(0, 10)
 const money = (v?: number | null, cur = ''): string => (v === undefined || v === null || Number.isNaN(Number(v)) ? '' : `${Number(v).toLocaleString('fr-FR')} ${cur}`.trim())
 const BLANK = '..............................'
+// Damage zones print in French (the contract's Latin language); the
+// row label carries the Arabic. Unknown stored values print as-is.
+const DAMAGE_ZONE_FR: Record<string, string> = {
+  front: 'Avant', rear: 'Arriere', left: 'Gauche', right: 'Droite',
+  roof: 'Toit', interior: 'Interieur', wheels: 'Roues', glass: 'Vitres',
+}
+const damageZonesFr = (zones?: string[]): string => (zones || []).map((z) => DAMAGE_ZONE_FR[z] || z).join(', ')
 
 export const renderPrintContractPdf = async (input: PrintContractInput): Promise<Buffer> => {
   const pdf = await PDFDocument.create()
@@ -194,6 +201,9 @@ row('État général', 'الحالة العامة', input.handover.condition)
     if (input.handover.damageNote) {
 row('Dommages notés', 'أضرار مسجلة', input.handover.damageNote)
 }
+    if (input.handover.damageZones?.length) {
+row('Zones de dommages', 'مناطق الضرر', damageZonesFr(input.handover.damageZones))
+}
   }
 
   if (input.returnInspection) {
@@ -206,6 +216,9 @@ row('Dommages notés', 'أضرار مسجلة', input.handover.damageNote)
     }
     if (input.returnInspection.damageNote) {
       row('Dommages retour', 'أضرار عند الإرجاع', input.returnInspection.damageNote)
+    }
+    if (input.returnInspection.damageZones?.length) {
+      row('Zones de dommages retour', 'مناطق الضرر عند الإرجاع', damageZonesFr(input.returnInspection.damageZones))
     }
   }
 

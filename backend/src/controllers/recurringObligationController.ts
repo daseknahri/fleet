@@ -37,7 +37,8 @@ import {
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { resolveRecurringClassification } from '../utils/maintenanceCategories'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
-import { parseLoanScheduleText } from '../utils/loanScheduleImport'
+import { parseLoanSchedulePdf, parseLoanScheduleText } from '../utils/loanScheduleImport'
+import { buildLoanDetail } from '../utils/loanDetail'
 import * as bookcarsHelper from ':bookcars-helper'
 import { syncCarPaperObligations } from '../utils/carPaperObligations'
 import * as logger from '../utils/logger'
@@ -1839,17 +1840,287 @@ export const cashflow = async (req: Request, res: Response) => {
 }
 
 /**
- * Loan amortisation import PREVIEW (28 Dec 2026, prototype).
- * Parses pasted/extracted schedule text into review rows and
- * returns them. Writes NOTHING — no obligation, expense or payment
- * is created from unreviewed rows, ever. Saving reviewed rows is a
- * separate gated step (design doc, loan section).
+ * Loan amortisation import PREVIEW (28 Dec 2026 prototype;
+ * 29 Dec 2026: the bank PDF itself, or pasted table text).
+ * Parses into review rows and returns them. Writes NOTHING — no
+ * obligation, expense or payment is created from unreviewed rows,
+ * ever. Saving reviewed rows is loanImportConfirm, owner-tapped.
  */
 export const loanImportPreview = async (req: Request, res: Response) => {
+  const file = (req as Request & { file?: { buffer: Buffer, originalname?: string } }).file
+  if (file?.buffer?.length) {
+    res.json(parseLoanSchedulePdf(file.buffer))
+    return
+  }
   const text = typeof req.body?.text === 'string' ? req.body.text : ''
   if (!text.trim() || text.length > 200000) {
-    res.status(400).send('Schedule text required')
+    res.status(400).send('LOAN_IMPORT_NO_INPUT: Choose the bank PDF first, or paste the table text.')
     return
   }
   res.json(parseLoanScheduleText(text))
+}
+
+/**
+ * Loan detail (29 Dec 2026, loan/import lane): Car-Pro shape in
+ * plain words — next payment first, left-to-pay reconciled in one
+ * line, schedule grouped paid/next/later. Read-only; paying stays
+ * the one record-payment door. Credit terms are Owner/Manager
+ * only (canSeeCarCredit), whatever the route gate allowed.
+ */
+export const loanDetail = async (req: Request, res: Response) => {
+  try {
+    if (!canSeeCarCredit(req)) {
+      res.status(403).send('LOAN_DETAIL_FORBIDDEN: Loan details are for the owner and manager only.')
+      return
+    }
+    const key = typeof req.query.key === 'string' ? req.query.key : ''
+    if (!key) {
+      res.status(400).send('LOAN_DETAIL_KEY_REQUIRED: Reload the list and open the loan again.')
+      return
+    }
+    const defs = await buildDefs(req, { includeInactive: true })
+    const def = defs.find((d) => d.key === key)
+    if (!def || def.superCategory !== bookcarsTypes.CarExpenseSuperCategory.Credit) {
+      res.status(404).send('LOAN_DETAIL_NOT_FOUND: This loan no longer exists. Reload the list.')
+      return
+    }
+    const [periodExpenses, obligation, car] = await Promise.all([
+      MaintenanceExpense.find({ supplier: def.supplier, recurringKey: key })
+        .select('recurringPeriod amount paidAmount').lean(),
+      def.obligationId
+        ? RecurringObligation.findById(def.obligationId).select('loanSchedule').lean()
+        : Promise.resolve(null),
+      def.carId
+        ? Car.findById(def.carId).select('name licensePlate image').lean()
+        : Promise.resolve(null),
+    ])
+    const legacyPaidTotal = def.source === 'financing' && def.carId
+      ? (await getFinancingPaidByCar([def.carId])).get(def.carId) || 0
+      : undefined
+    const detail: bookcarsTypes.LoanDetail = {
+      key: def.key,
+      title: def.title,
+      supplier: def.supplier,
+      car: def.carId
+        ? {
+          _id: def.carId,
+          name: def.carName || car?.name || '',
+          licensePlate: def.licensePlate || car?.licensePlate,
+          // ONE cover photo, never the 4 angle slots on a money screen.
+          image: (car as { image?: string } | null)?.image || undefined,
+        }
+        : null,
+      vendor: def.vendor,
+      identity: def.identity,
+      active: def.active,
+      source: def.source,
+      autoDebit: def.autoDebit,
+      ...buildLoanDetail({
+        amount: def.amount,
+        anchor: def.anchor,
+        frequency: def.frequency,
+        frequencyMonths: def.frequencyMonths,
+        endDate: def.endDate,
+        paymentsCount: def.paymentsCount || def.maxCount,
+        periods: def.source === 'financing'
+          ? undefined
+          : periodExpenses
+            .filter((e) => e.recurringPeriod)
+            .map((e) => ({
+              period: e.recurringPeriod as string,
+              amount: Number(e.amount || 0),
+              paidAmount: Number(e.paidAmount || 0),
+            })),
+        legacyPaidTotal,
+        schedule: (obligation as { loanSchedule?: bookcarsTypes.LoanScheduleRow[] } | null)?.loanSchedule,
+      }),
+    }
+    res.json(detail)
+  } catch (err) {
+    logger.error(`[recurringObligation.loanDetail] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
+  }
+}
+
+/**
+ * Loan import CONFIRM (29 Dec 2026): saves ONLY the rows the owner
+ * reviewed/edited in step 3 — never the raw preview. One loan per
+ * car: an existing active loan refuses (409) instead of being
+ * overwritten silently. Mark-past-paid records declared cover
+ * (period expense paidAmount, NO payment row): the money left the
+ * bank before GA, so no cash/bank journal movement is invented —
+ * the same reading legacy declared partials already have.
+ */
+export const loanImportConfirm = async (req: Request, res: Response) => {
+  try {
+    if (!canSeeCarCredit(req)) {
+      res.status(403).send('LOAN_IMPORT_FORBIDDEN: Importing a loan is for the owner and manager only.')
+      return
+    }
+    const body = (req.body || {}) as bookcarsTypes.LoanImportConfirmPayload
+    const carId = typeof body.car === 'string' ? body.car.trim() : ''
+    const lender = strictText(body.lender)
+    const reference = strictText(body.reference)
+    const rowsIn = Array.isArray(body.rows) ? body.rows : []
+    if (!carId || !mongoose.Types.ObjectId.isValid(carId)
+      || lender === null || lender.length > 160
+      || reference === null || reference.length > 120
+      || rowsIn.length < 1 || rowsIn.length > 600) {
+      res.status(400).send('LOAN_IMPORT_INVALID: Choose the vehicle and check the reviewed rows, then confirm again.')
+      return
+    }
+    const rows: bookcarsTypes.LoanScheduleRow[] = []
+    const seenPeriods = new Set<string>()
+    for (const raw of rowsIn) {
+      const dueDate = typeof raw?.dueDate === 'string' ? raw.dueDate.trim() : ''
+      const parsed = new Date(`${dueDate}T12:00:00`)
+      const instalment = typeof raw?.instalment === 'number' ? round2(raw.instalment) : NaN
+      const principal = raw?.principal === undefined || raw?.principal === null
+        ? undefined : round2(Number(raw.principal))
+      const interest = raw?.interest === undefined || raw?.interest === null
+        ? undefined : round2(Number(raw.interest))
+      const balanceAfter = raw?.balanceAfter === undefined || raw?.balanceAfter === null
+        ? undefined : round2(Number(raw.balanceAfter))
+      const period = Number.isNaN(parsed.getTime())
+        ? '' : periodKeyFor(parsed, bookcarsTypes.RecurringFrequency.Monthly)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || !period || seenPeriods.has(period)
+        || !(instalment > 0) || exceedsMoneyCeiling(instalment, env.BASE_CURRENCY)
+        || (principal !== undefined && (!(principal >= 0) || !Number.isFinite(principal)))
+        || (interest !== undefined && (!(interest >= 0) || !Number.isFinite(interest)))
+        || (balanceAfter !== undefined && !Number.isFinite(balanceAfter))
+        || (principal !== undefined && interest !== undefined
+          && Math.abs(principal + interest - instalment) > 0.02)) {
+        res.status(400).send(`LOAN_IMPORT_ROW_INVALID: Check the row for ${dueDate || '—'} — date, instalment, and capital + interest must add up to the instalment. Nothing was saved.`)
+        return
+      }
+      seenPeriods.add(period)
+      rows.push({
+        dueDate,
+        instalment,
+        ...(principal !== undefined ? { principal } : {}),
+        ...(interest !== undefined ? { interest } : {}),
+        ...(balanceAfter !== undefined ? { balanceAfter } : {}),
+      })
+    }
+    rows.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    const scope = getScope(req)
+    const car = await Car.findOne({ _id: carId, ...scope, deletedAt: null })
+    if (!car) {
+      res.status(404).send('LOAN_IMPORT_CAR_NOT_FOUND: This vehicle no longer exists. Reload and choose again.')
+      return
+    }
+    const supplierId = car.supplier.toString()
+    if (typeof body.supplier === 'string' && body.supplier && body.supplier !== supplierId) {
+      res.status(400).send('LOAN_IMPORT_WRONG_AGENCY: This vehicle belongs to another agency. Reload the list.')
+      return
+    }
+    const existingLoan = await RecurringObligation.findOne({
+      supplier: supplierId, car: car._id, active: true,
+      kind: bookcarsTypes.RecurringObligationKind.Loan,
+    }).select('_id title').lean()
+    const financing = (car as { financing?: { type?: string, instalmentAmount?: number } }).financing
+    if (existingLoan || (financing?.type && financing.type !== bookcarsTypes.CarFinancingType.Cash
+      && Number(financing.instalmentAmount || 0) > 0)) {
+      res.status(409).send('LOAN_IMPORT_EXISTS: This vehicle already has a loan. Open its loan details instead — importing would double it. Nothing was saved.')
+      return
+    }
+    // Contract amount: the instalment the owner will actually pay
+    // next (first future row), else the most common instalment.
+    const today = dayStart(new Date())
+    const firstFuture = rows.find((row) => new Date(`${row.dueDate}T12:00:00`) >= today)
+    const counts = new Map<number, number>()
+    for (const row of rows) counts.set(row.instalment, (counts.get(row.instalment) || 0) + 1)
+    const commonAmount = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0]
+    const amount = firstFuture?.instalment ?? commonAmount
+    const firstDueDate = dayStart(new Date(`${rows[0].dueDate}T12:00:00`))
+    const classification = await resolveRecurringClassification({
+      supplierId,
+      kind: bookcarsTypes.RecurringObligationKind.Loan,
+    }).catch(() => null)
+    const obligation = await RecurringObligation.create({
+      supplier: supplierId,
+      car: car._id,
+      kind: bookcarsTypes.RecurringObligationKind.Loan,
+      category: classification?.categoryId || undefined,
+      title: car.name,
+      amount,
+      frequency: bookcarsTypes.RecurringFrequency.Monthly,
+      firstDueDate,
+      endDate: dayStart(new Date(`${rows[rows.length - 1].dueDate}T12:00:00`)),
+      vendor: lender || undefined,
+      active: true,
+      scope: bookcarsTypes.ExpenseScope.Car,
+      expenseKind: bookcarsTypes.ExpenseKind.Credit,
+      identity: reference || undefined,
+      identityKey: reference ? identityKeyFor(reference) : undefined,
+      paymentsCount: rows.length,
+      loanSchedule: rows,
+    } as never)
+    // Car financing mirrors the reviewed terms so the car detail
+    // and the auto-sync read the same loan (adoption keeps
+    // paymentsCount + loanSchedule, amounts cannot drift).
+    await Car.updateOne(
+      { _id: car._id },
+      {
+        $set: {
+          financing: {
+            type: bookcarsTypes.CarFinancingType.Credit,
+            lender: lender || undefined,
+            instalmentAmount: amount,
+            durationMonths: rows.length,
+            firstDueDate,
+            nextDueDate: firstFuture
+              ? dayStart(new Date(`${firstFuture.dueDate}T12:00:00`)) : undefined,
+          },
+        },
+      },
+    )
+    const freshCar = await Car.findById(car._id)
+    if (freshCar) {
+      await syncCarPaperObligations(freshCar)
+    }
+    let pastPaidCount = 0
+    if (body.markPastPaid) {
+      const key = `obl:${obligation._id.toString()}`
+      for (const row of rows) {
+        const due = dayStart(new Date(`${row.dueDate}T12:00:00`))
+        if (due >= today) continue
+        const period = periodKeyFor(due, bookcarsTypes.RecurringFrequency.Monthly)
+        try {
+          await MaintenanceExpense.create({
+            supplier: supplierId,
+            car: car._id,
+            date: due,
+            type: bookcarsTypes.MaintenanceExpenseType.LoanPayment,
+            category: classification?.categoryId || undefined,
+            amount: row.instalment,
+            // Declared cover, no payment row: paid at the bank
+            // before GA — no journal movement is invented.
+            paidAmount: row.instalment,
+            vendor: lender || undefined,
+            note: `Imported loan schedule — paid before GA (${period})`,
+            recurringKey: key,
+            recurringPeriod: period,
+            recurringObligation: obligation._id,
+            scope: bookcarsTypes.ExpenseScope.Car,
+            identity: reference || undefined,
+            identityKey: reference ? identityKeyFor(reference) : undefined,
+          } as never)
+          pastPaidCount += 1
+        } catch (err) {
+          if (!isDuplicateKeyError(err)) throw err
+        }
+      }
+    }
+    res.status(201).json({
+      obligationId: obligation._id.toString(),
+      key: `obl:${obligation._id.toString()}`,
+      instalments: rows.length,
+      pastPaidCount,
+      monthlyAmount: amount,
+    })
+  } catch (err) {
+    logger.error(`[recurringObligation.loanImportConfirm] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
+  }
 }

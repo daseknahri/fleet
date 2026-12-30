@@ -77,6 +77,7 @@ export interface ContractSnapshotPdfInspection {
   fuelLevel?: number | null
   condition?: string
   damageNote?: string
+  damageZones?: string[]
   checklist?: ContractSnapshotPdfChecklist | null
 }
 
@@ -251,7 +252,7 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
       : []),
     '',
     'Inspections:',
-    ...input.inspections.map((x) => `${x.type} | ${fmtCasa(x.occurredAt)} | odometer ${x.odometer ?? '-'} | fuel ${x.fuelLevel ?? '-'} | ${x.condition || ''} | damage ${x.damageNote || '-'}`),
+    ...input.inspections.map((x) => `${x.type} | ${fmtCasa(x.occurredAt)} | odometer ${x.odometer ?? '-'} | fuel ${x.fuelLevel ?? '-'} | ${x.condition || ''} | damage ${x.damageNote || '-'}${x.damageZones?.length ? ` | zones ${x.damageZones.join(',')}` : ''}`),
   ]
   lines.push(...etatGridLines(input.inspections))
   lines.push(

@@ -12,7 +12,6 @@ import { strings } from '@/lang/bookings'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as filterStrings } from '@/lang/booking-filter'
 import { strings as helpStrings } from '@/lang/help-texts'
-import { strings as trashStrings } from '@/lang/trash'
 import { strings as cancelStrings } from '@/lang/cancel-requests'
 import { strings as amendStrings } from '@/lang/amend-requests'
 import * as helper from '@/utils/helper'
@@ -181,21 +180,6 @@ const Bookings = () => {
               {rowCount !== null && <span className="bookings-head__count">{rowCount}</span>}
             </div>
             <div className="bookings-head__actions">
-              {canManageBookings && (
-                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/trash')}>
-                  {trashStrings.VIEW_TRASH}
-                </Button>
-              )}
-              {canManageBookings && (
-                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/cancel-requests')}>
-                  {cancelStrings.TITLE}
-                </Button>
-              )}
-              {canManageBookings && (
-                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/amend-requests')}>
-                  {amendStrings.TITLE}
-                </Button>
-              )}
               <Button variant="outlined" startIcon={<TuneRoundedIcon />} className="bookings-filters-toggle" aria-expanded={filtersOpen} aria-controls="bookings-filters-panel" onClick={() => setFiltersOpen((v) => !v)}>
                 {strings.FILTERS}
                 {activeCount > 0 && (
@@ -221,6 +205,20 @@ const Bookings = () => {
           )}
           <div className={`bookings-body${filtersOpen ? ' bookings-body-filters-open' : ''}`}>
           <div className="col-1" id="bookings-filters-panel">
+            {/* App-shape: the head is Filters + New booking only.
+                Cancel/amend queues live here (one tap, behind
+                Filters) and on the dashboard action queue with
+                counts whenever they are non-empty. */}
+            {canManageBookings && (
+              <div className="bookings-queue-links">
+                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/cancel-requests')}>
+                  {cancelStrings.TITLE}
+                </Button>
+                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/amend-requests')}>
+                  {amendStrings.TITLE}
+                </Button>
+              </div>
+            )}
             {leftPanel && (
               <>
                 {admin

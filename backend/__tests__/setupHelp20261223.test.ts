@@ -85,7 +85,9 @@ describe('first-run setup help (23 Dec 2026)', () => {
     expect(byId.profile.status).toBe('todo')
     expect(byId.profile.missing).toEqual(expect.arrayContaining(['LEGAL_NAME', 'EMAIL']))
     expect(byId.locations.status).toBe('todo')
-    expect(progress.nextStepId).toBe('profile')
+    // Lane B 29 Dec: essential steps (location/car/WhatsApp) come
+    // before the fiscal profile in the next-action order.
+    expect(progress.nextStepId).toBe('locations')
   })
 
   test('partial car reports only the best car gaps; zero-franchise type needs none', () => {
@@ -126,7 +128,8 @@ describe('first-run setup help (23 Dec 2026)', () => {
     expect(header).toContain("{ path: '/setup', label: strings.SETUP")
     expect(read('admin/src/pages/Dashboard.tsx')).toContain('<SetupBanner />')
     const page = read('admin/src/pages/Setup.tsx')
-    for (const route of ['/locations', '/cars', '/clients', '/team', '/caisse', '/bookings', '/go-live', '/update-supplier?c=']) {
+    // Lane B 29 Dec: direct create doors (no empty-list click).
+    for (const route of ['/create-location', '/locations', '/create-car', '/update-car?cr=', '/clients', '/team', '/caisse', '/create-booking', '/go-live', '/update-supplier?c=']) {
       expect(page).toContain(route)
     }
     const banner = read('admin/src/components/SetupBanner.tsx')

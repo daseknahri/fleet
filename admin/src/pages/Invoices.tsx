@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react'
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControl, InputLabel, MenuItem, Select, Tab, Tabs, TextField, Typography,
+  FormControl, FormControlLabel, InputLabel, MenuItem, Select, Switch, Tab, Tabs, TextField, Typography,
 } from '@mui/material'
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
@@ -263,6 +263,8 @@ const Invoices = () => {
   const [qDailyRate, setQDailyRate] = useState('')
   const [qSubtotal, setQSubtotal] = useState('')
   const [qTaxAmount, setQTaxAmount] = useState('')
+  const [qTaxRate, setQTaxRate] = useState('')
+  const [qTaxIncluded, setQTaxIncluded] = useState(false)
   const [qSupplier, setQSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
   const isAdmin = helper.admin(currentUser)
 
@@ -562,7 +564,7 @@ const Invoices = () => {
     setQuoteEditId(null)
     setQClientMode('free'); setQClientId(''); setQClientName(''); setQClientPhone(''); setQClientCin(''); setQClientCompany(''); setQClientIce('')
     setQCarMode('free'); setQCarId(''); setQCarLabel('')
-    setQBookingId(''); setQDays(''); setQDailyRate(''); setQSubtotal(''); setQTaxAmount('')
+    setQBookingId(''); setQDays(''); setQDailyRate(''); setQSubtotal(''); setQTaxAmount(''); setQTaxRate(''); setQTaxIncluded(false)
     setQSupplier(undefined)
     setQuoteDialogOpen(true)
   }
@@ -586,8 +588,15 @@ const Invoices = () => {
     setQBookingId(quote.booking ? (typeof quote.booking === 'string' ? quote.booking : quote.booking._id || '') : '')
     setQDays(quote.days !== undefined && quote.days !== null ? String(quote.days) : '')
     setQDailyRate(quote.dailyRate !== undefined && quote.dailyRate !== null ? String(quote.dailyRate) : '')
-    setQSubtotal(String(quote.subtotal))
-    setQTaxAmount(String(quote.taxAmount))
+    // TVA incluse quotes reopen on the entered TTC price, not the
+    // derived HT, so saving unchanged never re-derives HT from HT.
+    setQTaxIncluded(!!quote.taxIncluded)
+    setQSubtotal(String(quote.taxIncluded ? quote.total : quote.subtotal))
+    if (quote.taxRate !== undefined && quote.taxRate !== null) {
+      setQTaxRate(String(quote.taxRate)); setQTaxAmount('')
+    } else {
+      setQTaxRate(''); setQTaxAmount(quote.taxAmount ? String(quote.taxAmount) : '')
+    }
     setQuoteDialogOpen(true)
   }
 
@@ -601,7 +610,12 @@ const Invoices = () => {
     days: qDays.trim() !== '' ? Number(qDays) : undefined,
     dailyRate: qDailyRate.trim() !== '' ? Number(qDailyRate) : undefined,
     subtotal: qSubtotal.trim() !== '' ? Number(qSubtotal) : undefined,
+    // Manual VAT amount is an override and wins; otherwise the rate
+    // (explicit or agency) + incluse/excluse basis go to the server,
+    // which derives HT/TVA/TTC in minor units.
     taxAmount: qTaxAmount.trim() !== '' ? Number(qTaxAmount) : undefined,
+    taxRate: qTaxAmount.trim() === '' && qTaxRate.trim() !== '' ? Number(qTaxRate) : undefined,
+    taxIncluded: qTaxAmount.trim() === '' ? qTaxIncluded : undefined,
   })
 
   const handleQuoteSave = () => {
@@ -609,6 +623,7 @@ const Invoices = () => {
     // client/car mode with nothing selected, or an implausible free
     // phone must refuse here - not save a 0 quote or fail generic.
     if (!quoteNumbersValid({ days: qDays, dailyRate: qDailyRate, subtotal: qSubtotal, taxAmount: qTaxAmount })
+      || (qTaxRate.trim() !== '' && (!Number.isFinite(Number(qTaxRate)) || Number(qTaxRate) < 0 || Number(qTaxRate) > 100))
       || (qClientMode === 'registered' && !qClientId)
       || (qCarMode === 'registered' && !qCarId)
       || (qClientMode === 'free' && qClientPhone.trim() !== '' && !isPlausiblePhone(qClientPhone))
@@ -999,8 +1014,42 @@ const Invoices = () => {
               <TextField fullWidth size="small" type="number" label={strings.Q_DAYS} value={qDays} onChange={(e) => setQDays(e.target.value)} />
               <TextField fullWidth size="small" type="number" label={strings.Q_DAILY_RATE} value={qDailyRate} onChange={(e) => setQDailyRate(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <Typography variant="body2">{strings.Q_DAYS_RATE_HINT}</Typography>
-              <TextField fullWidth size="small" type="number" label={strings.Q_SUBTOTAL_FIELD} value={qSubtotal} onChange={(e) => setQSubtotal(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
-              <TextField fullWidth size="small" type="number" label={strings.Q_TAX_FIELD} value={qTaxAmount} onChange={(e) => setQTaxAmount(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
+              <TextField fullWidth size="small" type="number" label={qTaxIncluded && qTaxAmount.trim() === '' ? strings.Q_SUBTOTAL_TTC_FIELD : strings.Q_SUBTOTAL_FIELD} value={qSubtotal} onChange={(e) => setQSubtotal(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                {[0, 10, 20].map((rate) => (
+                  <Chip
+                    key={rate}
+                    label={`${rate}%`}
+                    color={qTaxRate === String(rate) ? 'primary' : 'default'}
+                    variant={qTaxRate === String(rate) ? 'filled' : 'outlined'}
+                    onClick={() => {
+                      setQTaxRate(qTaxRate === String(rate) ? '' : String(rate))
+                      setQTaxAmount('')
+                    }}
+                    sx={{ minHeight: 44 }}
+                  />
+                ))}
+                <TextField
+                  size="small"
+                  type="number"
+                  label={strings.Q_TVA_RATE}
+                  value={qTaxRate}
+                  onChange={(e) => {
+                    setQTaxRate(e.target.value)
+                    if (e.target.value.trim() !== '') {
+                      setQTaxAmount('')
+                    }
+                  }}
+                  inputProps={{ min: 0, max: 100, step: 'any' }}
+                  sx={{ flex: '1 1 160px' }}
+                />
+              </Box>
+              <FormControlLabel
+                control={<Switch checked={qTaxIncluded} disabled={qTaxAmount.trim() !== ''} onChange={(e) => setQTaxIncluded(e.target.checked)} />}
+                label={strings.Q_TVA_INCLUDED}
+              />
+              {qTaxIncluded && qTaxAmount.trim() === '' && <Typography variant="body2">{strings.Q_TVA_INCLUDED_HINT}</Typography>}
+              <TextField fullWidth size="small" type="number" label={strings.Q_TAX_FIELD} value={qTaxAmount} onChange={(e) => setQTaxAmount(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} helperText={strings.Q_TVA_MANUAL_HINT} />
               </Box>
               {/* Car-Pro R2 (P1.13): devis side recap. HT is the base;
                   TVA blank means the agency VAT setting applies on
@@ -1015,10 +1064,26 @@ const Invoices = () => {
                 <Typography variant="subtitle2" sx={{ mb: 1 }}>{strings.Q_RECAP}</Typography>
                 {(() => {
                   const days = Number(qDays); const rate = Number(qDailyRate)
-                  const ht = qSubtotal.trim() !== '' ? Number(qSubtotal)
+                  const entered = qSubtotal.trim() !== '' ? Number(qSubtotal)
                     : (Number.isFinite(days) && Number.isFinite(rate) && qDays.trim() !== '' && qDailyRate.trim() !== '' ? days * rate : NaN)
-                  const tvaKnown = qTaxAmount.trim() !== ''
-                  const tva = tvaKnown ? Number(qTaxAmount) : NaN
+                  const manualTva = qTaxAmount.trim() !== '' ? Number(qTaxAmount) : NaN
+                  const rateValue = qTaxRate.trim() !== '' ? Number(qTaxRate) : NaN
+                  const round2 = (value: number) => Math.round(value * 100) / 100
+                  let ht = entered; let tva = NaN; let ttc = NaN
+                  if (Number.isFinite(manualTva)) {
+                    tva = manualTva
+                    ttc = Number.isFinite(entered) ? round2(entered + manualTva) : NaN
+                  } else if (Number.isFinite(rateValue) && Number.isFinite(entered)) {
+                    if (qTaxIncluded) {
+                      ttc = entered
+                      ht = rateValue > 0 ? round2((entered * 100) / (100 + rateValue)) : entered
+                      tva = round2(ttc - ht)
+                    } else {
+                      tva = round2(entered * (rateValue / 100))
+                      ttc = round2(entered + tva)
+                    }
+                  }
+                  const tvaKnown = Number.isFinite(tva)
                   const row = (label: string, value: string, strong = false) => (
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, py: 0.5 }}>
                       <Typography variant="body2" sx={{ fontWeight: strong ? 700 : 400 }}>{label}</Typography>
@@ -1029,9 +1094,9 @@ const Invoices = () => {
                     <>
                       {row(strings.Q_RECAP_HT, Number.isFinite(ht) ? formatAmount(ht) : '—')}
                       {row(strings.Q_RECAP_TVA, tvaKnown && Number.isFinite(tva) ? formatAmount(tva) : '—')}
-                      {row(strings.Q_RECAP_TTC, Number.isFinite(ht) && tvaKnown && Number.isFinite(tva) ? formatAmount(ht + tva) : '—', true)}
+                      {row(strings.Q_RECAP_TTC, Number.isFinite(ttc) ? formatAmount(ttc) : '—', true)}
                       <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>
-                        {!tvaKnown ? strings.Q_TVA_AGENCY : (tva > 0 ? strings.Q_TVA_ADDED : strings.Q_TVA_NONE)}
+                        {!tvaKnown ? strings.Q_TVA_AGENCY : (tva > 0 ? (qTaxIncluded && !Number.isFinite(manualTva) ? strings.Q_TVA_INCLUDED_HINT : strings.Q_TVA_ADDED) : strings.Q_TVA_NONE)}
                       </Typography>
                     </>
                   )

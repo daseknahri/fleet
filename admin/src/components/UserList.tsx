@@ -76,16 +76,17 @@ const UserList = ({
   const canManageClients = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageClients)
   const theme = useTheme()
   // B-A-17: live breakpoint model — same columns hideDesktopColumns drops
-  // at load time (email / phone / type, plus balance / documents in client
-  // mode), so resizing a desktop load down to phone width behaves the same.
+  // at load time, so resizing a desktop load down to phone width behaves
+  // the same. Exact-copy lane B: the balance stays visible in client
+  // mode (it is the card's big number); documents/type still fold away.
   const isSmallScreen = useMediaQuery(theme.breakpoints.down('sm'))
   const [columnVisibilityModel, setColumnVisibilityModel] = useState<GridColumnVisibilityModel>({})
 
   useEffect(() => {
     setColumnVisibilityModel(isSmallScreen ? {
-      email: false, phone: false, type: false, balanceDue: false, clientDocuments: false, clientType: false,
+      email: false, phone: false, type: false, ...(clientMode ? {} : { balanceDue: false }), clientDocuments: false, clientType: false,
     } : {})
-  }, [isSmallScreen])
+  }, [isSmallScreen, clientMode])
   // MUI X takes a localeText prop as a wholesale replacement of the theme's
   // MuiDataGrid localeText (the per-language locale wired in main.tsx), so the
   // theme locale is merged back in here and only the empty-list label is
@@ -414,11 +415,11 @@ const UserList = ({
           // text: there is nothing to filter to.
           renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.User, number>) => (
             (value || 0) > 0 ? (
-              <Link href={`/payments?clientId=${row._id}`}>
+              <Link href={`/payments?clientId=${row._id}`} className="client-balance-big">
                 <span>{bookcarsHelper.formatPrice(value || 0, commonStrings.CURRENCY, UserService.getLanguage())}</span>
               </Link>
             ) : (
-              <span>{bookcarsHelper.formatPrice(value || 0, commonStrings.CURRENCY, UserService.getLanguage())}</span>
+              <span className="client-balance-zero">{bookcarsHelper.formatPrice(value || 0, commonStrings.CURRENCY, UserService.getLanguage())}</span>
             )
           ),
           valueGetter: (value: number) => value,
@@ -453,10 +454,40 @@ const UserList = ({
       ]
       // Insert before the action column (always last).
       _columns.splice(_columns.length - 1, 0, ...clientColumns)
+      // Exact-copy client card (29 Dec 2026): in client mode the
+      // email and record-type columns are noise (every row is a
+      // client; the phone is the contact that matters) — the row
+      // reads name, phone, type of client, status chip, balance,
+      // documents, actions. Staff list keeps both columns.
+      const emailAt = _columns.findIndex((column) => column.field === 'email')
+      if (emailAt > -1) {
+        _columns.splice(emailAt, 1)
+      }
+      const typeAt = _columns.findIndex((column) => column.field === 'type')
+      if (typeAt > -1) {
+        _columns.splice(typeAt, 1)
+      }
     }
 
     if (hideDesktopColumns) {
-      _columns.splice(1, 3)
+      if (clientMode) {
+        // Phone width: name + status chip + big balance + actions,
+        // the card grammar in one row. Phone/documents/type stay
+        // one tap away on the client page.
+        const keep = ['fullName', 'clientStatus', 'balanceDue', 'action']
+        const widths: Record<string, number> = { fullName: 100, clientStatus: 76, balanceDue: 100, action: 74 }
+        for (let i = _columns.length - 1; i >= 0; i--) {
+          if (!keep.includes(_columns[i].field)) {
+            _columns.splice(i, 1)
+          } else {
+            _columns[i].minWidth = widths[_columns[i].field]
+            _columns[i].width = widths[_columns[i].field]
+            _columns[i].flex = undefined
+          }
+        }
+      } else {
+        _columns.splice(1, 3)
+      }
     }
 
     return _columns

@@ -382,3 +382,117 @@ export const findDuplicateAgencySetup = (
     return sameType && sameIdentity && Math.abs(row.amount - input.amount) < 0.005
   })
 }
+
+/**
+ * 29 Dec 2026 (Car-Pro shape) - the operator never picks an
+ * abstract kind first. One plain modal: car/agency, "What is it?"
+ * common chips, amount, paid/to-pay. Tapping a chip sets BOTH the
+ * type and its kind (Insurance = paper/yearly, Rent = recurrent/
+ * monthly, Repair = fixed/once), so storage semantics are exactly
+ * the four-kind model above - only the asking order changed.
+ * Everything else (full type list, kind, frequency, date, contract,
+ * name, note) lives under More options.
+ */
+export interface CommonExpenseChip {
+  kind: ExpenseKind
+  systemKey: bookcarsTypes.MaintenanceExpenseType
+}
+
+const COMMON_CHIPS: Record<ExpenseScope, CommonExpenseChip[]> = {
+  car: [
+    { kind: 'fixed', systemKey: bookcarsTypes.MaintenanceExpenseType.Repair },
+    { kind: 'fixed', systemKey: bookcarsTypes.MaintenanceExpenseType.Fuel },
+    { kind: 'fixed', systemKey: bookcarsTypes.MaintenanceExpenseType.Cleaning },
+    { kind: 'fixed', systemKey: bookcarsTypes.MaintenanceExpenseType.Oil },
+    { kind: 'fixed', systemKey: bookcarsTypes.MaintenanceExpenseType.Tyres },
+    { kind: 'fixed', systemKey: bookcarsTypes.MaintenanceExpenseType.Fines },
+    { kind: 'paper', systemKey: bookcarsTypes.MaintenanceExpenseType.Insurance },
+    { kind: 'paper', systemKey: bookcarsTypes.MaintenanceExpenseType.Vignette },
+    { kind: 'credit', systemKey: bookcarsTypes.MaintenanceExpenseType.LoanPayment },
+    { kind: 'recurrent', systemKey: bookcarsTypes.MaintenanceExpenseType.Gps },
+  ],
+  agency: [
+    { kind: 'recurrent', systemKey: bookcarsTypes.MaintenanceExpenseType.Rent },
+    { kind: 'recurrent', systemKey: bookcarsTypes.MaintenanceExpenseType.Salaries },
+    { kind: 'recurrent', systemKey: bookcarsTypes.MaintenanceExpenseType.Accounting },
+    { kind: 'recurrent', systemKey: bookcarsTypes.MaintenanceExpenseType.BankFees },
+    { kind: 'paper', systemKey: bookcarsTypes.MaintenanceExpenseType.Insurance },
+    { kind: 'credit', systemKey: bookcarsTypes.MaintenanceExpenseType.LoanPayment },
+    { kind: 'fixed', systemKey: bookcarsTypes.MaintenanceExpenseType.Other },
+  ],
+}
+
+/** Common chips this role may save (credit/recurrent gates hide
+ * their chips, never a dead button). */
+export const commonExpenseChips = (
+  scope: ExpenseScope,
+  visibleKinds: ExpenseKind[],
+): CommonExpenseChip[] => COMMON_CHIPS[scope].filter((chip) => visibleKinds.includes(chip.kind))
+
+/** Can this type repeat as a recurrent expense? Only types in the
+ * scope x recurrent matrix (Oil/GPS/Cleaning/Other for a car;
+ * rent/salary/... for the agency). A repair stays one-time. */
+export const canRepeatAsRecurrent = (
+  scope: ExpenseScope,
+  category?: bookcarsTypes.MaintenanceCategory | null,
+): boolean => !!category && categoryInScopeKind(category, scope, 'recurrent')
+  && superCategoryOfCategoryKind(category) === bookcarsTypes.CarExpenseSuperCategory.Others
+
+// Local mirror of MaintenanceTypeSelect.superCategoryOfCategory
+// (kept here so this pure module never imports a component).
+const superCategoryOfCategoryKind = (
+  category: bookcarsTypes.MaintenanceCategory,
+): bookcarsTypes.CarExpenseSuperCategory => {
+  if (category.superCategory) {
+    return category.superCategory
+  }
+  switch (category.systemKey) {
+    case bookcarsTypes.MaintenanceExpenseType.Insurance:
+    case bookcarsTypes.MaintenanceExpenseType.Vignette:
+    case bookcarsTypes.MaintenanceExpenseType.VisiteTechnique:
+      return bookcarsTypes.CarExpenseSuperCategory.Paper
+    case bookcarsTypes.MaintenanceExpenseType.LoanPayment:
+      return bookcarsTypes.CarExpenseSuperCategory.Credit
+    default:
+      return bookcarsTypes.CarExpenseSuperCategory.Others
+  }
+}
+
+/**
+ * 29 Dec 2026 (Car-Pro shape) - maintenance plan presets.
+ * One plain modal: vehicle, "What job?" chips, "Every…" preset
+ * chips, one summary sentence. Presets are plain interval choices
+ * (km OR days), never a claim about a car: the only job-specific
+ * suggestion is Oil 10000 km / 180 days, the example already in
+ * the in-app guide (GUIDE_EXAMPLE_BODY), and the operator can
+ * change it before saving. Remind/last-service/cost stay out:
+ * cost is recorded when the job is done (complete-service), the
+ * next-due fields live under More options.
+ */
+export interface PlanPreset {
+  intervalKm?: number
+  intervalDays?: number
+}
+
+export const PLAN_PRESETS: PlanPreset[] = [
+  { intervalKm: 5000 },
+  { intervalKm: 10000 },
+  { intervalDays: 30 },
+  { intervalDays: 90 },
+  { intervalDays: 180 },
+  { intervalDays: 365 },
+]
+
+export const OIL_PLAN_PRESET: PlanPreset = { intervalKm: 10000, intervalDays: 180 }
+
+/** Job chips for the plan modal, in operator order. */
+export const PLAN_JOB_KEYS: bookcarsTypes.MaintenanceExpenseType[] = [
+  bookcarsTypes.MaintenanceExpenseType.Oil,
+  bookcarsTypes.MaintenanceExpenseType.Maintenance,
+  bookcarsTypes.MaintenanceExpenseType.Tyres,
+  bookcarsTypes.MaintenanceExpenseType.Battery,
+  bookcarsTypes.MaintenanceExpenseType.Cleaning,
+  bookcarsTypes.MaintenanceExpenseType.VisiteTechnique,
+  bookcarsTypes.MaintenanceExpenseType.Repair,
+  bookcarsTypes.MaintenanceExpenseType.Other,
+]

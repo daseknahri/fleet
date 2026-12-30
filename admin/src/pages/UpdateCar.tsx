@@ -167,6 +167,17 @@ const UpdateCar = () => {
   const supplier = useWatch({ control, name: 'supplier' })
   const locations = useWatch({ control, name: 'locations' })
   const isDateBasedPrice = useWatch({ control, name: 'isDateBasedPrice' })
+  // 29 Dec 2026 simplify: daily price + deposit are the daily work;
+  // discounted/hourly/3-day/weekly/monthly/date-based prices collapse
+  // into one optional disclosure. It opens itself when a value or a
+  // validation error lives inside, so nothing set is ever hidden.
+  const otherPriceValues = useWatch({
+    control,
+    name: ['discountedDailyPrice', 'hourlyPrice', 'discountedHourlyPrice', 'biWeeklyPrice', 'discountedBiWeeklyPrice', 'weeklyPrice', 'discountedWeeklyPrice', 'monthlyPrice', 'discountedMonthlyPrice'],
+  })
+  const otherPricesOpen = isDateBasedPrice
+    || otherPriceValues.some((value) => !!value)
+    || !!(errors.discountedDailyPrice || errors.hourlyPrice || errors.discountedHourlyPrice || errors.biWeeklyPrice || errors.discountedBiWeeklyPrice || errors.weeklyPrice || errors.discountedWeeklyPrice || errors.monthlyPrice || errors.discountedMonthlyPrice)
   const dateBasedPrices = useWatch({ control, name: 'dateBasedPrices' })
   const range = useWatch({ control, name: 'range' })
   const multimedia = useWatch({ control, name: 'multimedia' })
@@ -200,7 +211,7 @@ const UpdateCar = () => {
   const [showBuybackFields, setShowBuybackFields] = useState(false)
   const hasGarage = !!(garageNameWatch || garageSince || garageExpectedBack)
   // More opens itself only to reveal a validation error inside it.
-  const moreHasErrors = !!(errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
+  const moreHasErrors = !!(errors.name || errors.minimumAge || errors.tankCapacityLitres || errors.garageExpectedBack || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
 
   const handleBeforeUpload = () => {
     setLoading(true)
@@ -656,20 +667,6 @@ const UpdateCar = () => {
               {car && <CarMedia car={car} section="gallery" />}
 
               <FormControl fullWidth margin="dense">
-                <InputLabel className="required">{strings.NAME}</InputLabel>
-                <Input
-                  type="text"
-                  {...register('name')}
-                  required
-                  autoComplete="off"
-                  error={!!errors.name}
-                />
-                <FormHelperText error={!!errors.name}>
-                  {errors.name?.message || helpStrings.CAR_C2}
-                </FormHelperText>
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
                 <InputLabel className="required">{strings.LICENSE_PLATE}</InputLabel>
                 <Input
                   type="text"
@@ -719,6 +716,16 @@ const UpdateCar = () => {
                 />
               </FormControl>
 
+              <FormControl fullWidth margin="dense">
+                <CarTypeList
+                  label={strings.CAR_TYPE}
+                  variant="standard"
+                  required
+                  value={type}
+                  onChange={(value) => setValue('type', value)}
+                />
+              </FormControl>
+
               {!isSupplier && (
                 <FormControl fullWidth margin="dense">
                   <SupplierSelectList
@@ -730,25 +737,6 @@ const UpdateCar = () => {
                   />
                 </FormControl>
               )}
-
-              <FormControl fullWidth margin="dense">
-                <InputLabel className="required">{strings.MINIMUM_AGE}</InputLabel>
-                <Input
-                  type="text"
-                  required
-                  {...register('minimumAge')}
-                  error={!!errors.minimumAge}
-                  autoComplete="off"
-                  onChange={() => {
-                    if (errors.minimumAge) {
-                      clearErrors('minimumAge')
-                    }
-                  }}
-                />
-                {errors.minimumAge && (
-                  <FormHelperText error>{errors.minimumAge.message}</FormHelperText>
-                )}
-              </FormControl>
 
               <p className="form-help">{helpStrings.CAR_C6}</p>
             <FormControl fullWidth margin="dense">
@@ -780,6 +768,9 @@ const UpdateCar = () => {
                 />
               </FormControl>
 
+              {/* 29 Dec 2026 simplify: rare prices collapsed; daily + deposit stay visible. */}
+              <details className="car-help-details" open={otherPricesOpen || undefined}>
+                <summary>{strings.OTHER_PRICES_OPTIONAL}</summary>
               <FormControl fullWidth margin="dense">
                 <TextField
                   label={`${strings.DISCOUNTED_DAILY_PRICE} (${commonStrings.CURRENCY})`}
@@ -963,6 +954,8 @@ const UpdateCar = () => {
                 </>
               )}
 
+              </details>
+
               <FormControl fullWidth margin="dense">
                 <TextField
                   label={`${csStrings.DEPOSIT} (${commonStrings.CURRENCY})`}
@@ -979,73 +972,6 @@ const UpdateCar = () => {
                   }}
                 />
               </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <CarRangeList
-                  label={strings.CAR_RANGE}
-                  variant="standard"
-                  required
-                  value={range}
-                  onChange={(value) => setValue('range', value)}
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <MultimediaList
-                  label={strings.MULTIMEDIA}
-                  value={multimedia as bookcarsTypes.CarMultimedia[]}
-                  onChange={(value) => {
-                    if (JSON.stringify(multimedia) !== JSON.stringify(value)) {
-                      setValue('multimedia', value)
-                    }
-                  }}
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <TextField
-                  label={strings.RATING}
-                  {...register('rating')}
-                  variant="standard"
-                  autoComplete="off"
-                  slotProps={{
-                    htmlInput: {
-                      type: 'number',
-                      min: 1,
-                      max: 5,
-                      step: 0.01,
-                    }
-                  }}
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <TextField
-                  label={strings.CO2}
-                  {...register('co2')}
-                  variant="standard"
-                  autoComplete="off"
-                  error={!!errors.co2}
-                  helperText={errors.co2?.message}
-                  onChange={() => {
-                    if (errors.co2) {
-                      clearErrors('co2')
-                    }
-                  }}
-                />
-              </FormControl>
-
-                <FormControl fullWidth margin="dense">
-                  <TextField
-                    label={strings.TANK_CAPACITY}
-                    {...register('tankCapacityLitres')}
-                    variant="standard"
-                    autoComplete="off"
-                    error={!!errors.tankCapacityLitres}
-                    helperText={errors.tankCapacityLitres?.message || helpStrings.CAR_C13}
-                    slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.1 } }}
-                  />
-                </FormControl>
 
             {/* 27 Dec 2026 dedup: papers & expenses live in ONE
                 place — Expenses > Cars tab. One link, no sections. */}
@@ -1070,6 +996,103 @@ const UpdateCar = () => {
                 they are rental terms, not an expense. */}
             <details className="car-help-details" open={moreHasErrors || undefined}>
               <summary>{strings.CAR_MORE_OPTIONAL}</summary>
+              <FormControl fullWidth margin="dense">
+                <InputLabel className="required">{strings.NAME}</InputLabel>
+                <Input
+                  type="text"
+                  {...register('name')}
+                  required
+                  autoComplete="off"
+                  error={!!errors.name}
+                />
+                <FormHelperText error={!!errors.name}>
+                  {errors.name?.message || helpStrings.CAR_C2}
+                </FormHelperText>
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <InputLabel className="required">{strings.MINIMUM_AGE}</InputLabel>
+                <Input
+                  type="text"
+                  required
+                  {...register('minimumAge')}
+                  error={!!errors.minimumAge}
+                  autoComplete="off"
+                  onChange={() => {
+                    if (errors.minimumAge) {
+                      clearErrors('minimumAge')
+                    }
+                  }}
+                />
+                {errors.minimumAge && (
+                  <FormHelperText error>{errors.minimumAge.message}</FormHelperText>
+                )}
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <CarRangeList
+                  label={strings.CAR_RANGE}
+                  variant="standard"
+                  required
+                  value={range}
+                  onChange={(value) => setValue('range', value)}
+                />
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <MultimediaList
+                  label={strings.MULTIMEDIA}
+                  value={multimedia as bookcarsTypes.CarMultimedia[]}
+                  onChange={(value) => {
+                    if (JSON.stringify(multimedia) !== JSON.stringify(value)) {
+                      setValue('multimedia', value)
+                    }
+                  }}
+                />
+              </FormControl>
+
+                <FormControl fullWidth margin="dense">
+                  <TextField
+                    label={strings.TANK_CAPACITY}
+                    {...register('tankCapacityLitres')}
+                    variant="standard"
+                    autoComplete="off"
+                    error={!!errors.tankCapacityLitres}
+                    helperText={errors.tankCapacityLitres?.message || helpStrings.CAR_C13}
+                    slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.1 } }}
+                  />
+                </FormControl>
+
+            {/* Exact-copy short form (29 Dec 2026): listed-or-not and
+                fleet status live in More, same as CreateCar. */}
+            <FormControl fullWidth margin="dense" className="checkbox-fc">
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={available}
+                      onChange={(e) => setValue('available', e.target.checked)}
+                      color="primary"
+                    />
+                  }
+                  label={<>{strings.AVAILABLE}<HelpIcon text={helpStrings.CAR_C26} /></>}
+                  className="checkbox-fcl"
+                />
+              </FormControl>
+
+              {/* Fleet statuses (scorecard #15): operator-set state of the car. */}
+              <FormControl fullWidth margin="dense">
+                <InputLabel>{csStrings.FLEET_STATUS}</InputLabel>
+                <Select
+                  value={operationalStatus}
+                  label={csStrings.FLEET_STATUS}
+                  onChange={(e) => setValue('operationalStatus', e.target.value as bookcarsTypes.CarOperationalStatus)}
+                >
+                  <MenuItem value={bookcarsTypes.CarOperationalStatus.InService}>{csStrings.FLEET_STATUS_IN_SERVICE}</MenuItem>
+                  <MenuItem value={bookcarsTypes.CarOperationalStatus.Maintenance}>{csStrings.FLEET_STATUS_MAINTENANCE}</MenuItem>
+                  <MenuItem value={bookcarsTypes.CarOperationalStatus.Stopped}>{csStrings.FLEET_STATUS_STOPPED}</MenuItem>
+                </Select>
+              </FormControl>
+
 
             {/* Owner controls (19 Dec 2026): per-car insurance type +
                 franchise + rachat price, editable by Owner/Manager.
@@ -1146,8 +1169,6 @@ const UpdateCar = () => {
             <DepositFranchiseGuide />
 
 
-            </details>
-
             {/* Scorecard #17: garage block — informational only; it never
                 changes booking behaviour (that rides on the fleet status). */}
             <div className="info">
@@ -1199,33 +1220,6 @@ const UpdateCar = () => {
                 form: maintenance schedules are the source of truth.
                 Stored car.service data is left untouched (the payload
                 omits `service`, which the backend reads as no-change). */}
-            <FormControl fullWidth margin="dense" className="checkbox-fc">
-                <FormControlLabel
-                  control={
-                    <Switch
-                      checked={available}
-                      onChange={(e) => setValue('available', e.target.checked)}
-                      color="primary"
-                    />
-                  }
-                  label={<>{strings.AVAILABLE}<HelpIcon text={helpStrings.CAR_C26} /></>}
-                  className="checkbox-fcl"
-                />
-              </FormControl>
-
-              {/* Fleet statuses (scorecard #15): operator-set state of the car. */}
-              <FormControl fullWidth margin="dense">
-                <InputLabel>{csStrings.FLEET_STATUS}</InputLabel>
-                <Select
-                  value={operationalStatus}
-                  label={csStrings.FLEET_STATUS}
-                  onChange={(e) => setValue('operationalStatus', e.target.value as bookcarsTypes.CarOperationalStatus)}
-                >
-                  <MenuItem value={bookcarsTypes.CarOperationalStatus.InService}>{csStrings.FLEET_STATUS_IN_SERVICE}</MenuItem>
-                  <MenuItem value={bookcarsTypes.CarOperationalStatus.Maintenance}>{csStrings.FLEET_STATUS_MAINTENANCE}</MenuItem>
-                  <MenuItem value={bookcarsTypes.CarOperationalStatus.Stopped}>{csStrings.FLEET_STATUS_STOPPED}</MenuItem>
-                </Select>
-              </FormControl>
 
               <FormControl fullWidth margin="dense" className="checkbox-fc">
                 <FormControlLabel
@@ -1273,16 +1267,6 @@ const UpdateCar = () => {
               )}
 
               <FormControl fullWidth margin="dense">
-                <CarTypeList
-                  label={strings.CAR_TYPE}
-                  variant="standard"
-                  required
-                  value={type}
-                  onChange={(value) => setValue('type', value)}
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
                 <GearboxList
                   label={strings.GEARBOX}
                   variant="standard"
@@ -1323,6 +1307,8 @@ const UpdateCar = () => {
                   onChange={(value) => setValue('fuelPolicy', value)}
                 />
               </FormControl>
+
+              </details>
 
               <details>
                 <summary>{helpStrings.ADVANCED_SECTION}</summary>
@@ -1482,7 +1468,7 @@ const UpdateCar = () => {
                 <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={loading || isSubmitting || franchiseReducedInvalid}>
                   {commonStrings.SAVE}
                 </Button>
-                <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/cars')}>
+                <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={() => navigate('/cars')}>
                   {commonStrings.CANCEL}
                 </Button>
               </div>

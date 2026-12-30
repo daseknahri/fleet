@@ -1420,6 +1420,7 @@ export interface ContractInspection extends Document {
   fuelLevel?: number
   condition?: string
   damageNote?: string
+  damageZones?: bookcarsTypes.DamageZone[]
   photoFiles?: string[]
   checklist?: bookcarsTypes.InspectionChecklist
   photos?: bookcarsTypes.InspectionPhoto[]
@@ -2015,6 +2016,7 @@ export interface Invoice extends Document {
   // from the supplier's configured VAT rate. The HT-vs-TTC basis is
   // still an open ADR-001 decision; the flag only records provenance.
   taxOverride?: boolean
+  taxIncluded?: boolean
   total: number
   lines?: Array<{ kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned', label: string, amount: number, chargeId?: string, chargeType?: string }>
   rentalPeriod?: { from?: Date, to?: Date }
@@ -2065,6 +2067,7 @@ export interface Quote extends Document {
   subtotal: number
   taxAmount: number
   taxRate?: number | null
+  taxIncluded?: boolean
   total: number
   booking?: Types.ObjectId
   client?: Types.ObjectId
@@ -2175,6 +2178,10 @@ export interface CashMovement extends Document {
   // F7 / W3 M-2 — the expense payment this movement was created from
   // (cash expense payments only; same confirmed-Out pattern as C-7).
   expensePayment?: Types.ObjectId
+  // REA Car-Pro #12 - manual other-income classification (manual In only).
+  incomeCategory?: bookcarsTypes.OtherIncomeCategory
+  car?: Types.ObjectId
+  method?: bookcarsTypes.RentalPaymentMethod
   reference?: string
   note?: string
   actor?: Types.ObjectId
@@ -2270,6 +2277,9 @@ export interface RecurringObligation extends Document {
   paperExpiryDate?: Date
   document?: string
   paymentsCount?: number
+  // 29 Dec 2026 (loan/import lane): reviewed bank amortisation
+  // table — only source of the capital/interest split.
+  loanSchedule?: bookcarsTypes.LoanScheduleRow[]
 }
 
 /** F7 / W3 M-2 — one append-only payment record against an expense. */
@@ -2501,6 +2511,8 @@ export interface Car extends Omit<Document, 'model'> {
   image: string | null
   // F5b (W2-14): additional gallery photos beyond the cover `image`.
   images?: string[]
+  // 29 Dec 2026: labelled photo slots (metadata over `images[]`).
+  imageSlots?: bookcarsTypes.CarImageSlots
   // F5b (W2-14): privately stored car documents.
   documents?: bookcarsTypes.CarDocument[]
   seats: number

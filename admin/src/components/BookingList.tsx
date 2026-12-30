@@ -27,7 +27,7 @@ import {
   TextField,
 } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
-import { Edit as EditIcon, Delete as DeleteIcon, Check as CheckIcon, WarningAmberRounded as WarningIcon } from '@mui/icons-material'
+import { Edit as EditIcon, Delete as DeleteIcon, WarningAmberRounded as WarningIcon } from '@mui/icons-material'
 import { format } from 'date-fns'
 import { ar as dfnsAR, fr as dfnsFR, enUS as dfnsENUS, es as dfnsES } from 'date-fns/locale'
 import * as bookcarsTypes from ':bookcars-types'
@@ -812,50 +812,21 @@ const BookingList = ({
                     {booking.onlineSignature?.signedAt && <span>{`${strings.SIGNED_ONLINE}: ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</span>}
                     {cashDue && <span className="rent-due-label">{commonStrings.BOOKING_CASH_TO_COLLECT.replace('{amount}', bookcarsHelper.formatPrice(Number(booking.cashToCollect || 0), commonStrings.CURRENCY, _language))}</span>}
                   </div>
+                  {/* Exact-shape lane A: options are one plain
+                      line on the card, not six rows; the detail
+                      carries each option's terms. */}
                   {(booking.cancellation || booking.amendments || booking.collisionDamageWaiver || booking.theftProtection || booking.fullInsurance || booking.additionalDriver) && (
-                    <div className="extras">
-                      {booking.cancellation && (
-                        <div className="extra">
-                          <CheckIcon className="extra-icon" />
-                          <span className="extra-title">{csStrings.CANCELLATION}</span>
-                          <span className="extra-text">{helper.getCancellationOption((booking.car as bookcarsTypes.Car).cancellation, _language, true)}</span>
-                        </div>
-                      )}
-                      {booking.amendments && (
-                        <div className="extra">
-                          <CheckIcon className="extra-icon" />
-                          <span className="extra-title">{csStrings.AMENDMENTS}</span>
-                          <span className="extra-text">{helper.getAmendmentsOption((booking.car as bookcarsTypes.Car).amendments, _language, true)}</span>
-                        </div>
-                      )}
-                      {booking.collisionDamageWaiver && (
-                        <div className="extra">
-                          <CheckIcon className="extra-icon" />
-                          <span className="extra-title">{csStrings.COLLISION_DAMAGE_WAIVER}</span>
-                          <span className="extra-text">{helper.getCollisionDamageWaiverOption((booking.car as bookcarsTypes.Car).collisionDamageWaiver, days, _language, true)}</span>
-                        </div>
-                      )}
-                      {booking.theftProtection && (
-                        <div className="extra">
-                          <CheckIcon className="extra-icon" />
-                          <span className="extra-title">{csStrings.THEFT_PROTECTION}</span>
-                          <span className="extra-text">{helper.getTheftProtectionOption((booking.car as bookcarsTypes.Car).theftProtection, days, _language, true)}</span>
-                        </div>
-                      )}
-                      {booking.fullInsurance && (
-                        <div className="extra">
-                          <CheckIcon className="extra-icon" />
-                          <span className="extra-title">{csStrings.FULL_INSURANCE}</span>
-                          <span className="extra-text">{helper.getFullInsuranceOption((booking.car as bookcarsTypes.Car).fullInsurance, days, _language, true)}</span>
-                        </div>
-                      )}
-                      {booking.additionalDriver && (
-                        <div className="extra">
-                          <CheckIcon className="extra-icon" />
-                          <span className="extra-title">{csStrings.ADDITIONAL_DRIVER}</span>
-                          <span className="extra-text">{helper.getAdditionalDriverOption((booking.car as bookcarsTypes.Car).additionalDriver, days, _language, true)}</span>
-                        </div>
-                      )}
+                    <div className="booking-card__meta">
+                      <span>
+                        {[
+                          booking.cancellation ? csStrings.CANCELLATION : '',
+                          booking.amendments ? csStrings.AMENDMENTS : '',
+                          booking.theftProtection ? csStrings.THEFT_PROTECTION : '',
+                          booking.collisionDamageWaiver ? csStrings.COLLISION_DAMAGE_WAIVER : '',
+                          booking.fullInsurance ? csStrings.FULL_INSURANCE : '',
+                          booking.additionalDriver ? csStrings.ADDITIONAL_DRIVER : '',
+                        ].filter(Boolean).join(' · ')}
+                      </span>
                     </div>
                   )}
                   <div className="booking-card__foot">

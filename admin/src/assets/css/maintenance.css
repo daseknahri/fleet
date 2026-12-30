@@ -275,3 +275,14 @@
   .agency-maintenance__group { padding-inline: 14px; }
   .agency-maintenance__due-banner .MuiButton-root { flex: 1 1 100%; }
 }
+
+/* 29 Dec 2026 Car-Pro shape: what/every chips + More toggle.
+   One plain modal, 44px tap targets, chips wrap at 390px. */
+.agency-maintenance__what-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.agency-maintenance__what-chip.MuiButton-root { min-height: 44px; border-radius: 999px; text-transform: none; font-weight: 700; white-space: normal; line-height: 1.25; }
+.agency-maintenance__what-chip .MuiButton-startIcon { margin-inline-end: 6px; margin-inline-start: -2px; }
+.agency-maintenance__more-toggle.MuiButton-root { align-self: flex-start; min-height: 44px; text-transform: none; font-weight: 700; }
+.agency-maintenance__field-error { margin: 8px 0 0; color: #b3261e; font-size: .85rem; }
+.agency-maintenance__form > * { min-width: 0; }
+.agency-maintenance__what-chip.MuiButton-root,
+.agency-maintenance__kind-chip.MuiButton-root { min-width: 0; overflow-wrap: anywhere; }

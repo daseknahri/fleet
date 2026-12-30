@@ -10,6 +10,10 @@ const routes = {
   recordPayment: '/api/recurring-obligations/record-payment',
   cashflow: '/api/recurring-obligations/cashflow',
   loanImportPreview: '/api/recurring-obligations/loan-import/preview',
+  // 29 Dec 2026 (loan/import lane): plain loan detail read +
+  // reviewed import confirm (preview still writes nothing).
+  loanDetail: '/api/recurring-obligations/loan-detail',
+  loanImportConfirm: '/api/recurring-obligations/loan-import/confirm',
 }
 
 export default routes

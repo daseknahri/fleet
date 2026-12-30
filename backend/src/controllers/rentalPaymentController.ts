@@ -150,6 +150,13 @@ export const list = async (req: Request, res: Response) => {
       filter.purpose = req.query.purpose
     }
     // OpFix26 A: default row universe = totals universe (live only).
+    if (typeof req.query.method === 'string' && req.query.method) {
+      if (!Object.values(bookcarsTypes.RentalPaymentMethod).includes(req.query.method as bookcarsTypes.RentalPaymentMethod)) {
+        res.status(400).send('Invalid method filter')
+        return
+      }
+      filter.method = req.query.method
+    }
     const trashedMode = parseTrashedPaymentsFilter(req.query.trashed)
     if (!trashedMode) {
       res.status(400).send('Invalid trashed filter')

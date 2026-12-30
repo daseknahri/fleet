@@ -48,6 +48,17 @@ const schema = new Schema<env.RecurringObligation>(
     paperExpiryDate: { type: Date },
     document: { type: String, trim: true, maxlength: 255 },
     paymentsCount: { type: Number, min: 1, max: 600 },
+    // 29 Dec 2026 (loan/import lane): the bank amortisation table
+    // exactly as reviewed at import. Capital/interest split reads
+    // only from here; absent = no split shown, never invented.
+    loanSchedule: [{
+      _id: false,
+      dueDate: { type: String, required: true, maxlength: 10 },
+      instalment: { type: Number, required: true, min: 0.01 },
+      principal: { type: Number, min: 0 },
+      interest: { type: Number, min: 0 },
+      balanceAfter: { type: Number },
+    }],
   },
   { timestamps: true, strict: true, collection: 'RecurringObligation' },
 )

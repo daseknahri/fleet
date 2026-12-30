@@ -1,4 +1,5 @@
 import express from 'express'
+import multer from 'multer'
 import routeNames from '../config/recurringObligationRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
@@ -33,7 +34,13 @@ routes.delete(routeNames.delete, authJwt.verifyToken, agencyAuth.requireAgencyPe
 
 // Loan-import preview: parse-only, writes nothing; gated like a
 // credit payment (ManageExpenses + ReadReports) so Mechanic and
-// Counter never see lender schedules.
-routes.post(routeNames.loanImportPreview, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports), recurringObligationController.loanImportPreview)
+// Counter never see lender schedules. Accepts the bank PDF itself
+// (multipart 'file', memory only, 10 MB) or pasted table text.
+routes.post(routeNames.loanImportPreview, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports), multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file'), recurringObligationController.loanImportPreview)
+// Loan detail: credit terms are Owner/Manager only — the handler
+// re-checks canSeeCarCredit, ReadReports alone never opens it.
+routes.get(routeNames.loanDetail, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports, { allowPlatformAdminAll: true }), recurringObligationController.loanDetail)
+// Import confirm: saves ONLY the rows the owner reviewed/edited.
+routes.post(routeNames.loanImportConfirm, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports), recurringObligationController.loanImportConfirm)
 
 export default routes

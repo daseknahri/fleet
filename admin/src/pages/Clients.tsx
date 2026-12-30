@@ -11,6 +11,7 @@ import {
   Checkbox,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
@@ -20,7 +21,6 @@ import { strings } from '@/lang/clients'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
-import { strings as trashStrings } from '@/lang/trash'
 import Search from '@/components/Search'
 import UserList from '@/components/UserList'
 
@@ -44,6 +44,11 @@ const Clients = () => {
     ...(searchParams.get('missingDocs') === '1' ? { missingDocs: true } : {}),
   }))
   const hasActiveFilters = !!(filters.clientStatus || filters.clientType || filters.missingDocs || filters.hasContracts || filters.attention)
+  // App-shape list pattern (same as Cars/Bookings): search + Filters
+  // toggle + one Add. The filter row starts folded, except when a
+  // dashboard deep-link arrived with a filter already on - then it
+  // opens so the operator sees why the list is narrowed.
+  const [filtersOpen, setFiltersOpen] = useState(hasActiveFilters)
 
   return (
     <Layout strict onLoad={setUser}>
@@ -55,6 +60,9 @@ const Clients = () => {
               <Typography component="h1" className="agency-clients__title">{strings.TITLE}<HelpIcon text={helpStrings.USER_U17} /></Typography>
               <Typography className="agency-clients__subtitle">{strings.SUBTITLE}</Typography>
             </div>
+            <Button variant="outlined" startIcon={<TuneRoundedIcon />} className="agency-clients__filters-toggle" aria-expanded={filtersOpen} aria-controls="clients-filters-panel" onClick={() => setFiltersOpen((v) => !v)}>
+              {strings.FILTERS}
+            </Button>
             {canManageClients && (
               <Button
                 variant="contained"
@@ -65,16 +73,12 @@ const Clients = () => {
                 {strings.ADD_CLIENT}
               </Button>
             )}
-            {canManageClients && (
-              <Button variant="text" size="small" onClick={() => navigate('/trash')}>
-                {trashStrings.VIEW_TRASH}
-              </Button>
-            )}
           </div>
 
           <div className="agency-clients__toolbar">
             <Search onSubmit={setKeyword} className="agency-clients__search" />
-            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 12, minWidth: 0 }}>
+            {filtersOpen && (
+            <div id="clients-filters-panel" style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 12, minWidth: 0 }}>
               <FormControl variant="outlined" size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
                 <InputLabel id="clients-filter-status-label">{strings.FILTER_STATUS}</InputLabel>
                 <Select
@@ -138,6 +142,7 @@ const Clients = () => {
                 </Button>
               )}
             </div>
+            )}
           </div>
 
           <section className="agency-clients__table" aria-label={strings.TITLE}>

@@ -208,3 +208,25 @@
 @media only screen and (width <= 480px) {
   .setup-next-link, .setup-retry { flex: 1 1 100%; width: 100%; }
 }
+
+/* Lane B 29 Dec 2026: essential group first, deferred groups
+   collapsed, compact non-next steps. */
+.setup-group { margin-bottom: 16px; }
+.setup-group-title {
+  font-size: 18px;
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.setup-group-details > summary.setup-group-title {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  padding: 8px 4px;
+}
+.setup-group-details > summary:focus-visible {
+  outline: 3px solid #0b6b4f;
+  outline-offset: 2px;
+}
+.setup-step.is-compact { padding: 10px 16px; }
+.setup-step.is-compact .setup-missing { margin-top: 4px; }

@@ -16,14 +16,11 @@ import {
 } from '@mui/material'
 import {
   LocalGasStation as CarTypeIcon,
-  AccountTree as GearboxIcon,
   Person as SeatsIcon,
-  AcUnit as AirconIcon,
   DirectionsCar as MileageIcon,
   Check as CheckIcon,
   Clear as UncheckIcon,
   Visibility as ViewIcon,
-  Edit as EditIcon,
   Delete as DeleteIcon,
   Info as InfoIcon,
 } from '@mui/icons-material'
@@ -41,13 +38,9 @@ import { fleetStatusClass, fleetStatusLabel, fleetStatusOfCar } from '@/utils/fl
 import * as CarService from '@/services/CarService'
 import Pager from '@/components/Pager'
 import Progress from '@/components/Progress'
-import SupplierBadge from '@/components/SupplierBadge'
+import { CAR_PHOTO_SLOTS, carPhotoSlotLabel } from '@/components/CarPhotoSlots'
 
 import DoorsIcon from '@/assets/img/car-door.png'
-import RatingIcon from '@/assets/img/rating-icon.png'
-import CO2MinIcon from '@/assets/img/co2-min-icon.png'
-import CO2MiddleIcon from '@/assets/img/co2-middle-icon.png'
-import CO2MaxIcon from '@/assets/img/co2-max-icon.png'
 
 import '@/assets/css/car-list.css'
 
@@ -438,6 +431,11 @@ const CarList = ({
               <Card variant="outlined" className="empty-list">
                 <CardContent>
                   <Typography color="textSecondary">{strings.EMPTY_LIST}</Typography>
+                  {canManageFleet && !booking && (
+                    <Button variant="contained" className="empty-list-cta" onClick={() => navigate('/create-car')}>
+                      {strings.NEW_CAR}
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             )
@@ -447,282 +445,151 @@ const CarList = ({
               // the row (server value wins; the fallback never claims
               // `rented` from the client).
               const fleetStatus = fleetStatusOfCar(car)
+              // Exact-copy card grammar (29 Dec 2026): title + one status
+              // chip, plate, label/value pairs, the 4 labelled angle
+              // photos when they exist, big daily price, ONE contained
+              // primary (Edit) + view/trash icons. Marketplace rows
+              // (rating, trips, CO2, supplier badge, extras price list)
+              // are gone from the operator list; the extras list only
+              // survives inside a booking, where those prices decide.
+              const angleSlots = CAR_PHOTO_SLOTS.filter((slot) => car.imageSlots?.[slot])
               return (
-                <article key={car._id}>
+                <article key={car._id} className="car-card">
                   <div className="car">
                     <img src={carImageUrls(env.CDN_CARS, car.image)?.src} srcSet={carImageUrls(env.CDN_CARS, car.image)?.srcSet} sizes="(max-width: 960px) 100vw, 640px" alt={car.name?.trim() ? car.name : strings.UNNAMED_CAR} className="car-img" />
-                    <div className="car-footer">
-                      <div className="car-footer-row1">
-                        <div className="rating">
-                          {typeof car.rating === 'number' && Number.isFinite(car.rating) && car.rating >= 1 && (
-                            <>
-                              <span className="value">{car.rating.toFixed(2)}</span>
-                              <img alt="Rating" src={RatingIcon} />
-                            </>
-                          )}
-                          {car.trips >= 10 && <span className="trips">{`(${car.trips} ${strings.TRIPS})`}</span>}
-                        </div>
-                        {car.co2 && (
-                          <div className="co2">
-                            <img
-                              alt={strings.CO2}
-                              src={
-                                car.co2 <= 90
-                                  ? CO2MinIcon
-                                  : car.co2 <= 110
-                                    ? CO2MiddleIcon
-                                    : CO2MaxIcon
-                              }
-                            />
-                            <span>{strings.CO2}</span>
-                          </div>
-                        )}
+                    {angleSlots.length > 0 && (
+                      <div className="car-angles">
+                        {angleSlots.map((slot) => (
+                          <figure key={slot} className="car-angle">
+                            <img src={bookcarsHelper.joinURL(env.CDN_CARS, car.imageSlots?.[slot] as string) || undefined} alt={carPhotoSlotLabel(slot)} />
+                            <figcaption>{carPhotoSlotLabel(slot)}</figcaption>
+                          </figure>
+                        ))}
                       </div>
-                      {!hideSupplier && (car.supplierMissing ? (
-                        // Opfix27 C: orphan live car - label it, never
-                        // link to an agency that no longer exists.
-                        <div className="supplier-badge">
-                          <span className="supplier-badge-info">{strings.SUPPLIER_MISSING}</span>
-                        </div>
-                      ) : (
-                        <SupplierBadge supplier={car.supplier} />
-                      ))}
-                    </div>
+                    )}
                   </div>
                   <div className="car-info">
                     <div className="car-info-header">
                       <div className="name"><h2>{car.name?.trim() ? car.name : strings.UNNAMED_CAR}</h2></div>
-                      {!hidePrice && <div className="price">{`${bookcarsHelper.formatPrice(car.dailyPrice, commonStrings.CURRENCY, language as string)}${commonStrings.DAILY}`}</div>}
+                      {edit && fleetStatus && (
+                        <span className={`car-status-chip ${fleetStatusClass(fleetStatus)}`}>{fleetStatusLabel(fleetStatus)}</span>
+                      )}
+                      {edit && !fleetStatus && (
+                        <span className={`car-status-chip ${car.available ? 'car-available' : 'car-unavailable'}`}>
+                          {car.available ? strings.AVAILABLE : strings.UNAVAILABLE}
+                        </span>
+                      )}
                     </div>
                     {car.licensePlate && <div className="license-plate">{car.licensePlate}</div>}
-                    <ul className="car-info-list">
+                    <dl className="car-pairs">
                       {car.type !== bookcarsTypes.CarType.Unknown && (
-                        <li className="car-type">
-                          <Tooltip title={helper.getCarTypeTooltip(car.type)} placement="top">
-                            <div className="car-info-list-item">
-                              <CarTypeIcon />
-                              <span className="car-info-list-text">{helper.getCarTypeShort(car.type)}</span>
-                            </div>
-                          </Tooltip>
-                        </li>
+                        <div className="car-pair">
+                          <dt>{strings.ENGINE}</dt>
+                          <dd>{helper.getCarTypeShort(car.type)}</dd>
+                        </div>
                       )}
-                      <li className="gearbox">
-                        <Tooltip title={helper.getGearboxTooltip(car.gearbox)} placement="top">
-                          <div className="car-info-list-item">
-                            <GearboxIcon />
-                            <span className="car-info-list-text">{helper.getGearboxTypeShort(car.gearbox)}</span>
-                          </div>
-                        </Tooltip>
-                      </li>
+                      <div className="car-pair">
+                        <dt>{strings.GEARBOX}</dt>
+                        <dd>{helper.getGearboxTypeShort(car.gearbox)}</dd>
+                      </div>
                       {car.seats > 0 && (
-                        <li className="seats">
-                          <Tooltip title={helper.getSeatsTooltip(car.seats)} placement="top">
-                            <div className="car-info-list-item">
-                              <SeatsIcon />
-                              <span className="car-info-list-text">{car.seats}</span>
-                            </div>
-                          </Tooltip>
-                        </li>
+                        <div className="car-pair">
+                          <dt><SeatsIcon fontSize="small" /></dt>
+                          <dd>{car.seats}</dd>
+                        </div>
                       )}
                       {car.doors > 0 && (
-                        <li className="doors">
-                          <Tooltip title={helper.getDoorsTooltip(car.doors)} placement="top">
-                            <div className="car-info-list-item">
-                              <img src={DoorsIcon} alt="" className="car-doors" />
-                              <span className="car-info-list-text">{car.doors}</span>
-                            </div>
-                          </Tooltip>
-                        </li>
+                        <div className="car-pair">
+                          <dt><img src={DoorsIcon} alt="" className="car-doors" /></dt>
+                          <dd>{car.doors}</dd>
+                        </div>
                       )}
-                      {car.aircon && (
-                        <li className="aircon">
-                          <Tooltip title={strings.AIRCON_TOOLTIP} placement="top">
-                            <div className="car-info-list-item" role="img">
-                              <AirconIcon />
-                            </div>
-                          </Tooltip>
-                        </li>
+                      <div className="car-pair">
+                        <dt>{strings.DEPOSIT}</dt>
+                        <dd>{bookcarsHelper.formatPrice(car.deposit, commonStrings.CURRENCY, language as string)}</dd>
+                      </div>
+                      {!hideSupplier && car.supplier?.fullName && (
+                        <div className="car-pair">
+                          <dt>{strings.AGENCY}</dt>
+                          <dd>{car.supplierMissing ? strings.SUPPLIER_MISSING : car.supplier.fullName}</dd>
+                        </div>
                       )}
-                    </ul>
-                    <ul className="extras-list">
-                      {car.mileage !== 0 && (
-                        <li className="mileage">
-                          <Tooltip title={helper.getMileageTooltip(car.mileage, language as string)} placement="left">
+                    </dl>
+                    {edit && car.garage && (
+                      <p className="car-warning">
+                        {car.garage.garageName ? `${strings.GARAGE_AT_GARAGE} — ${car.garage.garageName}` : strings.GARAGE_AT_GARAGE}{' — '}{helpStrings.GARAGE_CAR_WARNING}
+                      </p>
+                    )}
+                    {edit && car.blockOnPay === false && (
+                      <p className="car-warning">{strings.BLOCK_ON_PAY_OFF}</p>
+                    )}
+                    {booking && (
+                      <ul className="extras-list">
+                        {car.mileage !== 0 && (
+                          <li className="mileage">
                             <div className="car-info-list-item">
                               <MileageIcon />
                               <span className="car-info-list-text">{`${strings.MILEAGE}${fr ? ' : ' : ': '}${helper.getMileage(car.mileage, language as string)}`}</span>
                             </div>
-                          </Tooltip>
-                        </li>
-                      )}
-                      <li className="fuel-policy">
-                        <Tooltip title={helper.getFuelPolicyTooltip(car.fuelPolicy)} placement="left">
+                          </li>
+                        )}
+                        <li className="fuel-policy">
                           <div className="car-info-list-item">
                             <CarTypeIcon />
                             <span className="car-info-list-text">{`${strings.FUEL_POLICY}${fr ? ' : ' : ': '}${helper.getFuelPolicy(car.fuelPolicy)}`}</span>
                           </div>
-                        </Tooltip>
-                      </li>
-                      {edit && (
-                        <>
-                          <li className={car.available ? 'car-available' : 'car-unavailable'}>
-                            <Tooltip title={car.available ? strings.CAR_AVAILABLE_TOOLTIP : strings.CAR_UNAVAILABLE_TOOLTIP}>
-                              <div className="car-info-list-item">
-                                {car.available ? <CheckIcon /> : <UncheckIcon />}
-                                {car.available ? <span className="car-info-list-text">{strings.CAR_AVAILABLE}</span> : <span className="car-info-list-text">{strings.CAR_UNAVAILABLE}</span>}
-                              </div>
-                            </Tooltip>
-                          </li>
-                          {/* Fleet statuses (scorecard #15): status badge
-                              of the row (no badge when the car belongs to
-                              none of the four counted statuses). */}
-                          {fleetStatus && (
-                            <li className={fleetStatusClass(fleetStatus)}>
-                              <div className="car-info-list-item">
-                                <InfoIcon />
-                                <span className="car-info-list-text">{fleetStatusLabel(fleetStatus)}</span>
-                              </div>
-                            </li>
-                          )}
-                          {/* Scorecard #17: at-garage badge — shown whenever
-                              the car carries a garage block (any field set);
-                              the garage name is shown when present.
-                              Informational only. */}
-                          {car.garage && (
-                            <li className="car-maintenance">
-                              <div className="car-info-list-item">
-                                <InfoIcon />
-                                <span className="car-info-list-text">{car.garage.garageName ? `${strings.GARAGE_AT_GARAGE} — ${car.garage.garageName}` : strings.GARAGE_AT_GARAGE}{' — '}{helpStrings.GARAGE_CAR_WARNING}</span>
-                              </div>
-                            </li>
-                          )}
-                          {/* Oil/filter km display removed 25 Dec 2026:
-                              maintenance schedules own due state. */}
-                          {car.blockOnPay === false && (
-                            <li className="car-maintenance">
-                              <div className="car-info-list-item">
-                                <InfoIcon />
-                                <span className="car-info-list-text">{strings.BLOCK_ON_PAY_OFF}</span>
-                              </div>
-                            </li>
-                          )}
-                          {car.fullyBooked && (
-                            <li className="car-unavailable">
-                              <div className="car-info-list-item">
-                                <UncheckIcon />
-                                <span className="car-info-list-text">{strings.FULLY_BOOKED}</span>
-                              </div>
-                            </li>
-                          )}
-                          {car.comingSoon && (
-                            <li className="car-coming-soon">
-                              <div className="car-info-list-item">
-                                <CheckIcon />
-                                <span className="car-info-list-text">{strings.COMING_SOON}</span>
-                              </div>
-                            </li>
-                          )}
-                        </>
-                      )}
-                      {car.cancellation > -1 && (
-                        <li>
-                          <Tooltip title={booking ? '' : car.cancellation > -1 ? strings.CANCELLATION_TOOLTIP : helper.getCancellation(car.cancellation, language as string)} placement="left">
-                            <div className="car-info-list-item">
-                              {getExtraIcon('cancellation', car.cancellation)}
-                              <span className="car-info-list-text">{helper.getCancellation(car.cancellation, language as string)}</span>
-                            </div>
-                          </Tooltip>
                         </li>
-                      )}
-                      {car.amendments > -1 && (
-                        <li>
-                          <Tooltip title={booking ? '' : car.amendments > -1 ? strings.AMENDMENTS_TOOLTIP : helper.getAmendments(car.amendments, language as string)} placement="left">
-                            <div className="car-info-list-item">
-                              {getExtraIcon('amendments', car.amendments)}
-                              <span className="car-info-list-text">{helper.getAmendments(car.amendments, language as string)}</span>
-                            </div>
-                          </Tooltip>
-                        </li>
-                      )}
-                      {car.theftProtection > -1 && (
-                        <li>
-                          <Tooltip
-                            title={booking ? '' : car.theftProtection > -1 ? strings.THEFT_PROTECTION_TOOLTIP : helper.getTheftProtection(car.theftProtection, language as string)}
-                            placement="left"
-                          >
-                            <div className="car-info-list-item">
-                              {getExtraIcon('theftProtection', car.theftProtection)}
-                              <span className="car-info-list-text">{helper.getTheftProtection(car.theftProtection, language as string)}</span>
-                            </div>
-                          </Tooltip>
-                        </li>
-                      )}
-                      {car.collisionDamageWaiver > -1 && (
-                        <li>
-                          <Tooltip
-                            title={
-                              booking ? '' : car.collisionDamageWaiver > -1 ? strings.COLLISION_DAMAGE_WAIVER_TOOLTIP : helper.getCollisionDamageWaiver(car.collisionDamageWaiver, language as string)
-                            }
-                            placement="left"
-                          >
-                            <div className="car-info-list-item">
-                              {getExtraIcon('collisionDamageWaiver', car.collisionDamageWaiver)}
-                              <span className="car-info-list-text">{helper.getCollisionDamageWaiver(car.collisionDamageWaiver, language as string)}</span>
-                            </div>
-                          </Tooltip>
-                        </li>
-                      )}
-                      {car.fullInsurance > -1 && (
-                        <li>
-                          <Tooltip title={booking ? '' : car.fullInsurance > -1 ? strings.FULL_INSURANCE_TOOLTIP : helper.getFullInsurance(car.fullInsurance, language as string)} placement="left">
-                            <div className="car-info-list-item">
-                              {getExtraIcon('fullInsurance', car.fullInsurance)}
-                              <span className="car-info-list-text">{helper.getFullInsurance(car.fullInsurance, language as string)}</span>
-                            </div>
-                          </Tooltip>
-                        </li>
-                      )}
-                      {car.additionalDriver > -1 && (
-                        <li>
-                          <Tooltip title={booking ? '' : helper.getAdditionalDriver(car.additionalDriver, language as string)} placement="left">
-                            <div className="car-info-list-item">
-                              {getExtraIcon('additionalDriver', car.additionalDriver)}
-                              <span className="car-info-list-text">{helper.getAdditionalDriver(car.additionalDriver, language as string)}</span>
-                            </div>
-                          </Tooltip>
-                        </li>
-                      )}
-                      <li>
-                        <div className="car-info-list-item">
-                          <InfoIcon className="extra-info" />
-                          <span className="car-info-list-text">{`${strings.DEPOSIT}: ${bookcarsHelper.formatPrice(car.deposit, commonStrings.CURRENCY, language as string)}`}</span>
-                        </div>
-                      </li>
-                    </ul>
-                    <div className="action">
-                      {edit && (
-                        <>
-                          <Tooltip title={strings.VIEW_CAR}>
-                            <IconButton aria-label={strings.VIEW_CAR} onClick={() => navigate(`/car?cr=${car._id}`)}>
-                              <ViewIcon />
-                            </IconButton>
-                          </Tooltip>
-                          {canManageFleet && (
-                            <>
-                              <Tooltip title={commonStrings.UPDATE}>
-                                <IconButton aria-label={commonStrings.UPDATE} onClick={() => navigate(`/update-car?cr=${car._id}`)}>
-                                  <EditIcon />
-                                </IconButton>
-                              </Tooltip>
-                              <Tooltip title={commonStrings.DELETE}>
-                                <IconButton aria-label={commonStrings.DELETE} data-id={car._id} data-index={index} onClick={handleDelete}>
-                                  <DeleteIcon />
-                                </IconButton>
-                              </Tooltip>
-                            </>
-                          )}
-                        </>
-                      )}
+                        {car.cancellation > -1 && (
+                          <li><div className="car-info-list-item">{getExtraIcon('cancellation', car.cancellation)}<span className="car-info-list-text">{helper.getCancellation(car.cancellation, language as string)}</span></div></li>
+                        )}
+                        {car.amendments > -1 && (
+                          <li><div className="car-info-list-item">{getExtraIcon('amendments', car.amendments)}<span className="car-info-list-text">{helper.getAmendments(car.amendments, language as string)}</span></div></li>
+                        )}
+                        {car.theftProtection > -1 && (
+                          <li><div className="car-info-list-item">{getExtraIcon('theftProtection', car.theftProtection)}<span className="car-info-list-text">{helper.getTheftProtection(car.theftProtection, language as string)}</span></div></li>
+                        )}
+                        {car.collisionDamageWaiver > -1 && (
+                          <li><div className="car-info-list-item">{getExtraIcon('collisionDamageWaiver', car.collisionDamageWaiver)}<span className="car-info-list-text">{helper.getCollisionDamageWaiver(car.collisionDamageWaiver, language as string)}</span></div></li>
+                        )}
+                        {car.fullInsurance > -1 && (
+                          <li><div className="car-info-list-item">{getExtraIcon('fullInsurance', car.fullInsurance)}<span className="car-info-list-text">{helper.getFullInsurance(car.fullInsurance, language as string)}</span></div></li>
+                        )}
+                        {car.additionalDriver > -1 && (
+                          <li><div className="car-info-list-item">{getExtraIcon('additionalDriver', car.additionalDriver)}<span className="car-info-list-text">{helper.getAdditionalDriver(car.additionalDriver, language as string)}</span></div></li>
+                        )}
+                      </ul>
+                    )}
+                    <div className="car-card-foot">
+                      {!hidePrice && <div className="price">{`${bookcarsHelper.formatPrice(car.dailyPrice, commonStrings.CURRENCY, language as string)}${commonStrings.DAILY}`}</div>}
+                      <div className="action">
+                        {edit && (
+                          <>
+                            {canManageFleet ? (
+                              <Button variant="contained" size="small" sx={{ minHeight: 44 }} onClick={() => navigate(`/update-car?cr=${car._id}`)}>
+                                {commonStrings.UPDATE}
+                              </Button>
+                            ) : (
+                              <Button variant="contained" size="small" sx={{ minHeight: 44 }} onClick={() => navigate(`/car?cr=${car._id}`)}>
+                                {strings.VIEW_CAR}
+                              </Button>
+                            )}
+                            {canManageFleet && (
+                              <>
+                                <Tooltip title={strings.VIEW_CAR}>
+                                  <IconButton aria-label={strings.VIEW_CAR} onClick={() => navigate(`/car?cr=${car._id}`)}>
+                                    <ViewIcon />
+                                  </IconButton>
+                                </Tooltip>
+                                <Tooltip title={commonStrings.DELETE}>
+                                  <IconButton aria-label={commonStrings.DELETE} data-id={car._id} data-index={index} onClick={handleDelete}>
+                                    <DeleteIcon />
+                                  </IconButton>
+                                </Tooltip>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </article>

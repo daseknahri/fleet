@@ -30,6 +30,7 @@ import { makeSchema, FormFields } from '@/models/SettingsForm'
 import { isPlausiblePhone } from '@/utils/clientWarnings'
 import SettingForm from '@/components/SettingForm'
 import SectionGuide from '@/components/SectionGuide'
+import CompactSection from '@/components/CompactSection'
 import { strings as sectionStrings } from '@/lang/section-help'
 import { strings as helpStrings } from '@/lang/help-texts'
 import { useAgencyPermissions } from '@/context/AgencyPermissionContext'
@@ -312,7 +313,7 @@ const Settings = () => {
                 <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting}>
                   {commonStrings.SAVE}
                 </Button>
-                <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" sx={{ minHeight: 44 }} onClick={() => navigate('/')}>
+                <Button variant="outlined" className="btn-secondary btn-margin-bottom" size="small" sx={{ minHeight: 44 }} onClick={() => navigate('/')}>
                   {strings.BACK_TO_DASHBOARD}
                 </Button>
               </div>
@@ -333,6 +334,9 @@ const Settings = () => {
                 label={strings.SETTINGS_EMAIL_NOTIFICATIONS}
               />
 
+              {/* App-shape grouping: master switch visible, the four
+                  category switches behind one fold. */}
+              <CompactSection id="settings-email-categories" title={strings.SETTINGS_EMAIL_CATEGORIES}>
               {emailCategoryRows.map((row) => (
                 <FormControlLabel
                   key={row.key}
@@ -345,6 +349,7 @@ const Settings = () => {
                   label={row.label}
                 />
               ))}
+              </CompactSection>
             </FormControl>
           </Paper>
 
@@ -408,7 +413,7 @@ const Settings = () => {
 
           {(admin || isSupplier) && (
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
-            <h2 className="settings-form-title">{strings.CONNECTIONS_SECTION}</h2>
+            <CompactSection id="settings-connections" title={strings.CONNECTIONS_SECTION}>
             <p>{helpStrings.DASH_CONNECTIONS_DESC}</p>
             {connections && (
               <div>
@@ -418,13 +423,14 @@ const Settings = () => {
                 <p>{`${strings.CONN_PUSH}: ${connections.push ? strings.CONN_CONFIGURED : strings.CONN_NOT_CONFIGURED}`}</p>
               </div>
             )}
+            </CompactSection>
           </Paper>
           )}
 
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
-            <h2 className="settings-form-title">{sectionStrings.GUIDE_TITLE}</h2>
-            <p>{sectionStrings.GUIDE_SUBTITLE}</p>
-            <SectionGuide />
+            <CompactSection id="settings-guide" title={sectionStrings.GUIDE_TITLE} summary={sectionStrings.GUIDE_SUBTITLE}>
+              <SectionGuide />
+            </CompactSection>
           </Paper>
         </div>
       )}

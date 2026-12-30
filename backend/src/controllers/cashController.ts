@@ -8,6 +8,7 @@ import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import RentalPayment from '../models/RentalPayment'
 import Booking from '../models/Booking'
+import Car from '../models/Car'
 import User from '../models/User'
 import * as logger from '../utils/logger'
 import { tDefault } from '../lang/i18n'
@@ -489,6 +490,40 @@ export const createMovement = async (req: Request, res: Response) => {
     const reference = String(req.body?.reference || '').trim()
     const reason = String(req.body?.reason || '').trim()
     const note = String(req.body?.note || '').trim() || reason
+    // REA Car-Pro #12 - manual other-income classification. Only a
+    // manual In may carry it: a classified Out would fake an expense
+    // category (expenses belong in Maintenance) and a classified
+    // system movement would fake linkage. Method must match the
+    // session account so the journal never claims drawer cash for
+    // bank money (or the reverse); omitted method derives from the
+    // account. Category itself stays optional at the API (legacy
+    // callers): unclassified manual ins are named in journal/report
+    // totals and never counted as revenue. The admin door requires it.
+    const incomeCategory = typeof req.body?.incomeCategory === 'string' && req.body.incomeCategory
+      ? req.body.incomeCategory as bookcarsTypes.OtherIncomeCategory
+      : undefined
+    const carId = typeof req.body?.car === 'string' && req.body.car ? req.body.car : undefined
+    const method = typeof req.body?.method === 'string' && req.body.method
+      ? req.body.method as bookcarsTypes.RentalPaymentMethod
+      : undefined
+    const isManualIn = source === bookcarsTypes.CashMovementSource.Manual
+      && direction === bookcarsTypes.CashMovementDirection.In
+    const methodMatchesAccount = !method
+      || (session.account === bookcarsTypes.CashAccountType.Cash
+        ? method === bookcarsTypes.RentalPaymentMethod.Cash
+        : method === bookcarsTypes.RentalPaymentMethod.BankTransfer
+          || method === bookcarsTypes.RentalPaymentMethod.Card
+          || method === bookcarsTypes.RentalPaymentMethod.Cheque)
+    const classificationInvalid = (!isManualIn && (incomeCategory || carId || method))
+      || (incomeCategory !== undefined && !Object.values(bookcarsTypes.OtherIncomeCategory).includes(incomeCategory))
+      || (method !== undefined && !Object.values(bookcarsTypes.RentalPaymentMethod).includes(method))
+      || !methodMatchesAccount
+      || (carId !== undefined && !mongoose.isValidObjectId(carId))
+    const storedMethod = isManualIn
+      ? method || (session.account === bookcarsTypes.CashAccountType.Cash
+        ? bookcarsTypes.RentalPaymentMethod.Cash
+        : bookcarsTypes.RentalPaymentMethod.BankTransfer)
+      : undefined
     // R15-B13 — system sources are created by the ledger/transfer
     // paths with a linked record; a manual create claiming one
     // fakes that linkage. A manual Out needs a reason (note/reason,
@@ -503,6 +538,7 @@ export const createMovement = async (req: Request, res: Response) => {
       || !Object.values(bookcarsTypes.CashMovementSource).includes(source)
       || systemSources.includes(source)
       || reference.length > 160 || note.length > 1000
+      || classificationInvalid
       || (direction === bookcarsTypes.CashMovementDirection.Out && note.length < 3)
       // F6 / W3 C-2 — a movement is dated inside the session it belongs
       // to: never before the session opened.
@@ -511,7 +547,16 @@ export const createMovement = async (req: Request, res: Response) => {
         ? 'CASH_MOVEMENT_REASON: A manual cash-out movement requires a reason (note, 3 to 1000 characters).'
         : systemSources.includes(source)
           ? 'CASH_MOVEMENT_SOURCE: System movement sources cannot be created manually.'
-          : 'Invalid cash movement'); return
+          : classificationInvalid
+            ? 'CASH_MOVEMENT_CLASSIFICATION: Category, car and method classify a manual cash-in only, and the method must match the session account (cash drawer = cash; bank session = bank transfer or card).'
+            : 'Invalid cash movement'); return
+    }
+    if (carId) {
+      const car = await Car.findOne({ _id: carId, supplier: supplierId, deletedAt: null }).select('_id').lean()
+      if (!car) {
+        res.status(400).send('CASH_MOVEMENT_CAR: The selected car does not belong to this agency.')
+        return
+      }
     }
     if (idempotencyKey) {
       const existing = await CashMovement.findOne({ idempotencyKey, supplier: supplierId, session: session._id })
@@ -520,7 +565,7 @@ export const createMovement = async (req: Request, res: Response) => {
         // a different amount, direction, source or date under the same
         // key is a conflicting write, not a replay (same rule as the
         // transfer replay check in transferWithinSession).
-        if (existing.amount !== amount || existing.direction !== direction || existing.source !== source || new Date(existing.date).getTime() !== date.getTime()) {
+        if (existing.amount !== amount || existing.direction !== direction || existing.source !== source || new Date(existing.date).getTime() !== date.getTime() || (existing.incomeCategory || undefined) !== incomeCategory || String(existing.car || '') !== String(carId || '') || (existing.method || undefined) !== storedMethod) {
           res.status(409).send('CASH_MOVEMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different cash movement.')
           return
         }
@@ -588,6 +633,9 @@ export const createMovement = async (req: Request, res: Response) => {
         amount,
         source,
         status: pendingEntry ? 'pending' : 'confirmed',
+        ...(isManualIn && incomeCategory ? { incomeCategory } : {}),
+        ...(isManualIn && carId ? { car: carId } : {}),
+        ...(storedMethod ? { method: storedMethod } : {}),
         idempotencyKey,
         reference,
         note,
@@ -638,7 +686,10 @@ export const createMovement = async (req: Request, res: Response) => {
           const reqAmount = normalizeLedgerAmount(typeof req.body?.amount === 'number' ? req.body.amount : Number.NaN, raced.currency)
           const reqDirection = req.body?.direction
           const reqSource = req.body?.source || bookcarsTypes.CashMovementSource.Manual
-          if (raced.amount !== reqAmount || raced.direction !== reqDirection || raced.source !== reqSource || new Date(raced.date).getTime() !== reqDate.getTime()) {
+          const reqCategory = typeof req.body?.incomeCategory === 'string' && req.body.incomeCategory ? req.body.incomeCategory : undefined
+          const reqCar = typeof req.body?.car === 'string' && req.body.car ? req.body.car : ''
+          const reqMethod = typeof req.body?.method === 'string' && req.body.method ? req.body.method : undefined
+          if (raced.amount !== reqAmount || raced.direction !== reqDirection || raced.source !== reqSource || new Date(raced.date).getTime() !== reqDate.getTime() || (raced.incomeCategory || undefined) !== reqCategory || String(raced.car || '') !== reqCar || (reqMethod !== undefined && (raced.method || undefined) !== reqMethod)) {
             res.status(409).send('CASH_MOVEMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different cash movement.')
             return
           }
@@ -1094,6 +1145,8 @@ type SessionMovementRow = {
   direction: bookcarsTypes.CashMovementDirection
   status?: string | null
   purpose?: bookcarsTypes.RentalPaymentPurpose | string | null
+  source?: bookcarsTypes.CashMovementSource | string | null
+  incomeCategory?: bookcarsTypes.OtherIncomeCategory | string | null
 }
 
 export interface SessionBalanceBuckets {
@@ -1105,6 +1158,10 @@ export interface SessionBalanceBuckets {
   pendingOut: number
   net: number
   expectedBalance: number
+  // REA Car-Pro #12 - confirmed manual-In sub-buckets of `income`.
+  otherIncome: number
+  floatIn: number
+  unclassifiedManualIn: number
 }
 
 export const computeSessionBalance = (
@@ -1123,6 +1180,17 @@ export const computeSessionBalance = (
   const depositRefunds = sum(confirmed.filter((movement) => movement.direction === bookcarsTypes.CashMovementDirection.Out && isDeposit(movement)))
   const pendingIn = sum(pending.filter((movement) => movement.direction === bookcarsTypes.CashMovementDirection.In))
   const pendingOut = sum(pending.filter((movement) => movement.direction === bookcarsTypes.CashMovementDirection.Out))
+  // REA Car-Pro #12 - name the manual part of income: classified
+  // other income, owner float (never revenue) and unclassified
+  // legacy ins. Sub-buckets only: `income`, `net` and
+  // `expectedBalance` keep the drawer formula above, so nothing is
+  // counted twice and close()/Z-report cannot drift.
+  const manualIn = confirmed.filter((movement) => movement.direction === bookcarsTypes.CashMovementDirection.In
+    && movement.source === bookcarsTypes.CashMovementSource.Manual)
+  const otherIncome = sum(manualIn.filter((movement) => movement.incomeCategory
+    && movement.incomeCategory !== bookcarsTypes.OtherIncomeCategory.Float))
+  const floatIn = sum(manualIn.filter((movement) => movement.incomeCategory === bookcarsTypes.OtherIncomeCategory.Float))
+  const unclassifiedManualIn = sum(manualIn.filter((movement) => !movement.incomeCategory))
   return {
     income,
     expenses,
@@ -1132,6 +1200,9 @@ export const computeSessionBalance = (
     pendingOut,
     net: normalizeLedgerAmount(income - expenses, currency),
     expectedBalance: normalizeLedgerAmount(openingBalance + income + deposits - expenses - depositRefunds, currency),
+    otherIncome,
+    floatIn,
+    unclassifiedManualIn,
   }
 }
 
@@ -1305,11 +1376,13 @@ const buildJournal = async (req: Request) => {
     // 25 Dec 2026 (fullproc C) - an expense-payment Out names what it
     // paid (type + car + plate) in the journal and CSV.
     .populate({ path: 'expensePayment', select: 'expense method', populate: { path: 'expense', select: 'type vendor car', populate: { path: 'car', select: 'name licensePlate' } } })
+    // REA Car-Pro #12 (exact side): classified other income names its car.
+    .populate({ path: 'car', select: 'name licensePlate' })
     .lean()
   const filtered = keyword
     ? movements.filter((movement) => {
       const row = journalRowOf(movement as Parameters<typeof journalRowOf>[0])
-      return `${movement.reference || ''} ${movement.note || ''} ${movement.source || ''} ${row.expenseType || ''} ${row.expenseCarName || ''} ${row.expenseCarPlate || ''} ${row.expenseVendor || ''}`.toLocaleLowerCase().includes(keyword)
+      return `${movement.reference || ''} ${movement.note || ''} ${movement.source || ''} ${movement.incomeCategory || ''} ${row.expenseType || ''} ${row.expenseCarName || ''} ${row.expenseCarPlate || ''} ${row.expenseVendor || ''} ${row.carName || ''} ${row.carPlate || ''}`.toLocaleLowerCase().includes(keyword)
     })
     : movements
   // Wave 2.6 — the journal's buckets come from the shared helper, the
@@ -1351,6 +1424,10 @@ const buildJournal = async (req: Request) => {
     trashedCount: trashedDrawer.trashedCount,
     trashedPendingIn: trashedDrawer.trashedPendingIn,
     trashedPendingOut: trashedDrawer.trashedPendingOut,
+    // REA Car-Pro #12 (exact side): manual-In sub-buckets inside income.
+    otherIncome: buckets.otherIncome,
+    floatIn: buckets.floatIn,
+    unclassifiedManualIn: buckets.unclassifiedManualIn,
   }
   const unlinked = await journalUnlinked(session, from, to)
   return {
@@ -1373,6 +1450,9 @@ export const journalRowOf = (movement: Awaited<ReturnType<typeof buildJournal>>[
   const expenseCar = expense?.car && typeof expense.car === 'object'
     ? expense.car as { name?: string, licensePlate?: string }
     : null
+  const incomeCar = movement.car && typeof movement.car === 'object'
+    ? movement.car as { _id?: unknown, name?: string, licensePlate?: string }
+    : null
   return {
     id: movement._id.toString(),
     date: movement.date,
@@ -1383,7 +1463,7 @@ export const journalRowOf = (movement: Awaited<ReturnType<typeof buildJournal>>[
     // R6-32 — the linked payment's own method (BankTransfer, Card,
     // Cash, Other): the admin page renders it instead of guessing
     // Cash for every linked row.
-    method: linked?.method || expensePayment?.method,
+    method: linked?.method || expensePayment?.method || movement.method,
     reference: movement.reference,
     note: movement.note,
     amount: Number(movement.amount || 0),
@@ -1396,6 +1476,10 @@ export const journalRowOf = (movement: Awaited<ReturnType<typeof buildJournal>>[
     expenseCarName: expenseCar?.name || undefined,
     expenseCarPlate: expenseCar?.licensePlate || undefined,
     expenseVendor: expense?.vendor || undefined,
+    incomeCategory: movement.incomeCategory,
+    carId: incomeCar?._id ? String(incomeCar._id) : (movement.car ? String(movement.car) : undefined),
+    carName: incomeCar?.name || undefined,
+    carPlate: incomeCar?.licensePlate || undefined,
   }
 }
 
@@ -1753,6 +1837,10 @@ export const journalCsv = async (req: Request, res: Response) => {
       // R7-26 — the unlinked-bank total was missing from the export
       // while the unlinked-cash total was present.
       ['summary', 'unlinkedBankTotal', unlinked.unlinkedBankTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
+      // REA Car-Pro #12 - manual-In sub-buckets (inside income above).
+      ['summary', 'otherIncome', (t.otherIncome || 0).toFixed(2), t.currency].map(escapeCsv).join(','),
+      ['summary', 'floatIn', (t.floatIn || 0).toFixed(2), t.currency].map(escapeCsv).join(','),
+      ['summary', 'unclassifiedManualIn', (t.unclassifiedManualIn || 0).toFixed(2), t.currency].map(escapeCsv).join(','),
     ]
     // R8-26 — the CSV is the filed audit artifact: it carried the
     // unlinked totals but none of the rows, while the JSON endpoint

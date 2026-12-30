@@ -12,7 +12,7 @@ import {
   TextField,
   Link,
 } from '@mui/material'
-import { Edit as EditIcon, Delete as DeleteIcon } from '@mui/icons-material'
+import { Delete as DeleteIcon } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
@@ -245,13 +245,18 @@ const User = () => {
             <Typography variant="h4" className="user-name">
               {user.fullName}
             </Typography>
+            {user.type === bookcarsTypes.UserType.User && (
+              <span className={`client-status-chip us-client-status-${(user.blacklisted || user.clientStatus === bookcarsTypes.ClientStatus.Blocked) ? 'blocked' : (user.clientStatus || bookcarsTypes.ClientStatus.Active).toLowerCase()}`}>
+                {clientStatusLabel(user.blacklisted ? bookcarsTypes.ClientStatus.Blocked : user.clientStatus)}
+              </span>
+            )}
             {user.bio && (
-              <Typography variant="h6" className="user-info">
+              <Typography variant="body2" className="user-info">
                 {user.bio}
               </Typography>
             )}
             {user.location && (
-              <Typography variant="h6" className="user-info">
+              <Typography variant="body2" className="user-info">
                 {user.location}
               </Typography>
             )}
@@ -263,6 +268,11 @@ const User = () => {
             {user.phone && (
               <Typography variant="h6" className="user-info">
                 {user.phone}
+              </Typography>
+            )}
+            {user.whatsappNumber && user.whatsappNumber !== user.phone && (
+              <Typography variant="body2" className="user-info">
+                {`${commonStrings.WHATSAPP_CLIENT}: ${user.whatsappNumber}`}
               </Typography>
             )}
             {user.license && (
@@ -313,7 +323,7 @@ const User = () => {
                   <>
                     <Typography variant="body2" className="user-info">
                       {`${commonStrings.BALANCE_DUE}: `}<HelpIcon text={helpStrings.USER_U16} />
-                      <Link href={`/payments?clientId=${user._id}`}>
+                      <Link href={`/payments?clientId=${user._id}`} className={balance.outstanding > 0 ? 'client-balance-big' : 'client-balance-zero'}>
                         {bookcarsHelper.formatPrice(balance.outstanding, commonStrings.CURRENCY, loggedUser.language || env.DEFAULT_LANGUAGE)}
                       </Link>
                     </Typography>
@@ -338,11 +348,9 @@ const User = () => {
             )}
             <div className="user-actions">
               {edit && (
-                <Tooltip title={commonStrings.UPDATE}>
-                  <IconButton aria-label={commonStrings.UPDATE} onClick={() => navigate(`/update-user?u=${user._id}`)}>
-                    <EditIcon />
-                  </IconButton>
-                </Tooltip>
+                <Button variant="contained" size="small" sx={{ minHeight: 44 }} onClick={() => navigate(`/update-user?u=${user._id}`)}>
+                  {commonStrings.UPDATE}
+                </Button>
               )}
               {edit && (
                 <Tooltip title={commonStrings.DELETE}>

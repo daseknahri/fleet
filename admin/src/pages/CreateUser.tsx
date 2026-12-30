@@ -391,6 +391,51 @@ const CreateUser = () => {
                 </FormHelperText>
               </FormControl>
 
+              <p className="form-help">{helpStrings.USER_U4}</p>
+                  <FormControl fullWidth margin="dense">
+                <InputLabel className={driver && !email?.trim() ? 'required' : ''}>{commonStrings.PHONE}</InputLabel>
+                <Input
+                  {...register('phone', {
+                    onBlur: () => trigger('phone'),
+                  })}
+                  type="text"
+                  autoComplete="off"
+                  error={!!errors.phone}
+                  onChange={() => {
+                    if (errors.phone) {
+                      clearErrors('phone')
+                    }
+                  }}
+                />
+                <FormHelperText error={!!errors.phone}>
+                  {errors.phone?.message || (driver && !email?.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : '')}
+                </FormHelperText>
+              </FormControl>
+
+              {driver && (
+                <FormControl fullWidth margin="dense">
+                  <InputLabel>{commonStrings.WHATSAPP_CLIENT}</InputLabel>
+                  <Input
+                    {...register('whatsappNumber', {
+                      onBlur: () => trigger('whatsappNumber'),
+                    })}
+                    type="text"
+                    autoComplete="off"
+                    placeholder={phone || ''}
+                    error={!!errors.whatsappNumber}
+                    onChange={() => {
+                      if (errors.whatsappNumber) {
+                        clearErrors('whatsappNumber')
+                      }
+                    }}
+                  />
+                  <FormHelperText error={!!errors.whatsappNumber}>
+                    {errors.whatsappNumber?.message || commonStrings.WHATSAPP_CLIENT_HINT}
+                  </FormHelperText>
+                </FormControl>
+              )}
+
+
               {driver && (
                 <>
                   <FormControl fullWidth margin="dense">
@@ -411,38 +456,16 @@ const CreateUser = () => {
                     <FormHelperText error={!!errors.birthDate}>{errors.birthDate?.message || helpStrings.USER_U5}</FormHelperText>
                   </FormControl>
 
-                  <DriverLicense
-                    className="driver-license-field"
-                    onUpload={(filename: string) => {
-                      setLicense(filename)
-                    }}
-                  />
-                  <p className="form-help">{helpStrings.USER_U6}</p>
-
-                  <div className="info">
-                    <InfoIcon />
-                    <span>{strings.IDENTITY_HEADING}</span>
-                  </div>
-
-                  <PaperScanReview
-                    allowedFields={['fullName', 'birthDate', 'location', 'cinNumber', 'cinExpiry', 'licenseNumber', 'licenseExpiry']}
-                    onApply={(values) => {
-                      // Paper scan proposals only fill this open form;
-                      // nothing is saved until the operator presses Save.
-                      const dateFields = ['birthDate', 'cinExpiry', 'licenseExpiry']
-                      for (const [field, value] of Object.entries(values)) {
-                        if (dateFields.includes(field)) {
-                          const date = new Date(`${value}T00:00:00`)
-                          if (!Number.isNaN(date.getTime())) {
-                            setValue(field as 'birthDate' | 'cinExpiry' | 'licenseExpiry', date, { shouldValidate: true })
-                          }
-                        } else {
-                          setValue(field as 'fullName' | 'location' | 'cinNumber' | 'licenseNumber', value, { shouldValidate: true })
-                        }
-                      }
-                    }}
-                  />
-
+                  {/* App-shape simple client: name/contact/identity
+                      first; status, company papers, consent, address
+                      and bio behind one More fold. It force-opens
+                      when company/consent/non-active state needs it,
+                      so required company fields never hide. */}
+                  <CompactSection
+                    id="create-client-more"
+                    title={strings.MORE_OPTIONAL}
+                    forceOpen={clientType === bookcarsTypes.ClientType.Company || consentGiven || (!!clientStatus && clientStatus !== bookcarsTypes.ClientStatus.Active)}
+                  >
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.CLIENT_TYPE}</InputLabel>
                     <Select
@@ -546,7 +569,59 @@ const CreateUser = () => {
                     </>
                   )}
 
+              <p className="form-help">{helpStrings.USER_U13}</p>
+                  <FormControl fullWidth margin="dense">
+                    <InputLabel>{commonStrings.LOCATION}</InputLabel>
+                    <Input
+                      {...register('location')}
+                      type="text"
+                      autoComplete="off"
+                    />
+                  </FormControl>
+
+                  <FormControl fullWidth margin="dense">
+                    <InputLabel>{commonStrings.BIO}</InputLabel>
+                    <Input
+                      {...register('bio')}
+                      type="text"
+                      autoComplete="off"
+                    />
+                  </FormControl>
+                  </CompactSection>
+
                   <CompactSection id="create-client-identity" title={commonStrings.IDENTITY}>
+                  <DriverLicense
+                    className="driver-license-field"
+                    onUpload={(filename: string) => {
+                      setLicense(filename)
+                    }}
+                  />
+                  <p className="form-help">{helpStrings.USER_U6}</p>
+
+                  <div className="info">
+                    <InfoIcon />
+                    <span>{strings.IDENTITY_HEADING}</span>
+                  </div>
+
+                  <PaperScanReview
+                    allowedFields={['fullName', 'birthDate', 'location', 'cinNumber', 'cinExpiry', 'licenseNumber', 'licenseExpiry']}
+                    onApply={(values) => {
+                      // Paper scan proposals only fill this open form;
+                      // nothing is saved until the operator presses Save.
+                      const dateFields = ['birthDate', 'cinExpiry', 'licenseExpiry']
+                      for (const [field, value] of Object.entries(values)) {
+                        if (dateFields.includes(field)) {
+                          const date = new Date(`${value}T00:00:00`)
+                          if (!Number.isNaN(date.getTime())) {
+                            setValue(field as 'birthDate' | 'cinExpiry' | 'licenseExpiry', date, { shouldValidate: true })
+                          }
+                        } else {
+                          setValue(field as 'fullName' | 'location' | 'cinNumber' | 'licenseNumber', value, { shouldValidate: true })
+                        }
+                      }
+                    }}
+                  />
+
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.CIN_NUMBER}</InputLabel>
                     <Input {...register('cinNumber')} type="text" autoComplete="off" error={!!errors.cinNumber} />
@@ -601,69 +676,6 @@ const CreateUser = () => {
                   </CompactSection>
                 </>
               )}
-
-              <p className="form-help">{helpStrings.USER_U4}</p>
-                  <FormControl fullWidth margin="dense">
-                <InputLabel className={driver && !email?.trim() ? 'required' : ''}>{commonStrings.PHONE}</InputLabel>
-                <Input
-                  {...register('phone', {
-                    onBlur: () => trigger('phone'),
-                  })}
-                  type="text"
-                  autoComplete="off"
-                  error={!!errors.phone}
-                  onChange={() => {
-                    if (errors.phone) {
-                      clearErrors('phone')
-                    }
-                  }}
-                />
-                <FormHelperText error={!!errors.phone}>
-                  {errors.phone?.message || (driver && !email?.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : '')}
-                </FormHelperText>
-              </FormControl>
-
-              {driver && (
-                <FormControl fullWidth margin="dense">
-                  <InputLabel>{commonStrings.WHATSAPP_CLIENT}</InputLabel>
-                  <Input
-                    {...register('whatsappNumber', {
-                      onBlur: () => trigger('whatsappNumber'),
-                    })}
-                    type="text"
-                    autoComplete="off"
-                    placeholder={phone || ''}
-                    error={!!errors.whatsappNumber}
-                    onChange={() => {
-                      if (errors.whatsappNumber) {
-                        clearErrors('whatsappNumber')
-                      }
-                    }}
-                  />
-                  <FormHelperText error={!!errors.whatsappNumber}>
-                    {errors.whatsappNumber?.message || commonStrings.WHATSAPP_CLIENT_HINT}
-                  </FormHelperText>
-                </FormControl>
-              )}
-
-              <p className="form-help">{helpStrings.USER_U13}</p>
-                  <FormControl fullWidth margin="dense">
-                <InputLabel>{commonStrings.LOCATION}</InputLabel>
-                <Input
-                  {...register('location')}
-                  type="text"
-                  autoComplete="off"
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <InputLabel>{commonStrings.BIO}</InputLabel>
-                <Input
-                  {...register('bio')}
-                  type="text"
-                  autoComplete="off"
-                />
-              </FormControl>
 
               {supplier && (
                 <>
@@ -786,7 +798,7 @@ const CreateUser = () => {
                 <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting || (admin && driver && !platformClient && !pickedSupplier)}>
                   {commonStrings.CREATE}
                 </Button>
-                <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleCancel}>
+                <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleCancel}>
                   {commonStrings.CANCEL}
                 </Button>
               </div>
