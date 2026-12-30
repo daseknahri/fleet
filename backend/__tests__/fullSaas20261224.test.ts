@@ -104,7 +104,7 @@ describe('Track E robust', () => {
     expect(src).toContain('BC_BACKUP_LAST_AT')
     // R5: states live in the shared backupHealth truth (missing /
     // unknown / stale / ok), health only wires env + stamp file in.
-    expect(src).toContain('evaluateBackupHealth')
+    expect(src).toContain('collectBackupHealthState')
     const truth = read('src/utils/backupHealth.ts')
     expect(truth).toContain("state: 'missing'")
     expect(truth).toContain("state: 'unknown'")

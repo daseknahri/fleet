@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals'
 import {
@@ -148,19 +148,19 @@ describe('R33 #2 immutable public CDN headers', () => {
       app.use('/cdn/bookcars/cars', publicCdnStatic(dir))
       app.use('/cdn', (req, res) => res.status(404).type('text/plain').send('Not found'))
 
-      const ok = await request(app).get('/cdn/bookcars/cars/car_w640.webp')
+      const ok = await appRequest(app).get('/cdn/bookcars/cars/car_w640.webp')
       expect(ok.status).toBe(200)
       expect(ok.headers['cache-control']).toBe(PUBLIC_CDN_CACHE_CONTROL)
       expect(ok.headers['cache-control']).toBe('public, max-age=31536000, immutable')
       expect(ok.headers['x-content-type-options']).toBe('nosniff')
 
-      const dotfile = await request(app).get('/cdn/bookcars/cars/.hidden')
+      const dotfile = await appRequest(app).get('/cdn/bookcars/cars/.hidden')
       // dotfiles:'deny' falls through to the plain-text CDN 404;
       // the file content is never served.
       expect(dotfile.status).toBe(404)
       expect(dotfile.text).not.toContain('secret')
 
-      const miss = await request(app).get('/cdn/bookcars/cars/nope_w640.webp')
+      const miss = await appRequest(app).get('/cdn/bookcars/cars/nope_w640.webp')
       expect(miss.status).toBe(404)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
