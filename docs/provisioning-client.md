@@ -44,7 +44,7 @@ fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
 | Document numbers | `BC_DOCUMENT_PREFIX` (new documents only) |
 | Hosts | `BC_API_HOST`, `BC_ADMIN_HOST`, `BC_FRONTEND_HOST`, `VITE_BC_API_HOST` (build arg) |
 | Cookie scope | `BC_AUTH_COOKIE_DOMAIN` - registrable domain derived public-suffix-aware (`agency.example.co.ma` → `example.co.ma`, never `co.ma`); override with `--cookie-domain` |
-| Secrets | `SERVICE_PASSWORD_MONGO` generated per client in the pack; JWT/cookie come from Coolify magic vars `SERVICE_BASE64_64_JWT` / `SERVICE_BASE64_64_COOKIE` wired in compose - never set `BC_JWT_SECRET`/`BC_COOKIE_SECRET` in Coolify env (compose ignores them, rotating them rotates nothing) |
+| Secrets | `SERVICE_PASSWORD_MONGO` + `SERVICE_PASSWORD_REDIS` generated per client in the pack (Redis requires auth in prod compose, R28); JWT/cookie come from Coolify magic vars `SERVICE_BASE64_64_JWT` / `SERVICE_BASE64_64_COOKIE` wired in compose - never set `BC_JWT_SECRET`/`BC_COOKIE_SECRET` in Coolify env (compose ignores them, rotating them rotates nothing) |
 | Admin / contact inbox | `BC_ADMIN_EMAIL` (required, forwarded by compose), `BC_CONTACT_EMAIL` + `VITE_BC_CONTACT_EMAIL` (`--email`, defaulting to the admin inbox) |
 | Subscription / entity / legal | `BC_SUBSCRIPTION_*` (founding 149/0/ruled), `BC_PLATFORM_ENTITY_*`, `BC_PLATFORM_RIB`, `BC_LEGAL_REVIEWED` - all forwarded by compose, empty entity = non-fiscal invoices |
 | Locale defaults | `BC_BASE_CURRENCY`, `BC_DEFAULT_LANGUAGE`, `BC_TIMEZONE`, `BC_WHATSAPP_CLAIM_EXPIRY_DAYS` |

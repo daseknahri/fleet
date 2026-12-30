@@ -655,14 +655,9 @@ const Booking = () => {
                   </div>
                 )}
               <WhatsAppPaymentPanel booking={booking} sessionId={guestSession || undefined} />
-              {invoice && invoice.status === 'Issued' && (
+              {invoice && invoice.status === 'issued' && (
                 <div className="booking-invoice">
                   <Button variant="text" onClick={() => InvoiceService.downloadPdf(invoice.id, `invoice-${invoice.number || invoice.id}.pdf`)}>{bookingStrings.INVOICE_VIEW}</Button>
-                </div>
-              )}
-              {invoice && invoice.status === 'Draft' && (
-                <div className="booking-invoice">
-                  {bookingStrings.INVOICE_PENDING}
                 </div>
               )}
             </div>

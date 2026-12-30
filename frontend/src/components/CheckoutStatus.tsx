@@ -254,17 +254,12 @@ const CheckoutStatus = (
                   </div>
                 </div>
               )}
-              {invoice && invoice.status === 'Issued' && (
+              {invoice && invoice.status === 'issued' && (
                 <div className="status-detail">
                   <span className="status-detail-title">{strings.INVOICE_VIEW}</span>
                   <div className="status-detail-value">
                     <Button variant="text" onClick={() => InvoiceService.downloadPdf(invoice.id, `invoice-${invoice.number || invoice.id}.pdf`)}>{strings.INVOICE_VIEW}</Button>
                   </div>
-                </div>
-              )}
-              {invoice && invoice.status === 'Draft' && (
-                <div className="status-detail">
-                  <div className="status-detail-value">{strings.INVOICE_PENDING}</div>
                 </div>
               )}
             </div>

@@ -244,12 +244,15 @@ export const buildProvisionFiles = (args, secrets = {}) => {
   const emptyFleetEn = (args['empty-fleet-en'] || `Our vehicles are coming soon${city ? ` to ${city}` : ''}. Message us on WhatsApp for availability and rates.`).trim()
   const emptyFleetAr = (args['empty-fleet-ar'] || `سياراتنا قادمة قريبًا${city ? ` إلى ${city}` : ''}. تواصل معنا عبر WhatsApp لمعرفة التوفر والأسعار.`).trim()
   const emptyFleetEs = (args['empty-fleet-es'] || `Nuestros vehículos llegan pronto${city ? ` a ${city}` : ''}. Escríbanos por WhatsApp para disponibilidad y tarifas.`).trim()
-  // Only the mongo password is generated here. JWT/cookie secrets
+  // Only the mongo + redis passwords are generated here. JWT/cookie secrets
   // come from Coolify magic vars (SERVICE_BASE64_64_JWT/COOKIE) via
   // compose; generating BC_JWT_SECRET/BC_COOKIE_SECRET lines here
   // produced dead text whose "rotation" rotated nothing (R24 #3).
   // A legacy secrets.jwtSecret/cookieSecret argument is ignored.
   const mongoPassword = secrets.mongoPassword || secret()
+  // R28: Redis requires auth in prod compose; the pack emits the
+  // per-client password (hex = URL-safe in BC_REDIS_URL).
+  const redisPassword = secrets.redisPassword || secret()
   const descriptionFr = `${brand} \u2014 ${taglineFr}.`
   const twitterDescriptionFr = (args['twitter-description-fr'] || descriptionFr).trim()
   const whatsappFromPhone = !args.whatsapp && Boolean(args.phone)
@@ -312,6 +315,10 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     '# lines here (compose would ignore them); rotate by regenerating',
     '# the magic vars in Coolify + redeploy (sessions are invalidated).',
     `SERVICE_PASSWORD_MONGO=${mongoPassword}`,
+    '# R28: authenticated Redis - compose wires this into both the',
+    '# redis --requirepass and the backend BC_REDIS_URL. Keep it hex',
+    '# (URL-safe); rotate in Coolify + redeploy, both sides move.',
+    `SERVICE_PASSWORD_REDIS=${redisPassword}`,
     '',
     '# --- deploy commit (set to the ga-deploy head before each redeploy) ---',
     'GIT_COMMIT=TODO-set-to-ga-deploy-head',
@@ -409,7 +416,7 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     '- [ ] Paste `coolify-env.txt` into Production env; set GIT_COMMIT/BC_GIT_COMMIT to the ga-deploy head (replace the TODO placeholder)',
     '- [ ] Apply the step-2 SMTP decision to the pasted env before deploying',
     '- [ ] Fill EVERY `VITE_BC_BRAND_*` value (all 23, incl. EMPTY_FLEET_AR/ES and TWITTER_DESCRIPTION_FR) with THIS agency identity, no TODO/empty left, and ship its logo/banner files; the production build fails loud until then \u2014 that is the guard, do not bypass it. Socials/OG the agency truly lacks: record the exception, deploy-verify brand23 will flag them',
-    '- [ ] Verify by NAME only (never print values) that Coolify generated SERVICE_BASE64_64_JWT, SERVICE_BASE64_64_COOKIE and SERVICE_PASSWORD_MONGO for this app; JWT/cookie secrets live there, not in coolify-env.txt',
+    '- [ ] Verify by NAME only (never print values) that Coolify generated SERVICE_BASE64_64_JWT, SERVICE_BASE64_64_COOKIE, SERVICE_PASSWORD_MONGO and SERVICE_PASSWORD_REDIS for this app; JWT/cookie secrets live there, not in coolify-env.txt',
     `- [ ] Verify BC_ADMIN_EMAIL is this client's admin inbox and BC_CONTACT_EMAIL the public contact inbox; BC_AUTH_COOKIE_DOMAIN is \`${cookieDomain}\` (registrable domain, never a public suffix like co.ma)`,
     '- [ ] Confirm hosted CI is green on ga-deploy for that commit (R30 gate) before deploying',
     '- [ ] Deploy ONCE on a green-green host gate; verify `/health` commit + storefront/admin 200',

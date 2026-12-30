@@ -11,8 +11,12 @@ import Location from '../src/models/Location'
 import LocationValue from '../src/models/LocationValue'
 
 // R2-A06 - customer-scoped invoice read: the driver sees their own
-// invoice summary + PDF; another user gets 403; no invoice -> 204;
-// a Draft invoice is visible but its PDF 409s. Handlers are called
+// invoice summary + PDF; another user gets 403; no invoice -> 204.
+// R28 (R27 gap-hunt #9): a Draft invoice is NOT returned (204, the
+// customer never sees pre-issue figures) and its PDF still 409s; a
+// trashed booking has no customer surface on either handler (204
+// by-booking, 404 PDF) while the agency PDF keeps the stamped
+// fiscal record. Handlers are called
 // directly (no HTTP app is booted here, same as the B02 file); the
 // 401-no-token case is the verifyToken middleware on the route, not
 // the handler, so it is covered by construction, not asserted here.
@@ -146,13 +150,27 @@ describe('R2-A06 - customer invoice by booking', () => {
     expect(payload.currency).toBe('MAD')
   })
 
-  it('driver: draft invoice -> 200 with status Draft (no PDF link rendered)', async () => {
+  it('driver: draft-only booking -> 204 (pre-issue figures never returned)', async () => {
     const { res, get } = mockRes()
     await getCustomerInvoiceByBooking({ params: { bookingId: String(bookingDraft._id) }, user: { _id: driver._id } } as any, res)
-    const { statusCode, payload } = get()
-    expect(statusCode).toBe(200)
-    expect(payload.status).toBe(bookcarsTypes.InvoiceStatus.Draft)
-    expect(payload.number).toBeUndefined()
+    expect(get().statusCode).toBe(204)
+    expect(get().payload).toBeUndefined()
+  })
+
+  // No "newer Draft shadows Issued" case: the partial unique index
+  // on (booking, supplier) for Draft/Issued makes coexistence
+  // impossible by construction (E11000), so Issued-only filtering
+  // can never hide a second live invoice.
+
+  it('driver: trashed booking -> 204 even with an Issued invoice', async () => {
+    await Booking.updateOne({ _id: bookingIssued._id }, { $set: { deletedAt: new Date() } })
+    try {
+      const { res, get } = mockRes()
+      await getCustomerInvoiceByBooking({ params: { bookingId: String(bookingIssued._id) }, user: { _id: driver._id } } as any, res)
+      expect(get().statusCode).toBe(204)
+    } finally {
+      await Booking.updateOne({ _id: bookingIssued._id }, { $set: { deletedAt: null } })
+    }
   })
 
   it('another user: 403', async () => {
@@ -195,6 +213,21 @@ describe('R2-A06 - customer invoice PDF', () => {
     const { res, get } = mockRes()
     await getCustomerInvoicePdf({ params: { id: String(invoiceDraft._id) }, user: { _id: driver._id } } as any, res)
     expect(get().statusCode).toBe(409)
+  })
+
+  it('driver: issued invoice of a trashed booking -> 404 (no customer surface)', async () => {
+    await Booking.updateOne({ _id: bookingIssued._id }, { $set: { deletedAt: new Date() } })
+    try {
+      const { res, get } = mockRes()
+      await getCustomerInvoicePdf({ params: { id: String(invoiceIssued._id) }, user: { _id: driver._id } } as any, res)
+      expect(get().statusCode).toBe(404)
+    } finally {
+      await Booking.updateOne({ _id: bookingIssued._id }, { $set: { deletedAt: null } })
+    }
+    // Restore brings the customer PDF back.
+    const { res, get } = mockRes()
+    await getCustomerInvoicePdf({ params: { id: String(invoiceIssued._id) }, user: { _id: driver._id } } as any, res)
+    expect(get().statusCode).toBe(200)
   })
 
   it('unknown invoice: 404', async () => {

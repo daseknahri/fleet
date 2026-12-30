@@ -987,8 +987,11 @@ export const getInvoicePdf = async (req: Request, res: Response) => {
 
 // R2-A06 - customer-scoped invoice read. The caller must be the booking's
 // driver (req.user._id === booking.driver); admin/agency use the existing
-// agency-gated list/pdf routes. Only Issued invoices get a PDF link -
-// Drafts have no number yet and sendInvoicePdf 409s them by design.
+// agency-gated list/pdf routes. Only Issued invoices are returned -
+// Drafts have no number yet, sendInvoicePdf 409s them by design, and
+// the customer must not see pre-issue figures the agency has not
+// issued (R28, R27 gap-hunt #9: the summary previously returned the
+// latest non-Voided invoice, Draft included).
 export const getCustomerInvoiceByBooking = async (req: Request, res: Response) => {
   try {
     // R27 — a malformed booking id is the same answer as a missing
@@ -1002,7 +1005,7 @@ export const getCustomerInvoiceByBooking = async (req: Request, res: Response) =
     // (same universe as the agency list); restore brings it back.
     if (!booking || booking.deletedAt) { res.sendStatus(204); return }
     if (booking.driver?.toString() !== req.user?._id?.toString()) { res.status(403).send('Forbidden'); return }
-    const invoice = await Invoice.findOne({ booking: booking._id, status: { $ne: bookcarsTypes.InvoiceStatus.Voided } })
+    const invoice = await Invoice.findOne({ booking: booking._id, status: bookcarsTypes.InvoiceStatus.Issued })
       .sort({ createdAt: -1 }).select('_id number status total currency issuedAt').lean()
     if (!invoice) { res.sendStatus(204); return }
     res.json({ id: invoice._id, number: invoice.number, status: invoice.status, total: invoice.total, currency: invoice.currency, issuedAt: invoice.issuedAt })
@@ -1023,8 +1026,17 @@ export const getCustomerInvoicePdf = async (req: Request, res: Response) => {
     // the old narrow select rendered 0.00 / NaN).
     const invoice = await Invoice.findById(req.params.id)
     if (!invoice) { res.sendStatus(404); return }
-    const booking = await Booking.findById(invoice.booking).select('driver').lean()
+    const booking = await Booking.findById(invoice.booking).select('driver deletedAt').lean()
     if (!booking || booking.driver?.toString() !== req.user?._id?.toString()) { res.status(403).send('Forbidden'); return }
+    // R28 (R27 gap-hunt #9): mirror the by-booking trashed wall - a
+    // trashed booking has no customer invoice surface, PDF included
+    // (404 = same answer as a missing invoice). The agency PDF route
+    // still renders the fiscal record stamped TRASHED; restore
+    // brings the customer surface back.
+    if (booking.deletedAt) {
+      res.sendStatus(404)
+      return
+    }
     await sendInvoicePdf(res, invoice)
   } catch (err) {
     logger.error('[invoice.getCustomerInvoicePdf]', err); sendCaughtError(res, err, i18n.t('ERROR'))

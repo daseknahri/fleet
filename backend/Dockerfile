@@ -24,8 +24,16 @@ RUN npm ci --fetch-retries=5 --fetch-retry-mintimeout=10000
 # and NODE_ENV=production at runtime would make the packages' `npm i` skip them.
 RUN npm run build
 
-# R15 (FE B5): exec-form entrypoint — setup, then exec node as PID 1
-# (signals reach the server). USER node deferred: existing cdn /
+# R28 deploy hardening (R27 gap-hunt #10): su-exec lets the
+# entrypoint chown the (possibly root-owned) cdn/backend_logs
+# volumes as root, then drop to the unprivileged node user for
+# setup + server. No USER directive: a plain USER node would break
+# writes on existing root-owned volumes (the original deferral).
+RUN apk add --no-cache su-exec
+
+# R15 (FE B5): exec-form entrypoint â€” setup, then exec node as PID 1
+# (signals reach the server). Privilege drop in docker-entrypoint.sh (root chown, su-exec node);
+# existing cdn /
 # backend_logs volumes are root-owned; see docker-entrypoint.sh.
 RUN chmod +x ./docker-entrypoint.sh
 ENTRYPOINT ["./docker-entrypoint.sh"]
