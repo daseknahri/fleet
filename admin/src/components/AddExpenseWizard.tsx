@@ -12,6 +12,22 @@ import {
   Typography,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
+import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded'
+import BuildRoundedIcon from '@mui/icons-material/BuildRounded'
+import LocalGasStationRoundedIcon from '@mui/icons-material/LocalGasStationRounded'
+import CleaningServicesRoundedIcon from '@mui/icons-material/CleaningServicesRounded'
+import OpacityRoundedIcon from '@mui/icons-material/OpacityRounded'
+import DonutLargeRoundedIcon from '@mui/icons-material/DonutLargeRounded'
+import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded'
+import ShieldRoundedIcon from '@mui/icons-material/ShieldRounded'
+import AccountBalanceRoundedIcon from '@mui/icons-material/AccountBalanceRounded'
+import HomeRoundedIcon from '@mui/icons-material/HomeRounded'
+import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded'
+import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded'
+import CreditCardRoundedIcon from '@mui/icons-material/CreditCardRounded'
+import GpsFixedRoundedIcon from '@mui/icons-material/GpsFixedRounded'
+import MoreHorizRoundedIcon from '@mui/icons-material/MoreHorizRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
 import * as MaintenanceExpenseService from '@/services/MaintenanceExpenseService'
@@ -37,6 +53,8 @@ import {
   superCategoryOfKind,
   USUAL_TYPE_KEYS,
   categoryInScopeKind,
+  commonExpenseChips,
+  canRepeatAsRecurrent,
 } from '@/utils/expenseSimple'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatAmount, formatDate } from '@/utils/format'
@@ -50,9 +68,12 @@ import '@/assets/css/maintenance.css'
 /**
  * 27 Dec 2026 - the ONE expense door.
  *
- * + Add expense -> For [This car | Agency] -> Kind [Paper | Credit |
- * Recurrent | Fixed · one-time] -> Type (one owner list, + own) ->
- * only the fields that kind needs -> preview sentence -> save.
+ * 29 Dec 2026 (Car-Pro shape, user verdict): ONE plain modal -
+ * Car/agency (preselected from context) -> What is it? (common
+ * chips; a chip sets type AND kind) -> Amount -> Paid / To pay ->
+ * Save. Repeat, full type list, kind, date, contract, name and
+ * note live under More options. Common expense = 2 required
+ * actions (tap type, write amount) when the car is preselected.
  *
  * Fixed = one-time (user ruling): a single MaintenanceExpense,
  * never a recurring setup. Paper/Credit/Recurrent save a
@@ -203,6 +224,8 @@ const AddExpenseWizard = ({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [duplicateWarned, setDuplicateWarned] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [triedSave, setTriedSave] = useState(false)
   const savingRef = useRef(false)
   const expenseKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
 
@@ -226,7 +249,7 @@ const AddExpenseWizard = ({
     ))
     const startKind = initial?.kind && kinds.includes(initial.kind)
       ? initial.kind
-      : kinds.includes('recurrent') ? 'recurrent' : 'fixed'
+      : 'fixed'
     setScope(initial?.scope || (initial?.carId ? 'car' : 'agency'))
     setCarId(initial?.carId || '')
     setBookingId(initial?.bookingId || '')
@@ -238,7 +261,7 @@ const AddExpenseWizard = ({
     setAmount('')
     setFrequency(defaultFrequencyOfKind(startKind))
     setFrequencyMonths('')
-    setDate(initial?.firstDueDate || (startKind === 'fixed' ? new Date().toISOString().slice(0, 10) : ''))
+    setDate(initial?.firstDueDate || (startKind === 'paper' ? '' : new Date().toISOString().slice(0, 10)))
     setPaymentsCount('')
     setPaperDocument('')
     setPaidHow('unpaid')
@@ -246,6 +269,8 @@ const AddExpenseWizard = ({
     setSupplier(suppliers?.length === 1 ? suppliers[0]._id || '' : '')
     setError('')
     setDuplicateWarned(false)
+    setMoreOpen(false)
+    setTriedSave(false)
     void loadLists()
   }, [open, initial, suppliers, loadLists, canSeeCredit, canSeeRecurrent])
 
@@ -326,7 +351,7 @@ const AddExpenseWizard = ({
     if (category && !categoryInScopeKind(category, scope, next)) {
       setCategoryId('')
     }
-    if (next === 'fixed' && !date) {
+    if (next !== 'paper' && !date) {
       setDate(new Date().toISOString().slice(0, 10))
     }
   }
@@ -341,6 +366,70 @@ const AddExpenseWizard = ({
       setCategoryId('')
     }
   }
+
+  // Car-Pro shape: common chips. A chip sets type AND kind in one
+  // tap; the category row must exist (seeded defaults) - a chip
+  // whose type row is missing is absent, Other type still works.
+  const chips = commonExpenseChips(scope, visibleKinds)
+    .map((chip) => ({
+      ...chip,
+      category: categories.find((row) => row.systemKey === chip.systemKey && row.active),
+    }))
+    .filter((chip) => !!chip.category)
+  const chipIcon = (key: bookcarsTypes.MaintenanceExpenseType) => {
+    switch (key) {
+      case bookcarsTypes.MaintenanceExpenseType.Repair: return <BuildRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Fuel: return <LocalGasStationRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Cleaning: return <CleaningServicesRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Oil: return <OpacityRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Tyres: return <DonutLargeRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Fines: return <ReceiptLongRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Insurance:
+      case bookcarsTypes.MaintenanceExpenseType.Vignette: return <ShieldRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.LoanPayment: return <AccountBalanceRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Rent: return <HomeRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Salaries: return <PaymentsRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Accounting: return <CalculateRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.BankFees: return <CreditCardRoundedIcon />
+      case bookcarsTypes.MaintenanceExpenseType.Gps: return <GpsFixedRoundedIcon />
+      default: return <MoreHorizRoundedIcon />
+    }
+  }
+  const pickChip = (chipKind: ExpenseKind, chipCategoryId: string) => {
+    setKind(chipKind)
+    setCategoryId(chipCategoryId)
+    setTaxPaper(false)
+    setDuplicateWarned(false)
+    setFrequency(defaultFrequencyOfKind(chipKind))
+    if (chipKind !== 'fixed') {
+      setBookingId('')
+    }
+    if (chipKind !== 'paper' && !date) {
+      setDate(new Date().toISOString().slice(0, 10))
+    }
+  }
+  // Repeat row: only for types that can repeat (fixed <-> recurrent).
+  // Paper/credit already repeat by nature; their rhythm is in More.
+  const showRepeat = (kind === 'fixed' || kind === 'recurrent')
+    && canSeeRecurrent && canRepeatAsRecurrent(scope, category)
+    && !!category && categoryInScopeKind(category, scope, 'fixed')
+  const pickRepeat = (next: 'once' | 'monthly' | 'annual') => {
+    if (next === 'once') {
+      setKind('fixed')
+      setFrequency('')
+      return
+    }
+    setKind('recurrent')
+    setBookingId('')
+    setFrequency(next === 'monthly'
+      ? bookcarsTypes.RecurringFrequency.Monthly
+      : bookcarsTypes.RecurringFrequency.Annual)
+    if (!date) {
+      setDate(new Date().toISOString().slice(0, 10))
+    }
+  }
+  const repeatValue = kind === 'fixed' ? 'once'
+    : frequency === bookcarsTypes.RecurringFrequency.Annual ? 'annual' : 'monthly'
 
   const preview = useMemo(() => {
     if (!isMoneyValue(amount) || !date || (kind !== 'fixed' && !frequency)) {
@@ -383,6 +472,7 @@ const AddExpenseWizard = ({
     if (savingRef.current) {
       return
     }
+    setTriedSave(true)
     const missing = scope === 'car' && !carId ? strings.FIELD_CAR
       : !categoryId && !taxPaper ? strings.FIELD_TYPE
         : !isMoneyValue(amount) ? strings.FIELD_AMOUNT
@@ -397,7 +487,15 @@ const AddExpenseWizard = ({
                 : !!suppliers?.length && scope === 'agency' && !supplier ? strings.FIELD_AGENCY
                   : ''
     if (missing) {
-      setError(`${strings.REQUIRED}${missing}`)
+      // A missing field hidden under More opens More - never a
+      // dead-end error pointing at an invisible field.
+      if ([strings.FIELD_DATE, strings.FIELD_FREQUENCY,
+        strings.FIELD_PAYMENTS_COUNT, strings.FIELD_AGENCY].includes(missing)) {
+        setMoreOpen(true)
+      }
+      setError(missing === strings.FIELD_TYPE ? strings.TYPE_REQUIRED
+        : missing === strings.FIELD_AMOUNT ? strings.AMOUNT_REQUIRED
+          : `${strings.REQUIRED}${missing}`)
       return
     }
     const title = `${typeLabel}${identity.trim() ? ` — ${identity.trim()}` : ''}${scope === 'car' && car ? ` ${car.name}` : ''}`
@@ -541,140 +639,74 @@ const AddExpenseWizard = ({
         <DialogContent className="agency-maintenance__form">
           {error && <Alert severity={duplicateWarned ? 'warning' : 'error'}>{error}</Alert>}
 
-          <div>
-            <Typography component="h3" className="agency-maintenance__wizard-label">{strings.FOR}</Typography>
-            <div className="agency-maintenance__kind-chips" role="group" aria-label={strings.FOR}>
-              <Button
-                variant={scope === 'car' ? 'contained' : 'outlined'}
-                className="agency-maintenance__kind-chip"
-                aria-pressed={scope === 'car'}
-                onClick={() => pickScope('car')}
-              >
-                {strings.FOR_CAR}
-              </Button>
-              <Button
-                variant={scope === 'agency' ? 'contained' : 'outlined'}
-                className="agency-maintenance__kind-chip"
-                aria-pressed={scope === 'agency'}
-                onClick={() => pickScope('agency')}
-              >
-                {strings.FOR_AGENCY}
-              </Button>
-            </div>
-          </div>
-
-          {scope === 'car' && (
-            <TextField
-              select
-              required
-              label={strings.CHOOSE_CAR}
-              value={carId}
-              onChange={(event) => { setCarId(event.target.value); setBookingId('') }}
-            >
-              <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
-              {cars.map((row) => (
-                <MenuItem key={row._id} value={row._id}>
-                  {row.name}{row.licensePlate ? ` (${row.licensePlate})` : ''}
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
-          {scope === 'car' && kind === 'fixed' && !!carId && (
-            <Autocomplete
-              options={contractOptions}
-              value={selectedContract}
-              onChange={(_event, value) => setBookingId(value?._id || '')}
-              getOptionLabel={(option) => (option.from ? contractLabel(option) : (option._id || ''))}
-              isOptionEqualToValue={(option, value) => option._id === value._id}
-              noOptionsText={strings.CONTRACT_SEARCH}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  label={strings.CONTRACT_OPTIONAL}
-                  placeholder={strings.CONTRACT_SEARCH}
-                  helperText={strings.CONTRACT_HELP}
-                />
-              )}
-            />
-          )}
-          {scope === 'agency' && !!suppliers?.length && (
-            <TextField
-              select
-              required
-              label={strings.AGENCY_SELECT}
-              value={supplier}
-              onChange={(event) => setSupplier(event.target.value)}
-            >
-              <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
-              {suppliers.map((row) => (
-                <MenuItem key={row._id} value={row._id}>{row.fullName || row.email}</MenuItem>
-              ))}
-            </TextField>
-          )}
+          {/* Car-Pro shape: one vehicle/agency choice, preselected
+              from the door that opened this (car page / tab). */}
+          <TextField
+            select
+            required
+            label={strings.VEHICLE_OR_AGENCY}
+            value={scope === 'car' ? carId : 'agency'}
+            onChange={(event) => {
+              const value = event.target.value
+              if (value === 'agency') {
+                pickScope('agency')
+                setCarId('')
+              } else {
+                pickScope('car')
+                setCarId(value)
+              }
+              setBookingId('')
+            }}
+          >
+            <MenuItem value="" disabled>{strings.CHOOSE_CAR}</MenuItem>
+            <MenuItem value="agency">{strings.FOR_AGENCY}</MenuItem>
+            {cars.map((row) => (
+              <MenuItem key={row._id} value={row._id}>
+                {row.name}{row.licensePlate ? ` · ${row.licensePlate}` : ''}
+              </MenuItem>
+            ))}
+          </TextField>
 
           <div>
-            <Typography component="h3" className="agency-maintenance__wizard-label">{strings.KIND}</Typography>
-            <div className="agency-maintenance__kind-chips" role="group" aria-label={strings.KIND}>
-              {visibleKinds.map((value) => (
+            <Typography component="h3" className="agency-maintenance__wizard-label">{strings.WHAT}</Typography>
+            <div className="agency-maintenance__what-chips" role="group" aria-label={strings.WHAT}>
+              {chips.map((chip) => (
                 <Button
-                  key={value}
-                  variant={kind === value ? 'contained' : 'outlined'}
-                  className="agency-maintenance__kind-chip"
-                  aria-pressed={kind === value}
-                  onClick={() => pickKind(value)}
+                  key={`${chip.kind}-${chip.systemKey}`}
+                  variant={categoryId === chip.category?._id && kind === chip.kind ? 'contained' : 'outlined'}
+                  className="agency-maintenance__what-chip"
+                  aria-pressed={categoryId === chip.category?._id && kind === chip.kind}
+                  startIcon={chipIcon(chip.systemKey)}
+                  onClick={() => pickChip(chip.kind, chip.category?._id || '')}
                 >
-                  {kindLabel(value)}
+                  {systemLabel(chip.systemKey)}
                 </Button>
               ))}
+              <Button
+                variant="text"
+                className="agency-maintenance__what-chip agency-maintenance__what-chip--other"
+                startIcon={<MoreHorizRoundedIcon />}
+                onClick={() => setMoreOpen(true)}
+              >
+                {strings.OTHER_TYPE}
+              </Button>
             </div>
-            <p className="agency-maintenance__hint">{kindHelp(kind, scope)}</p>
-            {!canSeeCredit && canSeeRecurrent && (
-              <p className="agency-maintenance__hint">{strings.CREDIT_HIDDEN_NOTE}</p>
+            {triedSave && !categoryId && !taxPaper && (
+              <p className="agency-maintenance__field-error" role="alert">{strings.TYPE_REQUIRED}</p>
+            )}
+            {category?.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil && (
+              <Alert severity="info">{strings.OIL_MONEY_HELP}</Alert>
             )}
           </div>
 
-          <MaintenanceTypeSelect
-            categories={pickerCategories}
-            value={taxPaper ? 'kind:tax' : categoryId ? `cat:${categoryId}` : ''}
-            onSelect={(value) => {
-              if (value === 'kind:tax') {
-                setTaxPaper(true)
-                setCategoryId('')
-                return
-              }
-              setTaxPaper(false)
-              setCategoryId(value.startsWith('cat:') ? value.slice(4) : '')
-              setDuplicateWarned(false)
-            }}
-            usualSystemKeys={USUAL_TYPE_KEYS[scope][kind]}
-            specials={kind === 'paper' ? [{ value: 'kind:tax', label: strings.TAX }] : []}
-            systemLabel={systemLabel}
-            label={strings.TYPE}
-            helperText={canManageTypes ? strings.TYPE_HELP : strings.ASK_OWNER_TYPE}
-            required
-            canManageTypes={canManageTypes}
-            onAddType={() => setAddTypeOpen(true)}
-            onManageTypes={() => setManageTypesOpen(true)}
-          />
-          {category?.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil && (
-            <Alert severity="info">{strings.OIL_MONEY_HELP}</Alert>
-          )}
-
-          <TextField
-            label={identityLabel}
-            value={identity}
-            onChange={(event) => {
-              setIdentity(event.target.value)
-              setDuplicateWarned(false)
-            }}
-            helperText={kind === 'recurrent' ? strings.IDENTITY_HELP : undefined}
-            slotProps={{ htmlInput: { maxLength: 160 } }}
-          />
           <TextField
             required
+            autoFocus
             label={kind === 'paper' ? strings.AMOUNT_PAPER : kind === 'credit' ? strings.AMOUNT_CREDIT : strings.AMOUNT}
             type="number"
             value={amount}
+            error={triedSave && !isMoneyValue(amount)}
+            helperText={triedSave && !isMoneyValue(amount) ? strings.AMOUNT_REQUIRED : undefined}
             onChange={(event) => {
               setAmount(event.target.value)
               setDuplicateWarned(false)
@@ -682,50 +714,67 @@ const AddExpenseWizard = ({
             slotProps={{ htmlInput: { min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }}
           />
 
-          {kind !== 'fixed' && (
-            <TextField
-              select
-              required
-              label={strings.FREQUENCY}
-              value={frequency}
-              onChange={(event) => setFrequency(event.target.value as bookcarsTypes.RecurringFrequency)}
-            >
-              <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
-              {RECURRING_FREQUENCIES.map((value) => (
-                <MenuItem key={value} value={value}>{frequencyLabel(value)}</MenuItem>
+          {kind === 'fixed' && (
+            <div className="agency-maintenance__kind-chips" role="group" aria-label={strings.PAID_HOW}>
+              {([
+                ['cash', strings.PAID_CASH_SHORT],
+                ['bank', strings.PAID_BANK_SHORT],
+                ['unpaid', strings.TO_PAY_SHORT],
+              ] as const).map(([value, label]) => (
+                <Button
+                  key={value}
+                  variant={paidHow === value ? 'contained' : 'outlined'}
+                  className="agency-maintenance__kind-chip"
+                  aria-pressed={paidHow === value}
+                  onClick={() => setPaidHow(value)}
+                >
+                  {label}
+                </Button>
               ))}
-            </TextField>
+            </div>
           )}
-          {kind !== 'fixed' && frequency === bookcarsTypes.RecurringFrequency.Custom && (
+
+          {showRepeat && (
+            <div>
+              <Typography component="h3" className="agency-maintenance__wizard-label">{strings.REPEAT}</Typography>
+              <div className="agency-maintenance__kind-chips" role="group" aria-label={strings.REPEAT}>
+                {([
+                  ['once', strings.ONCE],
+                  ['monthly', strings.EVERY_MONTH],
+                  ['annual', strings.EVERY_YEAR],
+                ] as const).map(([value, label]) => (
+                  <Button
+                    key={value}
+                    variant={repeatValue === value ? 'contained' : 'outlined'}
+                    className="agency-maintenance__kind-chip"
+                    aria-pressed={repeatValue === value}
+                    onClick={() => pickRepeat(value)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(kind === 'paper' || kind === 'credit') && (
+            <p className="agency-maintenance__hint">
+              {strings.REPEATS_LINE.replace('{frequency}', frequency ? frequencyLabel(frequency, Number(frequencyMonths) || undefined) : '')}
+            </p>
+          )}
+
+          {/* Required fields for paper/credit stay visible - More
+              never hides a field the operator must fill. */}
+          {kind === 'paper' && (
             <TextField
               required
-              label={recurringStrings.FIELD_FREQUENCY_MONTHS}
-              type="number"
-              value={frequencyMonths}
-              onChange={(event) => setFrequencyMonths(event.target.value)}
-              slotProps={{ htmlInput: { min: 1, max: 60, step: 1, inputMode: 'numeric', dir: 'ltr' } }}
+              label={strings.EXPIRY_DATE}
+              type="date"
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true } }}
             />
           )}
-
-          <TextField
-            required
-            label={kind === 'paper' ? strings.EXPIRY_DATE : kind === 'fixed' ? strings.DATE : strings.FIRST_DUE}
-            type="date"
-            value={date}
-            onChange={(event) => setDate(event.target.value)}
-            slotProps={{ inputLabel: { shrink: true } }}
-          />
-
-          {kind === 'paper' && scope === 'agency' && (
-            <TextField
-              label={strings.PAPER_DOCUMENT}
-              value={paperDocument}
-              onChange={(event) => setPaperDocument(event.target.value)}
-              helperText={strings.PAPER_DOCUMENT_HELP}
-              slotProps={{ htmlInput: { maxLength: 255 } }}
-            />
-          )}
-
           {kind === 'credit' && (
             <TextField
               required
@@ -738,27 +787,163 @@ const AddExpenseWizard = ({
             />
           )}
 
-          {kind === 'fixed' && (
-            <TextField
-              select
-              label={strings.PAID_HOW}
-              value={paidHow}
-              onChange={(event) => setPaidHow(event.target.value as 'unpaid' | 'cash' | 'bank')}
-            >
-              <MenuItem value="unpaid">{strings.NOT_PAID_YET}</MenuItem>
-              <MenuItem value="cash">{strings.PAID_CASH}</MenuItem>
-              <MenuItem value="bank">{strings.PAID_BANK}</MenuItem>
-            </TextField>
-          )}
-
-          <TextField
-            label={strings.NOTE}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            slotProps={{ htmlInput: { maxLength: 1000 } }}
-          />
-
           {preview && <Alert severity="info">{preview}</Alert>}
+
+          <Button
+            variant="text"
+            className="agency-maintenance__more-toggle"
+            aria-expanded={moreOpen}
+            startIcon={moreOpen ? <ExpandLessRoundedIcon /> : <ExpandMoreRoundedIcon />}
+            onClick={() => setMoreOpen((openNow) => !openNow)}
+          >
+            {moreOpen ? strings.LESS_OPTIONS : strings.MORE_OPTIONS}
+          </Button>
+
+          {moreOpen && (
+            <>
+              <div>
+                <Typography component="h3" className="agency-maintenance__wizard-label">{strings.KIND}</Typography>
+                <div className="agency-maintenance__kind-chips" role="group" aria-label={strings.KIND}>
+                  {visibleKinds.map((value) => (
+                    <Button
+                      key={value}
+                      variant={kind === value ? 'contained' : 'outlined'}
+                      className="agency-maintenance__kind-chip"
+                      aria-pressed={kind === value}
+                      onClick={() => pickKind(value)}
+                    >
+                      {kindLabel(value)}
+                    </Button>
+                  ))}
+                </div>
+                <p className="agency-maintenance__hint">{kindHelp(kind, scope)}</p>
+                {!canSeeCredit && canSeeRecurrent && (
+                  <p className="agency-maintenance__hint">{strings.CREDIT_HIDDEN_NOTE}</p>
+                )}
+              </div>
+
+              <MaintenanceTypeSelect
+                categories={pickerCategories}
+                value={taxPaper ? 'kind:tax' : categoryId ? `cat:${categoryId}` : ''}
+                onSelect={(value) => {
+                  if (value === 'kind:tax') {
+                    setTaxPaper(true)
+                    setCategoryId('')
+                    return
+                  }
+                  setTaxPaper(false)
+                  setCategoryId(value.startsWith('cat:') ? value.slice(4) : '')
+                  setDuplicateWarned(false)
+                }}
+                usualSystemKeys={USUAL_TYPE_KEYS[scope][kind]}
+                specials={kind === 'paper' ? [{ value: 'kind:tax', label: strings.TAX }] : []}
+                systemLabel={systemLabel}
+                label={strings.TYPE}
+                helperText={canManageTypes ? strings.TYPE_HELP : strings.ASK_OWNER_TYPE}
+                required
+                canManageTypes={canManageTypes}
+                onAddType={() => setAddTypeOpen(true)}
+                onManageTypes={() => setManageTypesOpen(true)}
+              />
+
+              {scope === 'car' && kind === 'fixed' && !!carId && (
+                <Autocomplete
+                  options={contractOptions}
+                  value={selectedContract}
+                  onChange={(_event, value) => setBookingId(value?._id || '')}
+                  getOptionLabel={(option) => (option.from ? contractLabel(option) : (option._id || ''))}
+                  isOptionEqualToValue={(option, value) => option._id === value._id}
+                  noOptionsText={strings.CONTRACT_SEARCH}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label={strings.CONTRACT_OPTIONAL}
+                      placeholder={strings.CONTRACT_SEARCH}
+                      helperText={strings.CONTRACT_HELP}
+                    />
+                  )}
+                />
+              )}
+              {scope === 'agency' && !!suppliers?.length && (
+                <TextField
+                  select
+                  required
+                  label={strings.AGENCY_SELECT}
+                  value={supplier}
+                  onChange={(event) => setSupplier(event.target.value)}
+                >
+                  <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
+                  {suppliers.map((row) => (
+                    <MenuItem key={row._id} value={row._id}>{row.fullName || row.email}</MenuItem>
+                  ))}
+                </TextField>
+              )}
+
+              <TextField
+                label={identityLabel}
+                value={identity}
+                onChange={(event) => {
+                  setIdentity(event.target.value)
+                  setDuplicateWarned(false)
+                }}
+                helperText={kind === 'recurrent' ? strings.IDENTITY_HELP : undefined}
+                slotProps={{ htmlInput: { maxLength: 160 } }}
+              />
+
+              {kind !== 'fixed' && (
+                <TextField
+                  select
+                  required
+                  label={strings.FREQUENCY}
+                  value={frequency}
+                  onChange={(event) => setFrequency(event.target.value as bookcarsTypes.RecurringFrequency)}
+                >
+                  <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
+                  {RECURRING_FREQUENCIES.map((value) => (
+                    <MenuItem key={value} value={value}>{frequencyLabel(value)}</MenuItem>
+                  ))}
+                </TextField>
+              )}
+              {kind !== 'fixed' && frequency === bookcarsTypes.RecurringFrequency.Custom && (
+                <TextField
+                  required
+                  label={recurringStrings.FIELD_FREQUENCY_MONTHS}
+                  type="number"
+                  value={frequencyMonths}
+                  onChange={(event) => setFrequencyMonths(event.target.value)}
+                  slotProps={{ htmlInput: { min: 1, max: 60, step: 1, inputMode: 'numeric', dir: 'ltr' } }}
+                />
+              )}
+
+              {kind !== 'paper' && (
+                <TextField
+                  required
+                  label={kind === 'fixed' ? strings.DATE : strings.FIRST_DUE}
+                  type="date"
+                  value={date}
+                  onChange={(event) => setDate(event.target.value)}
+                  slotProps={{ inputLabel: { shrink: true } }}
+                />
+              )}
+
+              {kind === 'paper' && scope === 'agency' && (
+                <TextField
+                  label={strings.PAPER_DOCUMENT}
+                  value={paperDocument}
+                  onChange={(event) => setPaperDocument(event.target.value)}
+                  helperText={strings.PAPER_DOCUMENT_HELP}
+                  slotProps={{ htmlInput: { maxLength: 255 } }}
+                />
+              )}
+
+              <TextField
+                label={strings.NOTE}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                slotProps={{ htmlInput: { maxLength: 1000 } }}
+              />
+            </>
+          )}
         </DialogContent>
         <DialogActions className="agency-maintenance__dialog-actions">
           <Button onClick={onClose} disabled={saving}>{strings.CANCEL}</Button>
