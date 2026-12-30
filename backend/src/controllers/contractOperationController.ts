@@ -737,7 +737,7 @@ throw new Error('CONTRACT_OPERATION_FAILED')
  res.status(404).send('Contract not found'); return 
 }
     if (code === 'TRASHED') {
- await cleanupTemp(); res.status(409).send(trashedMessage('booking')); return 
+ res.status(409).send(trashedMessage('booking')); return
 }
     if (code === 'PHOTO_REQUIRED') {
  res.status(400).send(`A photo is required for the ${type === bookcarsTypes.InspectionType.Handover ? 'handover' : 'return'} inspection`); return 
@@ -843,7 +843,7 @@ export const uploadFile = async (req: Request, res: Response) => {
 }
     // GA-PAR-22: no file may be added to a trashed contract.
     if (booking.deletedAt) {
- res.status(409).send(trashedMessage('booking')); return
+ await cleanupTemp(); res.status(409).send(trashedMessage('booking')); return
 }
     const ext = path.extname(file.originalname).toLowerCase()
     const requestedKind = req.body?.kind
