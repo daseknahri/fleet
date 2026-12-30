@@ -101,12 +101,12 @@ services:
       context: .
       dockerfile: ./backend/Dockerfile
       args:
-        # R13-INF-08: bake the deploy commit into the image so /health
-        # reports it even if BC_GIT_COMMIT is not set in Coolify env.
-        # Set GIT_COMMIT in Coolify env (available at build time) to
-        # the deploy commit before Redeploy; a runtime BC_GIT_COMMIT
-        # still wins over the baked value, and with neither set /health
-        # reports 'unknown', as before.
+        # R29 (gap-hunt #2): bake-only stamp. Set GIT_COMMIT in
+        # Coolify env to the deploy head BEFORE Redeploy; it is
+        # consumed at build time by all three images (backend
+        # .build-commit, admin/frontend version.json). Editing it
+        # and restarting without a rebuild restamps nothing -
+        # /health and /version.json keep reporting the baked head.
         GIT_COMMIT: ${GIT_COMMIT:-}
     # R13-INF-01 (round 14) — env_file DROPPED: backend/.env.docker must
     # no longer feed the container, so Coolify env is the only
@@ -163,9 +163,9 @@ services:
       # BC_ADMIN_EMAIL, which wins here. Remove the default once the
       # pilot's Coolify env sets BC_ADMIN_EMAIL explicitly.
       BC_ADMIN_EMAIL: ${BC_ADMIN_EMAIL:-admin@fleetrent.local}
-      # Runtime commit wins; GIT_COMMIT (build arg) is the fallback so
-      # setting only GIT_COMMIT still reports the deploy commit.
-      BC_GIT_COMMIT: ${BC_GIT_COMMIT:-${GIT_COMMIT:-}}
+      # R29: no runtime commit env is forwarded on purpose. The
+      # stamp is baked into the image at build time (GIT_COMMIT
+      # build arg above); a runtime value must not override it.
       # Business defaults (code defaults in env.config.ts).
       BC_BASE_CURRENCY: ${BC_BASE_CURRENCY:-MAD}
       BC_DEFAULT_LANGUAGE: ${BC_DEFAULT_LANGUAGE:-fr}
@@ -267,6 +267,8 @@ services:
       context: .
       dockerfile: ./admin/Dockerfile
       args:
+        # R29: baked into build/version.json; deploy-verify asserts it.
+        GIT_COMMIT: ${GIT_COMMIT:-}
         VITE_BC_WEBSITE_NAME: ${VITE_BC_WEBSITE_NAME:-Gestion Auto}
         VITE_BC_API_HOST: ${VITE_BC_API_HOST:-https://api.gestionauto.ibnbatoutaweb.com}
         VITE_BC_CONTACT_EMAIL: ${VITE_BC_CONTACT_EMAIL:-}
@@ -291,6 +293,8 @@ services:
       context: .
       dockerfile: ./frontend/Dockerfile
       args:
+        # R29: baked into build/version.json; deploy-verify asserts it.
+        GIT_COMMIT: ${GIT_COMMIT:-}
         VITE_BC_WEBSITE_NAME: ${VITE_BC_WEBSITE_NAME:-Gestion Auto}
         VITE_BC_API_HOST: ${VITE_BC_API_HOST:-https://api.gestionauto.ibnbatoutaweb.com}
         VITE_BC_CONTACT_EMAIL: ${VITE_BC_CONTACT_EMAIL:-}

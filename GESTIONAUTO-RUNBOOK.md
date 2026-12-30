@@ -29,9 +29,13 @@ GET http://127.0.0.1:4002/health                            (local dev)
   - `status: "ok"` + `db: "ok"` means the backend answered **and** a real
     MongoDB ping succeeded (not a hardcoded ok).
   - `version` is the backend `package.json` version; `commit` is the
-    deployed commit SHA from the `BC_GIT_COMMIT` environment variable, or
-    `"unknown"` when the deploy does not set it. Set `BC_GIT_COMMIT` in the
-    Coolify environment so `/health` reports the deployed commit — that is
+    deployed commit SHA baked into the image at build time from the
+    `GIT_COMMIT` build arg (R29 bake-only: backend `.build-commit`,
+    admin/frontend `/version.json`), or `"unknown"` when the image was
+    built unstamped. Set `GIT_COMMIT` in the Coolify environment
+    BEFORE redeploying so the rebuilt images report the deployed
+    commit; editing env and restarting an old image restamps
+    nothing, by design — that is
     how a deploy is proven to have swapped containers (§3.4).
   - The response carries **no secrets, connection strings, env values, or
     internal topology** — only the four fields above.
@@ -137,7 +141,8 @@ docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
   If a tag still shows the previous commit after a "Success" deploy, the
   deploy did **not** swap the containers — see §3.4.
 - Cross-check with `/health`: `commit` must equal the deployed SHA
-  (once `BC_GIT_COMMIT` is set in the Coolify environment).
+  (baked at build time from the `GIT_COMMIT` build arg; admin and
+  frontend `/version.json` must show the same SHA).
 
 ## 2. What is monitored, and what is not (honest state)
 
@@ -214,8 +219,12 @@ alone does NOT prove a deploy.**
 
 1. After every deploy, verify **both**:
    - `docker ps` image tags match the deployed commit (`ga-deploy` head);
-   - `/health` `commit` equals the deployed SHA (once `BC_GIT_COMMIT`
-     is set in the Coolify environment).
+   - `/health` `commit` and admin/frontend `/version.json` `commit`
+     all equal the deployed SHA (baked from the `GIT_COMMIT` build
+     arg; a runtime env edit cannot restamp an old image, and a
+     stale admin/frontend stamp means a partial build). Run
+     `scripts/deploy-verify.mjs --deploy` with `--admin-url` and
+     `--frontend-url` - it asserts all three.
 2. If either check still shows the old commit: the deploy did not swap.
    Do **not** report the deploy as done. Redeploy from Coolify, then
    re-verify. If a second redeploy still does not swap, escalate to the

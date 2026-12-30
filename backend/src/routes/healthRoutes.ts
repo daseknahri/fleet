@@ -6,6 +6,7 @@ import * as databaseHelper from '../utils/databaseHelper'
 import * as env from '../config/env.config'
 import { evaluateBackupHealth } from '../utils/backupHealth'
 import { collectDiskHealth } from '../utils/diskHealth'
+import { readBakedCommit } from '../utils/buildCommit'
 import { redis } from '../config/redis'
 
 const routes = express.Router()
@@ -44,17 +45,6 @@ const getVersion = async (): Promise<string> => {
     cachedVersion = 'unknown'
   }
   return cachedVersion
-}
-
-/**
- * Deployment commit SHA, supplied by the deploy environment as
- * BC_GIT_COMMIT (runtime, wins) or baked into the image at build time
- * from the GIT_COMMIT build arg (R13-INF-08 fallback). 'unknown' when
- * neither is set — the endpoint never invents one.
- */
-const getCommit = (): string => {
-  const commit = (process.env.BC_GIT_COMMIT || '').trim()
-  return commit || 'unknown'
 }
 
 /**
@@ -121,7 +111,10 @@ routes.get('/health', async (_req, res) => {
     missingIndexes: missingAll.map((miss) => `${miss.model}.${miss.indexName}`),
     missingPerfIndexes: (missingPerf || []).map((miss) => `${miss.model}.${miss.indexName}`),
     version: await getVersion(),
-    commit: getCommit(),
+    // R29 bake-only stamp: .build-commit written at image build
+    // from the GIT_COMMIT build arg; runtime env never consulted,
+    // so an env edit + restart cannot restamp an old image.
+    commit: await readBakedCommit(),
     // Round 6: mail state missing/catcher/ok, booleans only (no host,
     // user or From). 'catcher'/'missing' in production means reset and
     // activation mail is NOT delivered; boot already refused that

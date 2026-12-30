@@ -17,6 +17,11 @@ RUN npm ci --fetch-retries=5 --fetch-retry-mintimeout=10000 \
 # copy-per-client deployment overrides them via compose build args
 # (Coolify env), no source edit. Shell env wins over the copied
 # .env.docker in Vite's loadEnv.
+# R29 (gap-hunt #2): deploy commit build arg, baked into
+# build/version.json after the SPA build (see below) so
+# deploy-verify can prove THIS image was rebuilt, not just
+# the backend. Empty/TODO stamps "unknown" and fails verify.
+ARG GIT_COMMIT=
 ARG VITE_BC_WEBSITE_NAME=Gestion Auto
 ARG VITE_BC_API_HOST=https://api.gestionauto.ibnbatoutaweb.com
 # Contact email is build-time too (legal pages, pricing CTA, contact
@@ -28,6 +33,12 @@ ENV VITE_BC_WEBSITE_NAME=$VITE_BC_WEBSITE_NAME
 ENV VITE_BC_API_HOST=$VITE_BC_API_HOST
 ENV VITE_BC_CONTACT_EMAIL=$VITE_BC_CONTACT_EMAIL
 RUN npm run build
+# R29: bake the commit stamp next to the SPA shell. Only a
+# hex SHA is emitted; anything else (empty, TODO placeholder,
+# free text) becomes "unknown" - never an operator claim,
+# and no shell/JSON injection through the build arg.
+RUN case "$GIT_COMMIT" in ""|*[!0-9a-fA-F]*) commit=unknown ;; *) commit="$GIT_COMMIT" ;; esac; \
+    printf '{"commit":"%s","component":"admin"}\n' "$commit" > build/version.json
 
 # R13-INF-10: base pinned to the exact image stable-alpine resolved to
 # on 2026-12-09 (digest-verified against Docker Hub: nginx 1.30.8).

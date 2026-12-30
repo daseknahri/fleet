@@ -92,6 +92,28 @@ const withHealthServer = async (body: unknown, fn: (baseUrl: string) => Promise<
   }
 }
 
+// R29: --deploy also asserts the baked admin/frontend
+// /version.json stamps, so the mock deploy needs both origins.
+const withVersionServers = async (fn: (adminUrl: string, frontendUrl: string) => Promise<void>) => {
+  const servers: http.Server[] = []
+  const start = async (component: string) => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ commit: 'abc1234deadbeef', component }))
+    })
+    servers.push(server)
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    return `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  }
+  try {
+    await fn(await start('admin'), await start('frontend'))
+  } finally {
+    servers.forEach((server) => server.close())
+  }
+}
+
 const writeEnvFixtures = (dir: string, backupEnvLines: string[]) => {
   const appEnv = path.join(dir, 'coolify-env.txt')
   fs.writeFileSync(appEnv, [
@@ -102,7 +124,7 @@ const writeEnvFixtures = (dir: string, backupEnvLines: string[]) => {
     'BC_SMTP_HOST=fixture', 'BC_SMTP_PORT=587', 'BC_SMTP_USER=fixture',
     'BC_SMTP_PASS=fixture', 'BC_SMTP_FROM=fixture@example.co.ma',
     'BC_BACKUP_STAMP_FILE=/bookcars/backend/logs/backup-last-at.txt',
-    'BC_GIT_COMMIT=abc1234deadbeef',
+    'GIT_COMMIT=abc1234deadbeef',
     '',
   ].join('\n'))
   const backupEnv = path.join(dir, 'backup-job.env')
@@ -119,14 +141,19 @@ describe('R28 deploy-verify against mock /health (disk + backup CDN)', () => {
       'BC_BACKUP_STAMP_FILE=/bookcars/backend/logs/backup-last-at.txt',
     ])
     await withHealthServer(goodHealth(), async (baseUrl) => {
-      const run = await runNode(path.join(root, 'scripts/deploy-verify.mjs'), [
-        '--base-url', baseUrl, '--deploy', '--expect-commit', 'abc1234',
-        '--env-file', appEnv, '--backup-env-file', backupEnv,
-      ])
-      expect(run.out).toContain('PASS disk.state')
-      expect(run.out).toContain('PASS env.backupCdn')
-      expect(run.out).toContain('PASS env.mail')
-      expect(run.code).toBe(0)
+      await withVersionServers(async (adminUrl, frontendUrl) => {
+        const run = await runNode(path.join(root, 'scripts/deploy-verify.mjs'), [
+          '--base-url', baseUrl, '--deploy', '--expect-commit', 'abc1234',
+          '--admin-url', adminUrl, '--frontend-url', frontendUrl,
+          '--env-file', appEnv, '--backup-env-file', backupEnv,
+        ])
+        expect(run.out).toContain('PASS disk.state')
+        expect(run.out).toContain('PASS admin.commit')
+        expect(run.out).toContain('PASS frontend.commit')
+        expect(run.out).toContain('PASS env.backupCdn')
+        expect(run.out).toContain('PASS env.mail')
+        expect(run.code).toBe(0)
+      })
     })
   }, 30000)
 
@@ -143,13 +170,16 @@ describe('R28 deploy-verify against mock /health (disk + backup CDN)', () => {
       volumes: [{ label: 'cdn', state: 'low', freeBytes: 1000000000, totalBytes: 100000000000, freePct: 1 }],
     }
     await withHealthServer(low, async (baseUrl) => {
-      const run = await runNode(path.join(root, 'scripts/deploy-verify.mjs'), [
-        '--base-url', baseUrl, '--deploy', '--expect-commit', 'abc1234',
-        '--env-file', appEnv, '--backup-env-file', backupEnv,
-      ])
-      expect(run.out).toContain('PASS http.status')
-      expect(run.out).toContain('FAIL disk.state')
-      expect(run.code).toBe(1)
+      await withVersionServers(async (adminUrl, frontendUrl) => {
+        const run = await runNode(path.join(root, 'scripts/deploy-verify.mjs'), [
+          '--base-url', baseUrl, '--deploy', '--expect-commit', 'abc1234',
+          '--admin-url', adminUrl, '--frontend-url', frontendUrl,
+          '--env-file', appEnv, '--backup-env-file', backupEnv,
+        ])
+        expect(run.out).toContain('PASS http.status')
+        expect(run.out).toContain('FAIL disk.state')
+        expect(run.code).toBe(1)
+      })
     })
     const old = goodHealth() as Record<string, unknown>
     delete old.disk
@@ -167,12 +197,15 @@ describe('R28 deploy-verify against mock /health (disk + backup CDN)', () => {
       'BC_BACKUP_STAMP_FILE=/bookcars/backend/logs/backup-last-at.txt',
     ])
     await withHealthServer(goodHealth(), async (baseUrl) => {
-      const run = await runNode(path.join(root, 'scripts/deploy-verify.mjs'), [
-        '--base-url', baseUrl, '--deploy', '--expect-commit', 'abc1234',
-        '--env-file', appEnv, '--backup-env-file', backupEnv,
-      ])
-      expect(run.out).toContain('FAIL env.backupCdn')
-      expect(run.code).toBe(1)
+      await withVersionServers(async (adminUrl, frontendUrl) => {
+        const run = await runNode(path.join(root, 'scripts/deploy-verify.mjs'), [
+          '--base-url', baseUrl, '--deploy', '--expect-commit', 'abc1234',
+          '--admin-url', adminUrl, '--frontend-url', frontendUrl,
+          '--env-file', appEnv, '--backup-env-file', backupEnv,
+        ])
+        expect(run.out).toContain('FAIL env.backupCdn')
+        expect(run.code).toBe(1)
+      })
     })
   }, 30000)
 })

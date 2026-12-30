@@ -49,18 +49,22 @@ fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
 | Subscription / entity / legal | `BC_SUBSCRIPTION_*` (founding 149/0/ruled), `BC_PLATFORM_ENTITY_*`, `BC_PLATFORM_RIB`, `BC_LEGAL_REVIEWED` - all forwarded by compose, empty entity = non-fiscal invoices |
 | Locale defaults | `BC_BASE_CURRENCY`, `BC_DEFAULT_LANGUAGE`, `BC_TIMEZONE`, `BC_WHATSAPP_CLAIM_EXPIRY_DAYS` |
 | Backup truth | `BC_BACKUP_STAMP_FILE` (drill-verified stamp on the backend_logs volume) + `BC_BACKUP_LAST_AT` / `BC_BACKUP_MAX_AGE_HOURS` |
-| Deploy pin | `GIT_COMMIT` + `BC_GIT_COMMIT` = ga-deploy head, CI green first |
+| Deploy pin | `GIT_COMMIT` (build arg only, R29 bake-only stamp in backend `.build-commit` + admin/frontend `/version.json`) = ga-deploy head, set before building, CI green first; no runtime commit env - editing env + restarting an old image restamps nothing |
 
 ## Rules that do not change per client
 
 - Deploy only from `ga-deploy`, only after hosted CI is green on
   that commit and the host gate is green-green; one redeploy, then
-  verify `/health` reports the commit.
+  verify `/health` and admin/frontend `/version.json` report the baked commit.
   The gate is in the repo: `node scripts/deploy-verify.mjs
   --base-url https://api.<domain> --deploy --expect-commit <head>
+  --admin-url https://admin.<domain> --frontend-url https://<domain>
   --env-file <coolify-env.txt> --backup-env-file <backup-job env>`
-  (health mail/backup/disk/indexes/commit + env brand23/price/
-  BC_SMTP-or-ack/backup stamp + backup-job `BC_BACKUP_CDN_DIR`);
+  (health mail/backup/disk/indexes/baked commit + admin/frontend
+  `/version.json` baked commits + env brand23/price/
+  BC_SMTP-or-ack/backup stamp/`GIT_COMMIT` + backup-job
+  `BC_BACKUP_CDN_DIR`; a missing/stale admin or frontend stamp
+  fails - a partial build is not a deploy);
   exit 0 required before calling the deploy done.
 - No TEST data, no seed supplier name, on a paying client's stack.
   A new agency is created hidden (`publiclyListed=false` by default;

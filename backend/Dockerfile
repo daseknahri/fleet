@@ -4,17 +4,19 @@
 # 2026-12-09 (digest-verified against Docker Hub: node 26.15.0), so
 # rebuilds are reproducible instead of silently tracking the LTS line.
 FROM node:26.15.0-alpine
-# R13-INF-08: bake the deploy commit into the image as the /health
-# commit fallback. The build arg comes from compose (GIT_COMMIT, set
-# in Coolify env per deploy); a runtime BC_GIT_COMMIT still wins over
-# this baked value, and with neither set /health reports 'unknown'
-# as before.
-ARG GIT_COMMIT
-ENV BC_GIT_COMMIT=${GIT_COMMIT:-}
+# R29 (gap-hunt #2): bake-only deploy commit stamp. GIT_COMMIT is a
+# build arg (compose forwards it from Coolify env at BUILD time);
+# after COPY it is written to .build-commit, the only source
+# /health reads. There is deliberately no ENV stamp: a runtime env
+# edit + restart of an old image must not restamp it. Empty/TODO
+# builds stamp nothing and /health reports 'unknown', which
+# deploy-verify --deploy fails.
+ARG GIT_COMMIT=
 WORKDIR /bookcars/backend
 COPY ./backend ./
 COPY ./backend/.env.docker .env
 COPY ./packages /bookcars/packages
+RUN printf '%s' "$GIT_COMMIT" > ./.build-commit
 # R13-INF-10: npm ci (exact lockfile reproduction) instead of npm install.
 # The lockfile was re-synced for this: easy-currencies 1.10.2 was
 # declared in package.json but missing from the lock, so npm ci

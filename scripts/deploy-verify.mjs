@@ -5,7 +5,12 @@
 // it). R28 also asserts /health disk state (gap-hunt #5) and the
 // backup-job env incl. BC_BACKUP_CDN_DIR (R27 fail-loud), and
 // accepts the real Coolify SMTP names BC_SMTP_* (provision/compose)
-// alongside the legacy SMTP_* set.
+// alongside the legacy SMTP_* set. R29 (gap-hunt #2): the commit
+// stamp is bake-only (backend .build-commit, admin/frontend
+// /version.json, all from the GIT_COMMIT build arg; runtime env
+// cannot restamp an old image) and --deploy asserts all three
+// images, so a partial build (backend rebuilt, admin/frontend
+// stale or skipped) fails instead of passing on the API alone.
 //
 // WHY: GET /health returns HTTP 200 even when mail goes to a catcher and
 // no backup stamp exists (healthRoutes.ts by design: first deploy must
@@ -16,11 +21,16 @@
 // USAGE:
 //   node scripts/deploy-verify.mjs --base-url https://<backend-host> [options]
 //   node scripts/deploy-verify.mjs --base-url http://127.0.0.1:4402 --deploy \
-//        --expect-commit <head> --env-file coolify-env.txt \
+//        --expect-commit <head> --admin-url https://admin.<domain> \
+//        --frontend-url https://<domain> --env-file coolify-env.txt \
 //        --backup-env-file backup-job.env
 //
 // OPTIONS:
 //   --base-url <url>          backend origin (or env GA_BASE_URL). Required.
+//   --admin-url <url>         admin origin (or GA_ADMIN_URL); its baked
+//                             /version.json commit is asserted. Required
+//                             under --deploy (missing = FAIL, partial build).
+//   --frontend-url <url>      frontend origin (or GA_FRONTEND_URL); same.
 //   --health-path <path>      default /health
 //   --expect-commit <sha>     commit must prefix-match (either direction)
 //   --expect-version <v>      version must equal exactly
@@ -42,7 +52,9 @@
 //                             CDN half is WARN-unverified, never
 //                             silently assumed.
 //   --deploy                  strict gate: requires --expect-commit AND
-//                             at least one --env-file; skips become FAIL
+//                             at least one --env-file AND --admin-url AND
+//                             --frontend-url stamps matching the head;
+//                             skips become FAIL
 //   --timeout-ms N            default 10000
 //
 // EXIT: 0 = all assertions pass (WARNs allowed, printed) |
@@ -80,14 +92,16 @@ const BOOKING_PERF_LABELS = [
 
 const args = process.argv.slice(2)
 if (args.includes('--help') || args.includes('-h')) {
-  console.log('Usage: node scripts/deploy-verify.mjs --base-url <url> [--deploy --expect-commit <sha> --env-file <file>...] [--backup-env-file <file>...] [--allow-catcher-ack] [--allow-unknown-commit] [--backup-max-age-hours N] [--health-path /health] [--timeout-ms N]')
-  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/commit) + env names (brand23/price/SMTP-or-ack/backup stamp/backup CDN). Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed.')
+  console.log('Usage: node scripts/deploy-verify.mjs --base-url <url> [--deploy --expect-commit <sha> --admin-url <url> --frontend-url <url> --env-file <file>...] [--backup-env-file <file>...] [--allow-catcher-ack] [--allow-unknown-commit] [--backup-max-age-hours N] [--health-path /health] [--timeout-ms N]')
+  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + env names (brand23/price/SMTP-or-ack/backup stamp/backup CDN/GIT_COMMIT build arg). Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed.')
   process.exit(0)
 }
 const opt = { envFiles: [], backupEnvFiles: [], healthPath: '/health', backupMaxAgeHours: 36, timeoutMs: 10000 }
 for (let i = 0; i < args.length; i++) {
   const a = args[i]; const next = () => args[++i]
   if (a === '--base-url') opt.baseUrl = next()
+  else if (a === '--admin-url') opt.adminUrl = next()
+  else if (a === '--frontend-url') opt.frontendUrl = next()
   else if (a === '--health-path') opt.healthPath = next()
   else if (a === '--expect-commit') opt.expectCommit = next()
   else if (a === '--expect-version') opt.expectVersion = next()
@@ -101,6 +115,8 @@ for (let i = 0; i < args.length; i++) {
   else { console.error(`unknown argument: ${a}`); process.exit(2) }
 }
 opt.baseUrl = opt.baseUrl || process.env.GA_BASE_URL
+opt.adminUrl = opt.adminUrl || process.env.GA_ADMIN_URL
+opt.frontendUrl = opt.frontendUrl || process.env.GA_FRONTEND_URL
 if (!opt.baseUrl) { console.error('FAIL usage: --base-url <url> (or GA_BASE_URL) is required'); process.exit(2) }
 if (opt.deploy && !opt.expectCommit) { console.error('FAIL usage: --deploy requires --expect-commit <sha>'); process.exit(2) }
 if (opt.deploy && opt.envFiles.length === 0) { console.error('FAIL usage: --deploy requires at least one --env-file'); process.exit(2) }
@@ -207,12 +223,62 @@ if (opt.expectCommit) {
   const want = opt.expectCommit.trim().toLowerCase(); const got = commit.toLowerCase()
   got && got !== 'unknown' && (got.startsWith(want) || want.startsWith(got))
     ? pass('commit', `${commit} matches expected ${opt.expectCommit}`)
-    : fail('commit', `expected ${opt.expectCommit}, got ${JSON.stringify(body?.commit)} — wrong/unstamped build (set BC_GIT_COMMIT)`)
+    : fail('commit', `expected ${opt.expectCommit}, got ${JSON.stringify(body?.commit)} — wrong/unstamped build (rebuild the image with the GIT_COMMIT build arg; runtime env cannot restamp it)`)
 } else if (!commit || commit === 'unknown') {
   opt.allowUnknownCommit
     ? warn('commit', 'unknown (allowed by --allow-unknown-commit; local eye only)')
-    : fail('commit', 'unknown — build not stamped (BC_GIT_COMMIT); pass --expect-commit for a deploy claim')
+    : fail('commit', 'unknown — build not stamped (image built without the GIT_COMMIT build arg); pass --expect-commit for a deploy claim')
 } else pass('commit', commit)
+
+// Admin/frontend baked stamps (R29 gap-hunt #2): each SPA image
+// carries /version.json written at build time from the same
+// GIT_COMMIT build arg. Under --deploy both origins are required
+// and both stamps must match the expected head - a backend-only
+// rebuild (admin/frontend build failed, skipped, or not swapped)
+// FAILs here instead of passing on /health alone. A missing file
+// (pre-R29 image, 404), non-JSON, wrong component, 'unknown', or a
+// wrong SHA are all FAILs, never skips, when the URL is given.
+const commitMatches = (got, want) => {
+  const g = String(got || '').trim().toLowerCase()
+  const w = String(want || '').trim().toLowerCase()
+  return Boolean(g && g !== 'unknown' && w && (g.startsWith(w) || w.startsWith(g)))
+}
+const versionCommits = { admin: null, frontend: null }
+const assertVersionStamp = async (component, origin) => {
+  const name = `${component}.commit`
+  if (!origin) {
+    skip(name, `no --${component}-url given; ${component} image stamp unchecked (partial build would pass)`)
+    return
+  }
+  const versionUrl = origin.replace(/\/+$/, '') + '/version.json'
+  let status = null; let vbody = null
+  try {
+    const res = await fetch(versionUrl, { method: 'GET', signal: AbortSignal.timeout(opt.timeoutMs), headers: { accept: 'application/json' } })
+    status = res.status
+    const text = await res.text()
+    try { vbody = JSON.parse(text) } catch { vbody = null }
+  } catch (e) {
+    fail(name, `GET ${versionUrl} failed (${e.cause?.message || e.message}) - ${component} stamp unverifiable, partial build not proven`)
+    return
+  }
+  const got = typeof vbody?.commit === 'string' ? vbody.commit.trim() : ''
+  versionCommits[component] = got || null
+  if (status !== 200 || !vbody) {
+    fail(name, `GET ${versionUrl} HTTP ${status}${vbody ? '' : ' non-JSON'} - no baked /version.json (pre-R29 or unstamped ${component} image); rebuild it with the GIT_COMMIT build arg`)
+  } else if (vbody.component !== component) {
+    fail(name, `/version.json component=${JSON.stringify(vbody.component)}, expected ${component} - wrong origin or swapped admin/frontend URLs`)
+  } else if (opt.expectCommit) {
+    commitMatches(got, opt.expectCommit)
+      ? pass(name, `${got} matches expected ${opt.expectCommit}`)
+      : fail(name, `expected ${opt.expectCommit}, got ${JSON.stringify(vbody.commit)} - stale/unstamped ${component} image (partial build); rebuild it with the GIT_COMMIT build arg`)
+  } else if (!got || got === 'unknown') {
+    opt.allowUnknownCommit
+      ? warn(name, 'unknown (allowed by --allow-unknown-commit; local eye only)')
+      : fail(name, 'unknown - image built without the GIT_COMMIT build arg; pass --expect-commit for a deploy claim')
+  } else pass(name, got)
+}
+await assertVersionStamp('admin', opt.adminUrl)
+await assertVersionStamp('frontend', opt.frontendUrl)
 
 // ---- env-file assertions (names only; values never printed) ----
 const readEnvFiles = (files) => {
@@ -265,9 +331,18 @@ if (opt.envFiles.length === 0) {
   ;(present('BC_BACKUP_LAST_AT') || present('BC_BACKUP_STAMP_FILE'))
     ? pass('env.backup', 'BC_BACKUP_LAST_AT or BC_BACKUP_STAMP_FILE set (stamp source wired)')
     : fail('env.backup', 'neither BC_BACKUP_LAST_AT nor BC_BACKUP_STAMP_FILE set — /health backup can never go ok')
-  present('BC_GIT_COMMIT')
-    ? pass('env.commit', 'BC_GIT_COMMIT present (build will be stamped)')
-    : warn('env.commit', 'BC_GIT_COMMIT not in env file — ensure the deploy stamps it another way')
+  // R29: GIT_COMMIT is the build-arg source for all three baked
+  // stamps. A runtime BC_GIT_COMMIT in the env file stamps nothing
+  // (compose does not forward it, /health never reads it) - warn so
+  // nobody trusts it, and fail when the build arg itself is absent.
+  if (present('GIT_COMMIT')) {
+    pass('env.commit', 'GIT_COMMIT present (build arg stamps backend/admin/frontend images)')
+  } else {
+    fail('env.commit', 'GIT_COMMIT missing/empty in env file - images would bake an unknown stamp; set it to the deploy head before building')
+  }
+  if (present('BC_GIT_COMMIT')) {
+    warn('env.commit.runtimeIgnored', 'BC_GIT_COMMIT is set but ignored since R29 (bake-only stamp); remove it so nobody trusts a runtime claim')
+  }
 }
 
 // Backup-job env (R27 CDN fail-loud + R28 #3): the job env lives on
@@ -299,6 +374,7 @@ const summary = {
   },
   failedChecks: failed.map((c) => c.name),
   version: body?.version ?? null, commit: body?.commit ?? null,
+  adminCommit: versionCommits.admin, frontendCommit: versionCommits.frontend,
   checks,
 }
 console.log(JSON.stringify(summary, null, 2))

@@ -130,7 +130,10 @@ describe('R24 provision pack boots as written (gap-hunt #2)', () => {
     expect(vars.BC_BACKUP_STAMP_FILE).toBe('/bookcars/backend/logs/backup-last-at.txt')
     expect(vars.BC_BACKUP_MAX_AGE_HOURS).toBe('36')
     expect('BC_BACKUP_LAST_AT' in vars).toBe(true)
-    expect('BC_GIT_COMMIT' in vars).toBe(true)
+    // R29 bake-only stamp: the pack emits the GIT_COMMIT build arg
+    // only; a runtime BC_GIT_COMMIT stamps nothing and is not emitted.
+    expect('GIT_COMMIT' in vars).toBe(true)
+    expect('BC_GIT_COMMIT' in vars).toBe(false)
     // R27 (gap-hunt #5): the checklist emits the runnable backup-job
     // env block + command; those job vars stay OUT of the app env
     // file so the compose-parity allowlist below stays empty (the
@@ -170,7 +173,7 @@ describe('R24 provision <-> compose <-> Dockerfile parity (gap-hunt #3)', () => 
   test('compose forwards the previously dropped backend vars', () => {
     const compose = read('docker-compose.prod.yml')
     const forwarded = [
-      'BC_ADMIN_EMAIL', 'BC_GIT_COMMIT', 'BC_BASE_CURRENCY',
+      'BC_ADMIN_EMAIL', 'GIT_COMMIT', 'BC_BASE_CURRENCY',
       'BC_DEFAULT_LANGUAGE', 'BC_TIMEZONE', 'BC_WHATSAPP_CLAIM_EXPIRY_DAYS',
       'BC_SUBSCRIPTION_MONTHLY_MAD', 'BC_SUBSCRIPTION_SETUP_MAD',
       'BC_SUBSCRIPTION_CURRENCY', 'BC_SUBSCRIPTION_TRIAL_DAYS',

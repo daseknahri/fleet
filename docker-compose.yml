@@ -52,6 +52,10 @@ services:
     build: 
       context: .
       dockerfile: ./backend/Dockerfile
+      args:
+        # R29 bake-only stamp; empty locally = 'unknown', set
+        # GIT_COMMIT=<head> to stamp a local build.
+        GIT_COMMIT: ${GIT_COMMIT:-}
     env_file: ./backend/.env.docker
     restart: always
     ports:
@@ -81,6 +85,10 @@ services:
     build: 
       context: .
       dockerfile: ./admin/Dockerfile
+      args:
+        # R29 bake-only stamp; empty locally = 'unknown', set
+        # GIT_COMMIT=<head> to stamp a local build.
+        GIT_COMMIT: ${GIT_COMMIT:-}
     restart: always
     depends_on:
       - bc-backend
@@ -91,6 +99,10 @@ services:
     build: 
       context: .
       dockerfile: ./frontend/Dockerfile
+      args:
+        # R29 bake-only stamp; empty locally = 'unknown', set
+        # GIT_COMMIT=<head> to stamp a local build.
+        GIT_COMMIT: ${GIT_COMMIT:-}
     restart: always
     depends_on:
       - bc-backend
