@@ -54,6 +54,7 @@ import { carImageStoredPaths } from '../utils/carImageDerivatives'
 import { issueAccountToken, peekAccountToken, consumeAccountToken, revokeAccountTokens, hashAccountToken } from '../utils/accountToken'
 import { contactMailGate } from '../utils/commercial'
 import { normalizeWhatsAppNumber, whatsappChangeAllowed } from '../utils/whatsappNumber'
+import { validatePassword } from '../utils/passwordPolicy'
 
 /**
  * Get status message as HTML.
@@ -336,11 +337,13 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       return
     }
     const { password } = body
-    // R10-NEW-09 — server-side minimum password length (the UI
-    // form enforces 6 chars, but the API accepted any length,
-    // including 3-character passwords).
-    if (typeof password !== 'string' || password.length < 6) {
-      res.status(400).send('Password must be at least 6 characters long')
+    // R33 (gap-hunt #4) - one password floor on every set path
+    // (utils/passwordPolicy): clients 8+, Admin/Supplier/Staff 10+,
+    // common passwords refused on all paths. Existing passwords are
+    // never invalidated; sign-in does not consult the policy.
+    const passwordCheck = validatePassword(password, userType)
+    if (!passwordCheck.ok) {
+      res.status(400).send(passwordCheck.message)
       return
     }
     const passwordHash = await authHelper.hashPassword(password)
@@ -707,10 +710,12 @@ export const create = async (req: Request, res: Response) => {
     // fields (priceChangeRate/supplierCarLimit) ride only the
     // admin->supplier path (agency callers can only create clients,
     // enforced above).
-    if (body.password !== undefined && body.password !== null && body.password !== ''
-      && (typeof body.password !== 'string' || body.password.length < 6)) {
-      res.status(400).send('Password must be at least 6 characters long')
-      return
+    if (body.password !== undefined && body.password !== null && body.password !== '') {
+      const passwordCheck = validatePassword(body.password, targetType)
+      if (!passwordCheck.ok) {
+        res.status(400).send(passwordCheck.message)
+        return
+      }
     }
     const passwordHash = body.password ? await authHelper.hashPassword(body.password) : undefined
     const { contracts } = body
@@ -1274,8 +1279,9 @@ export const activate = async (req: Request, res: Response) => {
       // R15 — minimum length on the plaintext (the schema only ever
       // saw the 60-char hash), checked before consuming the token
       // so a too-short attempt does not burn the link.
-      if (typeof password !== 'string' || password.length < 6) {
-        res.status(400).send('Password must be at least 6 characters long')
+      const passwordCheck = validatePassword(password, user.type)
+      if (!passwordCheck.ok) {
+        res.status(400).send(passwordCheck.message)
         return
       }
       // R15 — atomic single-use consume, purpose-bound
@@ -2910,10 +2916,13 @@ export const changePassword = async (req: Request, res: Response) => {
     }
     // end of security check
 
-    // R10-NEW-10 — same server-side minimum as sign-up: a
-    // password change must not accept a 3-character password.
-    if (typeof newPassword !== 'string' || newPassword.length < 6) {
-      res.status(400).send('Password must be at least 6 characters long')
+    // R33 (gap-hunt #4) - same password floor as every set path,
+    // by the target account's type (client 8+, privileged 10+,
+    // common refused). The current password is never re-judged:
+    // an existing weak password can always be changed away from.
+    const passwordCheck = validatePassword(newPassword, user.type)
+    if (!passwordCheck.ok) {
+      res.status(400).send(passwordCheck.message)
       return
     }
 
@@ -3003,7 +3012,7 @@ export const changePasswordForced = async (req: Request, res: Response) => {
     const email = helper.trim(emailFromBody, ' ').toLowerCase()
 
     if (typeof currentPassword !== 'string' || !currentPassword
-      || typeof newPassword !== 'string' || newPassword.length < 6) {
+      || !validatePassword(newPassword, bookcarsTypes.UserType.User).ok) {
       res.sendStatus(204)
       return
     }
@@ -3044,13 +3053,20 @@ export const changePasswordForced = async (req: Request, res: Response) => {
       res.sendStatus(204)
       return
     }
+    if (!validatePassword(newPassword, user.type).ok) {
+      // R33 - privileged floor (10+) for Admin/Supplier/Staff forced
+      // changes; same generic 204, the flag stays set for a retry
+      // with a stronger password.
+      res.sendStatus(204)
+      return
+    }
     if (newPassword === currentPassword) {
       // A forced change that keeps the one-time password is no change.
       res.sendStatus(204)
       return
     }
 
-    const passwordHash = await authHelper.hashPassword(newPassword)
+    const passwordHash = await authHelper.hashPassword(newPassword as string)
     user.password = passwordHash
     user.failedSignInAttempts = 0
     user.signInLockedUntil = undefined

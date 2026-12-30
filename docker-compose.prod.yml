@@ -259,6 +259,11 @@ services:
       BC_BACKUP_LAST_AT: ${BC_BACKUP_LAST_AT:-}
       BC_BACKUP_STAMP_FILE: ${BC_BACKUP_STAMP_FILE:-}
       BC_BACKUP_MAX_AGE_HOURS: ${BC_BACKUP_MAX_AGE_HOURS:-36}
+      # R33 health watchdog (backup/disk/mail alerts on the sweeper
+      # tick): recipient override, empty = agency owner then
+      # BC_ADMIN_EMAIL; mode empty = production-only, on/off force.
+      BC_HEALTH_ALERT_EMAIL: ${BC_HEALTH_ALERT_EMAIL:-}
+      BC_HEALTH_WATCHDOG: ${BC_HEALTH_WATCHDOG:-}
     # R13-INF-05 — 1g / 1.0 CPU.
     mem_limit: 1g
     cpus: 1.0

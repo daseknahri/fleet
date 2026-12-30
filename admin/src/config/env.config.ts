@@ -110,7 +110,9 @@ const env = {
   // R33 (gap-hunt #5): Sentry DSN for browser error reporting.
   // Empty (the provision default) = dark: no handlers, no network.
   SENTRY_DSN: String(import.meta.env.VITE_BC_SENTRY_DSN_ADMIN || ''),
-  PASSWORD_MIN_LENGTH: 6,
+  // R33: privileged set paths (staff/owner/admin) floor; sign-in and
+  // current-password fields are not gated on it (existing passwords).
+  PASSWORD_MIN_LENGTH: 10,
 }
 
 export default env

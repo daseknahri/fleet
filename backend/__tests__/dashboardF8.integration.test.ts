@@ -757,7 +757,7 @@ describe('F8 / W5 T4 — membership removal and a reachable Pending status', () 
   it('create accepts an explicit Pending status', async () => {
     const res = await post(tokenA, `/api/agency-memberships/${supplierA._id}`, {
       email: `f8-t4-create-${suffix}@test.bookcars.ma`, fullName: 'F8 T4 Create Pending',
-      password: 't4-pass-1', role: types.AgencyRole.CounterAgent,
+      password: 't4-pass-12345', role: types.AgencyRole.CounterAgent,
       status: types.AgencyMembershipStatus.Pending,
     })
     expect(res.status).toBe(201)

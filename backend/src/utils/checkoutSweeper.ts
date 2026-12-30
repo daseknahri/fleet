@@ -15,6 +15,7 @@ import * as mailHelper from './mailHelper'
 import { emailParagraphAttrs, escapeHtml } from './emailHtml'
 import { createInAppNotification, deliverNotification, incrementNotificationCounter, resolveReminderRecipients } from './reminderNotify'
 import { sweepExpiredTempUploads } from './tempLicenseSweep'
+import { runHealthWatchdogTick } from './healthWatchdog'
 import { getContractReceivable } from './contractReceivable'
 import { flagWhatsAppClaimsRefundOwed } from './ledger'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
@@ -94,6 +95,10 @@ export interface CheckoutSweepSummary {
   tempLicensesSwept: number
   /** R32 (gap-hunt #2) — expired temp uploads deleted across ALL temp stores this pass. */
   tempUploadsSwept: number
+  /** R33 (gap-hunt #1) — health watchdog alerts mailed this pass (backup/disk/mail). */
+  healthAlerts: number
+  /** R33 (gap-hunt #1) — health watchdog recoveries mailed this pass. */
+  healthRecoveries: number
 }
 
 /**
@@ -519,6 +524,8 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     abandonedDraftsTrashed: 0,
     tempLicensesSwept: 0,
     tempUploadsSwept: 0,
+    healthAlerts: 0,
+    healthRecoveries: 0,
   }
   try {
     const bookings = await Booking.find({
@@ -790,7 +797,20 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     logger.error('[checkoutSweeper] temp-upload sweep failed', err)
     summary.errors += 1
   }
-  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempUploadsSwept > 0 || summary.errors > 0) {
+  // R33 (gap-hunt #1) - health watchdog on the same tick: backup
+  // stale/missing, disk low and production mail catcher/missing
+  // mail the owner (BC_HEALTH_ALERT_EMAIL override) once per state
+  // per 24 h, with a recovery mail on fix. Production-only by
+  // default, best-effort: a watchdog failure never fails the sweep.
+  try {
+    const watchdog = await runHealthWatchdogTick(now)
+    summary.healthAlerts = watchdog.alerts.length
+    summary.healthRecoveries = watchdog.recoveries.length
+  } catch (err) {
+    logger.error('[checkoutSweeper] health watchdog tick failed', err)
+    summary.errors += 1
+  }
+  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempUploadsSwept > 0 || summary.healthAlerts > 0 || summary.healthRecoveries > 0 || summary.errors > 0) {
     logger.info(`[checkoutSweeper] sweep finished: ${JSON.stringify(summary)}`)
   }
   return summary

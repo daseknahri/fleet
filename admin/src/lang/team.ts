@@ -15,7 +15,7 @@ const strings = new LocalizedStrings({
     FORM_ERROR: 'Check the required fields and try again.', CREATE_ERROR: 'The staff account could not be created.', UPDATE_ERROR: 'The staff member could not be updated.',
     REMOVE: 'Remove', REMOVE_CONFIRM: 'Remove this staff member from the agency? Their account stays and can be re-linked later.',
     REMOVE_ERROR: 'The staff member could not be removed.', REMOVE_BLOCKED: 'This member still has pending approval requests.',
-    PASSWORD_HINT: 'At least 6 characters', ROLE_HINT: 'Owner access is reserved for the agency account.',
+    PASSWORD_HINT: 'At least 10 characters, not a common password', ROLE_HINT: 'Owner access is reserved for the agency account.',
   },
   fr: {
     EYEBROW: 'AGENCE', TITLE: 'Équipe', SUBTITLE: 'Gérez les accès et les responsabilités de cette agence.',
@@ -30,7 +30,7 @@ const strings = new LocalizedStrings({
     FORM_ERROR: 'Vérifiez les champs obligatoires et réessayez.', CREATE_ERROR: 'Le compte collaborateur n’a pas pu être créé.', UPDATE_ERROR: 'Le collaborateur n’a pas pu être modifié.',
     REMOVE: 'Retirer', REMOVE_CONFIRM: 'Retirer ce collaborateur de l’agence ? Son compte est conservé et pourra être rattaché plus tard.',
     REMOVE_ERROR: 'Le collaborateur n’a pas pu être retiré.', REMOVE_BLOCKED: 'Ce collaborateur a encore des demandes d’approbation en attente.',
-    PASSWORD_HINT: 'Au moins 6 caractères', ROLE_HINT: 'Le rôle propriétaire est réservé au compte de l’agence.',
+    PASSWORD_HINT: 'Au moins 10 caractères, pas un mot de passe courant', ROLE_HINT: 'Le rôle propriétaire est réservé au compte de l’agence.',
   },
   ar: {
     EYEBROW: 'الوكالة', TITLE: 'الفريق', SUBTITLE: 'إدارة صلاحيات ومسؤوليات موظفي هذه الوكالة.',
@@ -45,7 +45,7 @@ const strings = new LocalizedStrings({
     FORM_ERROR: 'تحقق من الحقول المطلوبة وحاول مرة أخرى.', CREATE_ERROR: 'تعذر إنشاء حساب الموظف.', UPDATE_ERROR: 'تعذر تعديل الموظف.',
     REMOVE: 'إزالة', REMOVE_CONFIRM: 'إزالة هذا الموظف من الوكالة؟ سيبقى حسابه ويمكن ربطه لاحقًا.',
     REMOVE_ERROR: 'تعذر إزالة الموظف.', REMOVE_BLOCKED: 'لا يزال لدى هذا الموظف طلبات موافقة معلقة.',
-    PASSWORD_HINT: 'ستة أحرف على الأقل', ROLE_HINT: 'صلاحية المالك محفوظة لحساب الوكالة.',
+    PASSWORD_HINT: 'عشرة أحرف على الأقل، وليست كلمة مرور شائعة', ROLE_HINT: 'صلاحية المالك محفوظة لحساب الوكالة.',
   },
   es: {
     EYEBROW: 'AGENCIA', TITLE: 'Equipo', SUBTITLE: 'Gestiona los accesos y responsabilidades de esta agencia.',
@@ -60,7 +60,7 @@ const strings = new LocalizedStrings({
     FORM_ERROR: 'Comprueba los campos obligatorios e inténtalo de nuevo.', CREATE_ERROR: 'No se pudo crear la cuenta del empleado.', UPDATE_ERROR: 'No se pudo actualizar el empleado.',
     REMOVE: 'Eliminar', REMOVE_CONFIRM: '¿Eliminar a este empleado de la agencia? Su cuenta se conserva y podrá volver a vincularse más adelante.',
     REMOVE_ERROR: 'No se pudo eliminar el empleado.', REMOVE_BLOCKED: 'Este empleado todavía tiene solicitudes de aprobación pendientes.',
-    PASSWORD_HINT: 'Al menos 6 caracteres', ROLE_HINT: 'El acceso de propietario está reservado para la cuenta de la agencia.',
+    PASSWORD_HINT: 'Al menos 10 caracteres, no una contraseña común', ROLE_HINT: 'El acceso de propietario está reservado para la cuenta de la agencia.',
   },
 })
 

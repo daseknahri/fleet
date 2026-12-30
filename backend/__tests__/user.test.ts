@@ -422,7 +422,7 @@ describe('POST /api/create-user', () => {
     payload.avatar = AVATAR1
     email = testHelper.GetRandomEmail()
     payload.email = email
-    payload.password = 'password'
+    payload.password = 'Create-User-Passphrase-1'
     res = await appRequest(app)
       .post('/api/create-user')
       .set(env.X_ACCESS_TOKEN, token)

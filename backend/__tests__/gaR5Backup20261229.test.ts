@@ -31,9 +31,12 @@ describe('GA R5 backup health truth', () => {
 
   it('/health uses the shared truth + stamp file, compose passes the env', () => {
     const health = read('src/routes/healthRoutes.ts')
-    expect(health).toContain('evaluateBackupHealth')
-    expect(health).toContain('BACKUP_STAMP_FILE')
-    expect(health).toContain("'missing'")
+    // R33: /health and the health watchdog share one collector.
+    expect(health).toContain('collectBackupHealthState()')
+    const watchdog = read('src/utils/healthWatchdog.ts')
+    expect(watchdog).toContain('evaluateBackupHealth')
+    expect(watchdog).toContain('BACKUP_STAMP_FILE')
+    expect(watchdog).toContain("'missing'")
     const compose = read('../docker-compose.prod.yml')
     expect(compose).toContain('BC_BACKUP_LAST_AT: ${BC_BACKUP_LAST_AT:-}')
     expect(compose).toContain('BC_BACKUP_STAMP_FILE')

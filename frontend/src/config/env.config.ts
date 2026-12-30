@@ -211,7 +211,9 @@ const env = {
   MAP_LATITUDE: Number(String(import.meta.env.VITE_BC_MAP_LATITUDE || '35.7595')), // default map centre; per-client env overrides
   MAP_LONGITUDE: Number(String(import.meta.env.VITE_BC_MAP_LONGITUDE || '-5.8340')),
   MAP_ZOOM: Number(String(import.meta.env.VITE_BC_MAP_ZOOM || '12')),
-  PASSWORD_MIN_LENGTH: 6,
+  // R33: client set paths floor; sign-in and current-password fields
+  // are not gated on it (existing passwords keep working).
+  PASSWORD_MIN_LENGTH: 8,
 }
 
 export default env

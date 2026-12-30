@@ -101,6 +101,10 @@ export const BACKUP_LAST_AT = __env__('BC_BACKUP_LAST_AT', false, '')
 export const BACKUP_STAMP_FILE = __env__('BC_BACKUP_STAMP_FILE', false, '')
 /** Hours after which /health and the pre-flight call the backup stale (default 36, clamped in utils/backupHealth). */
 export const BACKUP_MAX_AGE_HOURS = __env__('BC_BACKUP_MAX_AGE_HOURS', false, '36')
+/** R33 health watchdog alert recipient; empty = agency owner, then BC_ADMIN_EMAIL (utils/healthWatchdog). */
+export const HEALTH_ALERT_EMAIL = __env__('BC_HEALTH_ALERT_EMAIL', false, '')
+/** R33 health watchdog mode: '' = on in production only, 'on' forces, 'off' disables. */
+export const HEALTH_WATCHDOG = __env__('BC_HEALTH_WATCHDOG', false, '')
 
 /**
  * Base currency. Default is USD.

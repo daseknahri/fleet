@@ -9,6 +9,7 @@ import * as authHelper from '../utils/authHelper'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { AgencyPermission, isStaffRole, rolePermissions, validateAgencyOwner } from '../utils/agencyAuthorization'
+import { validatePassword } from '../utils/passwordPolicy'
 
 const publicUserFields = '_id fullName email phone type active verified language avatar'
 
@@ -184,8 +185,15 @@ export const create = async (req: Request, res: Response) => {
     } else {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
       const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : ''
-      if (!helper.isValidEmail(email) || fullName.length < 2 || typeof body.password !== 'string' || body.password.length < 6) {
-        sendError(res, 400, 'Email, full name and a password of at least 6 characters are required')
+      if (!helper.isValidEmail(email) || fullName.length < 2) {
+        sendError(res, 400, 'Email and full name are required')
+        return
+      }
+      // R33 (gap-hunt #4) - staff guard cash/RIB/documents: the
+      // privileged 10+ floor and the common-password refusal.
+      const passwordCheck = validatePassword(body.password, bookcarsTypes.UserType.Staff)
+      if (!passwordCheck.ok) {
+        sendError(res, 400, passwordCheck.message || 'Invalid password')
         return
       }
       if (await User.exists({ email })) {
@@ -195,7 +203,7 @@ export const create = async (req: Request, res: Response) => {
       staffUser = new User({
         email,
         fullName,
-        password: await authHelper.hashPassword(body.password),
+        password: await authHelper.hashPassword(body.password as string),
         language: env.DEFAULT_LANGUAGE,
         type: bookcarsTypes.UserType.Staff,
         active: true,

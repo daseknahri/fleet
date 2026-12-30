@@ -80,6 +80,16 @@ shared volume (read by `/health` when the env stamp is empty — no
 redeploy needed; preferred for scheduled jobs). Backup state does not
 flip `/health` to 503 — a first deploy must still start — so **alert on
 `state !== "ok"`**. The go-live pre-flight uses the same definition.
+Since R33 the backend itself does that alerting: the health watchdog
+on the 15-minute sweeper tick mails `BC_HEALTH_ALERT_EMAIL` (default:
+the agency owner, then `BC_ADMIN_EMAIL`) when backup is stale /
+missing (60-minute first-deploy grace), disk is low, or production
+mail is catcher/missing — once per state per 24 h, after 2
+consecutive ticks, with a recovery mail on fix and an in-app
+notification + error log line (the mail-catcher alert cannot deliver
+its own mail). `BC_HEALTH_WATCHDOG=off` disables it; production-only
+by default. External monitoring on `state !== "ok"` stays welcome as
+a second pair of eyes.
 
 ### Disk signal, lock takeover, free-space precheck (R28)
 

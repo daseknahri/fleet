@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import * as databaseHelper from '../utils/databaseHelper'
 import * as env from '../config/env.config'
-import { evaluateBackupHealth } from '../utils/backupHealth'
 import { collectDiskHealth } from '../utils/diskHealth'
+import { collectBackupHealthState, diskHealthTargets } from '../utils/healthWatchdog'
 import { readBakedCommit } from '../utils/buildCommit'
 import { redis } from '../config/redis'
 
@@ -137,17 +137,9 @@ routes.get('/health', async (_req, res) => {
     // up without a redeploy. Backup state does NOT flip the HTTP status:
     // a first deploy with no backup yet must still start; alert on
     // state !== 'ok' instead.
-    backup: await (async () => {
-      let raw = (process.env.BC_BACKUP_LAST_AT || env.BACKUP_LAST_AT || '').trim()
-      if (!raw && env.BACKUP_STAMP_FILE) {
-        try {
-          raw = (await readFile(env.BACKUP_STAMP_FILE, 'utf8')).trim()
-        } catch {
-          raw = ''
-        }
-      }
-      return evaluateBackupHealth(raw, new Date(), env.BACKUP_MAX_AGE_HOURS)
-    })(),
+    // R33: collected by the same helper the health watchdog alerts
+    // on (utils/healthWatchdog), so endpoint and alert never drift.
+    backup: await collectBackupHealthState(),
     // R28 (gap-hunt #5): free disk per volume (CDN uploads, logs /
     // backup-stamp volume, backup dir when BC_BACKUP_DIR is set in
     // the backend env). state 'low' under 10% free or 1 GiB,
@@ -155,18 +147,7 @@ routes.get('/health', async (_req, res) => {
     // does NOT flip the HTTP status - a first deploy must still
     // start; alert / deploy-verify on disk.state !== 'ok'. Labels
     // and numbers only, never host paths (unauthenticated route).
-    disk: await collectDiskHealth([
-      { label: 'cdn', path: env.CDN_ROOT },
-      {
-        label: 'logs',
-        path: env.BACKUP_STAMP_FILE
-          ? path.dirname(env.BACKUP_STAMP_FILE)
-          : path.join(process.cwd(), 'logs'),
-      },
-      ...((process.env.BC_BACKUP_DIR || '').trim()
-        ? [{ label: 'backup', path: (process.env.BC_BACKUP_DIR || '').trim() }]
-        : []),
-    ]),
+    disk: await collectDiskHealth(diskHealthTargets()),
   }
   res.status(ok ? 200 : 503).send(body)
 })

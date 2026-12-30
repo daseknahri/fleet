@@ -616,11 +616,11 @@ describe('NEW-09 — sign-up refuses a 3-character password', () => {
       email: weakEmail, password: '123', fullName: 'W3Ext Weak', language: 'en',
     })
     expect(weak.status).toBe(400)
-    expect(String(weak.text)).toContain('Password must be at least 6 characters long')
+    expect(String(weak.text)).toContain('Password must be at least 8 characters long')
     expect(await User.findOne({ email: weakEmail }).lean()).toBeNull()
     const okEmail = `r10w3ext-ok-${suffix}-${rand()}@test.bookcars.ma`
     const ok = await appRequest(app).post('/api/sign-up').send({
-      email: okEmail, password: '123456', fullName: 'W3Ext Ok', language: 'en',
+      email: okEmail, password: 'W3Ext-Ok-Passphrase', fullName: 'W3Ext Ok', language: 'en',
     })
     expect(ok.status).toBe(200)
     const created = await User.findOne({ email: okEmail }).lean()
@@ -639,7 +639,7 @@ describe('NEW-10 — change-password refuses a 3-character password', () => {
       .set(env.X_ACCESS_TOKEN, userToken)
       .send({ _id: user._id.toString(), password: 'OldPass1', newPassword: '123' })
     expect(weak.status).toBe(400)
-    expect(String(weak.text)).toContain('Password must be at least 6 characters long')
+    expect(String(weak.text)).toContain('Password must be at least 8 characters long')
     const ok = await appRequest(app).post('/api/change-password')
       .set(env.X_ACCESS_TOKEN, userToken)
       .send({ _id: user._id.toString(), password: 'OldPass1', newPassword: 'NewPass9' })
@@ -785,7 +785,7 @@ describe('R10-C07 — return settings are seeded at agency setup and warned when
     const created = await appRequest(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, admin2Token).send({
       email: createdEmail,
       fullName: 'R10W3Ext C07 Supplier', type: bookcarsTypes.UserType.Supplier,
-      password: 'SeedPass1', language: 'en',
+      password: 'SeedPass123', language: 'en',
     })
     expect([200, 201]).toContain(created.status)
     // create-user answers 200 with no body: read the new supplier back by email.
