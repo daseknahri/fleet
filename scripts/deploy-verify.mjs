@@ -11,6 +11,10 @@
 // cannot restamp an old image) and --deploy asserts all three
 // images, so a partial build (backend rebuilt, admin/frontend
 // stale or skipped) fails instead of passing on the API alone.
+// R32 (gap-hunt #3): the storefront shell must carry the
+// AutoRental JSON-LD built from the brand env (name/url match the
+// env brand, no invented geo/hours/rating; omitted entirely when
+// indexing is held back) - a pre-R32 frontend image fails here.
 // R30 (gap-hunt #6): env assertions check VALUE SHAPES, not just
 // presence - provision TODO placeholders (GIT_COMMIT, brand23,
 // backup paths) FAIL by key name at env-preflight time, before any
@@ -112,7 +116,7 @@ const args = process.argv.slice(2)
 if (args.includes('--help') || args.includes('-h')) {
   console.log('Usage: node scripts/deploy-verify.mjs --base-url <url> [--deploy --expect-commit <sha> --admin-url <url> --frontend-url <url> --env-file <file>...] [--backup-env-file <file>...] [--allow-catcher-ack] [--allow-unknown-commit] [--backup-max-age-hours N] [--health-path /health] [--timeout-ms N]')
   console.log('   or: node scripts/deploy-verify.mjs --env-only --env-file <file>... [--backup-env-file <file>...] [--expect-commit <sha>]')
-  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + frontend private-CDN 404 + robots/sitemap/previous-client-asset surface (R31) + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
+  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + frontend private-CDN 404 + robots/sitemap/previous-client-asset surface (R31) + AutoRental JSON-LD identity (R32) + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
   process.exit(0)
 }
 const opt = { envFiles: [], backupEnvFiles: [], healthPath: '/health', backupMaxAgeHours: 36, timeoutMs: 10000 }
@@ -524,6 +528,52 @@ const assertFrontendSeo = async (origin) => {
       fail('frontend.sitemap', 'sitemap.xml does not list the brand home page, or lists auth/checkout routes - rebuild the frontend from the brand env')
     } else {
       pass('frontend.sitemap', 'sitemap.xml lists public pages on the brand origin only')
+    }
+  }
+  // R32 (gap-hunt #3): AutoRental JSON-LD in the shell, built at
+  // build time from the brand env (seoCore buildLocalBusinessJsonLd).
+  // Assert it parses, its name/url match the env brand, and it
+  // claims nothing the agency never declared (geo, opening hours,
+  // rating, price range). Indexing held back = no block at all,
+  // with the disallow-all robots. A pre-R32 image (no block) fails.
+  const shell = await fetchText('/')
+  const ldBlocks = [...shell.text.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)]
+    .map((m) => m[1])
+  if (!envBrand.indexable) {
+    ldBlocks.length === 0
+      ? pass('frontend.jsonLd', 'indexing held back: no JSON-LD identity advertised')
+      : fail('frontend.jsonLd', 'VITE_BC_ROBOTS_INDEXABLE=false but the shell carries JSON-LD - rebuild the frontend with the toggle set')
+  } else if (shell.status !== 200) {
+    fail('frontend.jsonLd', `GET ${base}/ ${shell.status ? `HTTP ${shell.status}` : `failed (${shell.error})`} - storefront shell unverifiable for JSON-LD`)
+  } else {
+    let ld = null
+    for (const block of ldBlocks) {
+      try {
+        const parsed = JSON.parse(block)
+        const types = Array.isArray(parsed?.['@type']) ? parsed['@type'] : [parsed?.['@type']]
+        if (types.includes('AutoRental') || types.includes('LocalBusiness')) {
+          ld = parsed
+          break
+        }
+      } catch { /* unparseable block: counted as missing below */ }
+    }
+    if (!ld) {
+      fail('frontend.jsonLd', 'no parseable AutoRental/LocalBusiness JSON-LD block in the storefront shell (pre-R32 image?); rebuild the frontend from the brand env')
+    } else {
+      const invented = ['geo', 'openingHours', 'openingHoursSpecification', 'aggregateRating', 'priceRange']
+        .filter((key) => key in ld)
+      const nameOk = !envBrand.name || ld.name === envBrand.name
+      const urlOk = typeof ld.url === 'string' && /^https?:\/\//.test(ld.url)
+        && (!/^https?:\/\//.test(envBrand.siteUrl) || ld.url.replace(/\/+$/, '') === envBrand.siteUrl)
+      if (invented.length) {
+        fail('frontend.jsonLd', `JSON-LD claims undeclared fields (${invented.join(', ')}) - structured data must emit only brand-env identity, never invented geo/hours/rating`)
+      } else if (!nameOk) {
+        fail('frontend.jsonLd', 'JSON-LD name does not match the env brand name (values not printed) - previous-client identity or stale build; rebuild the frontend')
+      } else if (!urlOk) {
+        fail('frontend.jsonLd', 'JSON-LD url is missing/not absolute or does not match the env brand site URL (values not printed); rebuild the frontend')
+      } else {
+        pass('frontend.jsonLd', 'AutoRental JSON-LD parses, name/url match the brand env, no invented geo/hours/rating')
+      }
     }
   }
   if (envBrand.name && !/zho/i.test(envBrand.name)) {

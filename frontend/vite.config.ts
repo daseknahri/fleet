@@ -6,7 +6,7 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { createHtmlPlugin } from 'vite-plugin-html'
 import babelPlugin from '@rolldown/plugin-babel'
 import { brandAssetPlan, missingBrandEnv, resolveBrand, ZHO_BRAND_ASSETS } from './src/config/brandCore'
-import { buildRobotsTxt, buildSitemapXml, robotsIndexable } from './src/config/seoCore'
+import { buildLocalBusinessJsonLd, buildRobotsTxt, buildSitemapXml, robotsIndexable } from './src/config/seoCore'
 
 // https://vitejs.dev/config/
 export default ({ mode }: { mode: string }) => {
@@ -42,7 +42,12 @@ export default ({ mode }: { mode: string }) => {
   if (mode === 'production' && assetPlan.errors.length > 0) {
     throw new Error(`Storefront brand asset env is not shippable: ${assetPlan.errors.join('; ')}`)
   }
-  const robotsTxt = buildRobotsTxt(brand.siteUrl, robotsIndexable(process.env))
+  const indexable = robotsIndexable(process.env)
+  const robotsTxt = buildRobotsTxt(brand.siteUrl, indexable)
+  // R32 (gap-hunt #3): AutoRental JSON-LD from the brand env,
+  // injected into the shell beside the OG tags. Omitted when
+  // indexing is held back (seoCore.ts honest-fields rule).
+  const brandJsonLd = buildLocalBusinessJsonLd(brand, indexable)
   const sitemapXml = buildSitemapXml(brand.siteUrl)
   const brandSeoPlugin: Plugin = {
     name: 'ga-brand-assets-seo',
@@ -102,6 +107,7 @@ export default ({ mode }: { mode: string }) => {
             BRAND_OG_IMAGE: ogImage,
             BRAND_LOGO_SRC: brand.logoSrc,
             BRAND_BANNER_SRC: brand.bannerSrc,
+            BRAND_JSON_LD: brandJsonLd,
           },
         },
       }),

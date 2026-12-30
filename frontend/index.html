@@ -25,6 +25,7 @@
   <meta name="twitter:title" content="<%= BRAND_TITLE %>" />
   <meta name="twitter:description" content="<%= BRAND_TWITTER_DESCRIPTION %>" />
   <% if (BRAND_OG_IMAGE) { %><meta name="twitter:image" content="<%= BRAND_OG_IMAGE %>" /><% } %>
+  <% if (BRAND_JSON_LD) { %><script type="application/ld+json"><%- BRAND_JSON_LD %></script><% } %>
 </head>
 
 <body>

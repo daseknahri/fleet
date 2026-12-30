@@ -17,6 +17,14 @@
 #  - mongo-express DROPPED (attack surface).
 #  - Real secrets come from Coolify env interpolation (${...}); the committed
 #    .env.docker files carry placeholders only (compose environment: wins over env_file).
+# R32 (gap-hunt #5) container hardening: every service drops ALL
+# capabilities and re-adds only what its entrypoint proves it needs
+# (root chown + privilege drop for mongo/redis/backend/nginx,
+# NET_BIND_SERVICE only for the frontend nginx on port 80, none for
+# mailpit), no-new-privileges everywhere, and a read-only root
+# filesystem with tmpfs only where the write set is known (volumes
+# stay writable: mongo/redis data, backend cdn + logs). The backend
+# image is two-stage (backend/Dockerfile): no source/tests/devDeps.
 # R15 (FE B6) — bounded container logs on every service (the
 # default json-file driver grows unbounded on this host).
 x-logging: &default-logging
@@ -29,6 +37,15 @@ services:
   mongo:
     logging: *default-logging
     image: mongo:7.0.12
+    # R32: entrypoint chowns the data volumes + keyfile, then gosu
+    # drops to mongodb - CHOWN/DAC_OVERRIDE/FOWNER/SETGID/SETUID is
+    # that set and nothing else. Writes: /data/db + /data/configdb
+    # volumes and /tmp (keyfile), so read-only root + tmpfs /tmp.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
     # R13-INF-07: tini reaps orphaned children - mongod is PID 1 with no
     # init, and the old piped-grep healthcheck left zombies behind
     # (deploy-34 section 8: 4,174 zombies, growing ~26/hour). The
@@ -70,6 +87,14 @@ services:
     # R13-INF-10: pinned to the exact image 7-alpine resolved to on
     # 2026-12-09 (digest-verified against Docker Hub: redis 7.4.12).
     image: redis:7.4.12-alpine
+    # R32: entrypoint chowns /data, then gosu drops to redis (same
+    # cap set as mongo). Writes: /data volume only, so read-only
+    # root + tmpfs /tmp.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
     # R28 deploy hardening (R27 gap-hunt #10): Redis requires auth.
     # Internal-only (no ports) was the only barrier; a compromised
     # container on the docker network could reach sessions/rate-limit
@@ -97,6 +122,15 @@ services:
 
   bc-backend:
     logging: *default-logging
+    # R32: entrypoint chowns the cdn/logs volumes as root, then
+    # su-exec drops to node (CHOWN/DAC_OVERRIDE/SETGID/SETUID).
+    # Writes: cdn + backend_logs volumes and /tmp (multer disk
+    # uploads), so read-only root + tmpfs /tmp.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
     build:
       context: .
       dockerfile: ./backend/Dockerfile
@@ -257,12 +291,27 @@ services:
     # (verified 29 Dec 2026); :latest let a catcher redeploy change
     # version silently on the RAM-tight host.
     image: axllent/mailpit:v1.29.7
+    # R32: no privilege drop, no volume, in-memory store - drops
+    # every capability, read-only root + tmpfs /tmp.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
     mem_limit: 128m
     cpus: 0.25
     restart: always
 
   bc-admin:
     logging: *default-logging
+    # R32: nginx master chowns its cache dirs and drops workers to
+    # the nginx user (CHOWN/DAC_OVERRIDE/SETGID/SETUID; port 3001
+    # needs no NET_BIND_SERVICE). Writes: cache + pid + temp paths,
+    # so read-only root + tmpfs for each.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
     build:
       context: .
       dockerfile: ./admin/Dockerfile
@@ -289,6 +338,12 @@ services:
 
   bc-frontend:
     logging: *default-logging
+    # R32: as bc-admin, plus NET_BIND_SERVICE for nginx on port 80.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, NET_BIND_SERVICE, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
     build:
       context: .
       dockerfile: ./frontend/Dockerfile

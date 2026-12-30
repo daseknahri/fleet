@@ -102,6 +102,13 @@ const withVersionServers = async (fn: (adminUrl: string, frontendUrl: string) =>
       // robots/sitemap surface and that previous-client /zho-*
       // assets 404 - serve that shape (origin from the Host header).
       const origin = `http://${req.headers.host}`
+      // R32: deploy-verify asserts the AutoRental JSON-LD in the
+      // shell (name matches the env brand fixture, url = origin).
+      if (req.url === '/') {
+        res.writeHead(200, { 'content-type': 'text/html' })
+        res.end(`<!doctype html><html><head><script type="application/ld+json">{"@context":"https://schema.org","@type":"AutoRental","name":"fixture","url":"${origin}/"}</script></head><body></body></html>`)
+        return
+      }
       if (req.url === '/robots.txt') {
         res.writeHead(200, { 'content-type': 'text/plain' })
         res.end(`User-agent: *\nAllow: /\nDisallow: /checkout\n\nSitemap: ${origin}/sitemap.xml\n`)
@@ -174,6 +181,7 @@ describe('R28 deploy-verify against mock /health (disk + backup CDN)', () => {
         expect(run.out).toContain('PASS frontend.privateCdn')
     expect(run.out).toContain('PASS frontend.robots')
         expect(run.out).toContain('PASS frontend.sitemap')
+    expect(run.out).toContain('PASS frontend.jsonLd')
         expect(run.out).toContain('PASS frontend.brand-assets')
         expect(run.out).toContain('PASS env.backupCdn')
         expect(run.out).toContain('PASS env.mail')
