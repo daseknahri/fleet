@@ -107,6 +107,9 @@ const env = {
   CONTACT_EMAIL: String(import.meta.env.VITE_BC_CONTACT_EMAIL || ''),
   RECAPTCHA_ENABLED: (import.meta.env.VITE_BC_RECAPTCHA_ENABLED && import.meta.env.VITE_BC_RECAPTCHA_ENABLED.toLowerCase()) === 'true',
   RECAPTCHA_SITE_KEY: String(import.meta.env.VITE_BC_RECAPTCHA_SITE_KEY || ''),
+  // R33 (gap-hunt #5): Sentry DSN for browser error reporting.
+  // Empty (the provision default) = dark: no handlers, no network.
+  SENTRY_DSN: String(import.meta.env.VITE_BC_SENTRY_DSN_ADMIN || ''),
   PASSWORD_MIN_LENGTH: 6,
 }
 

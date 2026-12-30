@@ -14,6 +14,8 @@ import * as UserService from '@/services/UserService'
 import * as IpInfoService from '@/services/IpInfoService'
 import env from '@/config/env.config'
 import App from '@/App'
+import { initErrorReporting } from '@/utils/errorReporting'
+import { languageFromPathname } from '@/config/seoCore'
 
 import { strings as activateStrings } from '@/lang/activate'
 import { strings as bookingStrings } from '@/lang/booking'
@@ -58,9 +60,18 @@ if (env.isProduction) {
   disableDevTools()
 }
 
+// R33 (gap-hunt #5): browser error reporting, dark without a
+// build-time DSN (no handlers, no network - see
+// utils/errorReportingCore.ts). Installed before language boot
+// so a boot crash is reported too.
+initErrorReporting()
+
 let language = env.DEFAULT_LANGUAGE
 const user = JSON.parse(localStorage.getItem('bc-fe-user') ?? 'null')
-let lang = UserService.getQueryLanguage()
+// R33 (gap-hunt #6): a language-prefixed URL (/ar/search) is a
+// shared/indexed link - its language wins over ?l=/stored/IP,
+// so the page renders the language the URL promises.
+let lang = languageFromPathname(window.location.pathname) || UserService.getQueryLanguage()
 
 if (lang) {
   if (!env.LANGUAGES.includes(lang)) {

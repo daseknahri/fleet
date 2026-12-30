@@ -106,7 +106,7 @@ const withVersionServers = async (fn: (adminUrl: string, frontendUrl: string) =>
       // shell (name matches the env brand fixture, url = origin).
       if (req.url === '/') {
         res.writeHead(200, { 'content-type': 'text/html' })
-        res.end(`<!doctype html><html><head><script type="application/ld+json">{"@context":"https://schema.org","@type":"AutoRental","name":"fixture","url":"${origin}/"}</script></head><body></body></html>`)
+        res.end(`<!doctype html><html><head><link rel="alternate" hreflang="fr" href="${origin}/fr/" /><link rel="alternate" hreflang="en" href="${origin}/en/" /><link rel="alternate" hreflang="ar" href="${origin}/ar/" /><link rel="alternate" hreflang="es" href="${origin}/es/" /><link rel="alternate" hreflang="x-default" href="${origin}/fr/" /><script type="application/ld+json">{"@context":"https://schema.org","@type":"AutoRental","name":"fixture","url":"${origin}/"}</script></head><body></body></html>`)
         return
       }
       if (req.url === '/robots.txt') {
@@ -116,7 +116,7 @@ const withVersionServers = async (fn: (adminUrl: string, frontendUrl: string) =>
       }
       if (req.url === '/sitemap.xml') {
         res.writeHead(200, { 'content-type': 'application/xml' })
-        res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${origin}/</loc></url>\n</urlset>\n`)
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n  <url><loc>${origin}/fr/</loc><xhtml:link rel="alternate" hreflang="ar" href="${origin}/ar/" /><xhtml:link rel="alternate" hreflang="x-default" href="${origin}/fr/" /></url>\n</urlset>\n`)
         return
       }
       // R31: fixed frontend nginx 404s /cdn (private CDN probe)

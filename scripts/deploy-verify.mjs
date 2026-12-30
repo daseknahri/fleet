@@ -116,7 +116,7 @@ const args = process.argv.slice(2)
 if (args.includes('--help') || args.includes('-h')) {
   console.log('Usage: node scripts/deploy-verify.mjs --base-url <url> [--deploy --expect-commit <sha> --admin-url <url> --frontend-url <url> --env-file <file>...] [--backup-env-file <file>...] [--allow-catcher-ack] [--allow-unknown-commit] [--backup-max-age-hours N] [--health-path /health] [--timeout-ms N]')
   console.log('   or: node scripts/deploy-verify.mjs --env-only --env-file <file>... [--backup-env-file <file>...] [--expect-commit <sha>]')
-  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + frontend private-CDN 404 + robots/sitemap/previous-client-asset surface (R31) + AutoRental JSON-LD identity (R32) + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
+  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + frontend private-CDN 404 + robots/sitemap/hreflang/previous-client-asset surface (R31/R33) + AutoRental JSON-LD identity (R32) + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
   process.exit(0)
 }
 const opt = { envFiles: [], backupEnvFiles: [], healthPath: '/health', backupMaxAgeHours: 36, timeoutMs: 10000 }
@@ -524,10 +524,13 @@ const assertFrontendSeo = async (origin) => {
     const sitemap = await fetchText('/sitemap.xml')
     if (sitemap.status !== 200 || !sitemap.text.includes('<urlset')) {
       fail('frontend.sitemap', `GET ${base}/sitemap.xml ${sitemap.status ? `HTTP ${sitemap.status}` : `failed (${sitemap.error})`} - generated sitemap missing (pre-R31 image?); rebuild the frontend`)
-    } else if (!sitemap.text.includes(`<loc>${base}/</loc>`) || /<loc>[^<]*\/(checkout|sign-in|bookings)/.test(sitemap.text)) {
-      fail('frontend.sitemap', 'sitemap.xml does not list the brand home page, or lists auth/checkout routes - rebuild the frontend from the brand env')
+    } else if (!sitemap.text.includes(`<loc>${base}/fr/</loc>`)
+      || !sitemap.text.includes(`hreflang="ar" href="${base}/ar/"`)
+      || !sitemap.text.includes('hreflang="x-default"')
+      || /<loc>[^<]*\/(checkout|sign-in|bookings)/.test(sitemap.text)) {
+      fail('frontend.sitemap', 'sitemap.xml does not list language-prefixed public pages with hreflang alternates (R33), or lists auth/checkout routes - rebuild the frontend from the brand env')
     } else {
-      pass('frontend.sitemap', 'sitemap.xml lists public pages on the brand origin only')
+      pass('frontend.sitemap', 'sitemap.xml lists public pages per language with hreflang alternates on the brand origin only')
     }
   }
   // R32 (gap-hunt #3): AutoRental JSON-LD in the shell, built at
@@ -574,6 +577,26 @@ const assertFrontendSeo = async (origin) => {
       } else {
         pass('frontend.jsonLd', 'AutoRental JSON-LD parses, name/url match the brand env, no invented geo/hours/rating')
       }
+    }
+  }
+  // R33 (gap-hunt #6): shell hreflang alternates for the home
+  // page (App.tsx keeps them current per route). Indexing held
+  // back = no alternates advertised, like the JSON-LD block.
+  if (!envBrand.indexable) {
+    /hreflang=/.test(shell.text)
+      ? fail('frontend.hreflang', 'VITE_BC_ROBOTS_INDEXABLE=false but the shell advertises hreflang alternates - rebuild the frontend with the toggle set')
+      : pass('frontend.hreflang', 'indexing held back: no hreflang alternates advertised')
+  } else if (shell.status !== 200) {
+    fail('frontend.hreflang', `GET ${base}/ ${shell.status ? `HTTP ${shell.status}` : `failed (${shell.error})`} - storefront shell unverifiable for hreflang`)
+  } else {
+    const missing = ['fr', 'en', 'ar', 'es', 'x-default'].filter(
+      (lang) => !shell.text.includes(`hreflang="${lang}"`),
+    )
+    const arHome = shell.text.includes(`hreflang="ar" href="${base}/ar/"`)
+    if (missing.length || !arHome) {
+      fail('frontend.hreflang', `storefront shell lacks hreflang alternates (${missing.join(', ') || 'ar home href mismatch'}) - pre-R33 image or brand site URL mismatch; rebuild the frontend`)
+    } else {
+      pass('frontend.hreflang', 'shell carries reciprocal hreflang fr/en/ar/es/x-default alternates')
     }
   }
   if (envBrand.name && !/zho/i.test(envBrand.name)) {

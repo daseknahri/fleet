@@ -49,6 +49,9 @@ fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
 | Subscription / entity / legal | `BC_SUBSCRIPTION_*` (founding 149/0/ruled), `BC_PLATFORM_ENTITY_*`, `BC_PLATFORM_RIB`, `BC_LEGAL_REVIEWED` - all forwarded by compose, empty entity = non-fiscal invoices |
 | Locale defaults | `BC_BASE_CURRENCY`, `BC_DEFAULT_LANGUAGE`, `BC_TIMEZONE`, `BC_WHATSAPP_CLAIM_EXPIRY_DAYS` |
 | Backup truth | `BC_BACKUP_STAMP_FILE` (drill-verified stamp on the backend_logs volume) + `BC_BACKUP_LAST_AT` / `BC_BACKUP_MAX_AGE_HOURS` |
+| Error reporting | `VITE_BC_SENTRY_DSN_FRONTEND` + `VITE_BC_SENTRY_DSN_ADMIN` (build args, R33) ship empty = dark (no handlers, no network); fill only with this client's own Sentry DSNs and rebuild |
+| Language routes | `/fr` `/en` `/ar` `/es` prefixed public routes + hreflang sitemap/shell (R33); `VITE_BC_DEFAULT_LANGUAGE=fr` is the x-default target; unprefixed links keep working |
+| Rollback retention | `GA_IMAGE_PREFIX=ga-<slug>` + `GA_IMAGE_TAG` = deploy head (= `GIT_COMMIT`) tags backend/admin/frontend images per head; previous head retained for `scripts/rollback.mjs` (`docs/rollback-runbook.md`) |
 | Deploy pin | `GIT_COMMIT` (build arg only, R29 bake-only stamp in backend `.build-commit` + admin/frontend `/version.json`) = ga-deploy head, set before building, CI green first; no runtime commit env - editing env + restarting an old image restamps nothing |
 
 ## Rules that do not change per client

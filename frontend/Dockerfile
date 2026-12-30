@@ -62,6 +62,11 @@ ARG VITE_BC_BRAND_EMPTY_FLEET_ES=
 # sitemap.xml (seoCore.ts). Default indexable; false = disallow-all
 # robots with no Sitemap line for a pre-launch copy.
 ARG VITE_BC_ROBOTS_INDEXABLE=true
+# R33 (gap-hunt #5/#6): browser error reporting DSN (empty = dark,
+# no handlers/no network) and the storefront default language
+# (fr; x-default hreflang target). Build-time, per client copy.
+ARG VITE_BC_SENTRY_DSN_FRONTEND=
+ARG VITE_BC_DEFAULT_LANGUAGE=fr
 ENV VITE_BC_WEBSITE_NAME=$VITE_BC_WEBSITE_NAME
 ENV VITE_BC_API_HOST=$VITE_BC_API_HOST
 ENV VITE_BC_CONTACT_EMAIL=$VITE_BC_CONTACT_EMAIL
@@ -89,6 +94,8 @@ ENV VITE_BC_BRAND_EMPTY_FLEET_EN=$VITE_BC_BRAND_EMPTY_FLEET_EN
 ENV VITE_BC_BRAND_EMPTY_FLEET_AR=$VITE_BC_BRAND_EMPTY_FLEET_AR
 ENV VITE_BC_BRAND_EMPTY_FLEET_ES=$VITE_BC_BRAND_EMPTY_FLEET_ES
 ENV VITE_BC_ROBOTS_INDEXABLE=$VITE_BC_ROBOTS_INDEXABLE
+ENV VITE_BC_SENTRY_DSN_FRONTEND=$VITE_BC_SENTRY_DSN_FRONTEND
+ENV VITE_BC_DEFAULT_LANGUAGE=$VITE_BC_DEFAULT_LANGUAGE
 RUN npm run build
 # R29: bake the commit stamp next to the SPA shell. Only a
 # hex SHA is emitted; anything else (empty, TODO placeholder,

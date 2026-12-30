@@ -29,9 +29,15 @@ ARG VITE_BC_API_HOST=https://api.gestionauto.ibnbatoutaweb.com
 # real address in Coolify (VITE_BC_CONTACT_EMAIL + BC_CONTACT_EMAIL)
 # before redeploy. Go-live pre-flight blocks on a missing/.local one.
 ARG VITE_BC_CONTACT_EMAIL=
+# R33 (gap-hunt #5): browser error reporting DSN (empty = dark,
+# no handlers/no network) + admin default language. Build-time.
+ARG VITE_BC_SENTRY_DSN_ADMIN=
+ARG VITE_BC_DEFAULT_LANGUAGE=fr
 ENV VITE_BC_WEBSITE_NAME=$VITE_BC_WEBSITE_NAME
 ENV VITE_BC_API_HOST=$VITE_BC_API_HOST
 ENV VITE_BC_CONTACT_EMAIL=$VITE_BC_CONTACT_EMAIL
+ENV VITE_BC_SENTRY_DSN_ADMIN=$VITE_BC_SENTRY_DSN_ADMIN
+ENV VITE_BC_DEFAULT_LANGUAGE=$VITE_BC_DEFAULT_LANGUAGE
 RUN npm run build
 # R29: bake the commit stamp next to the SPA shell. Only a
 # hex SHA is emitted; anything else (empty, TODO placeholder,

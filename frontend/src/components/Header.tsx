@@ -47,6 +47,7 @@ import * as UserService from '@/services/UserService'
 import * as PaymentService from '@/services/PaymentService'
 import Avatar from './Avatar'
 import * as langHelper from '@/utils/langHelper'
+import { isStorefrontLanguage, localizedPath, stripLanguagePrefix } from '@/config/seoCore'
 import * as helper from '@/utils/helper'
 import { useNotificationContext, NotificationContextType } from '@/context/NotificationContext'
 import { useUserContext, UserContextType } from '@/context/UserContext'
@@ -153,7 +154,22 @@ const Header = ({
     setCurrencyAnchorEl(event.currentTarget)
   }
 
-  const refreshPage = () => {
+  const refreshPage = (languageCode?: string) => {
+    // R33 (gap-hunt #6): switching language rewrites the URL
+    // prefix to the new language (adding one on unprefixed
+    // pages) before reloading - otherwise the old /fr/ prefix
+    // would win at boot and undo the switch. Search/hash are
+    // preserved except the legacy ?l= override.
+    if (languageCode && isStorefrontLanguage(languageCode)) {
+      const { path } = stripLanguagePrefix(window.location.pathname)
+      const params = new URLSearchParams(window.location.search)
+      params.delete('l')
+      const query = params.toString()
+      window.location.assign(
+        `${localizedPath(path, languageCode)}${query ? `?${query}` : ''}${window.location.hash}`,
+      )
+      return
+    }
     // const params = new URLSearchParams(window.location.search)
 
     // if (params.has('l')) {
@@ -184,8 +200,8 @@ const Header = ({
         if (status === 200) {
           UserService.setLanguage(code)
           if (code && code !== currentLang) {
-            // Refresh page
-            refreshPage()
+            // Refresh page in the new language URL
+            refreshPage(code)
           }
         } else {
           toast(commonStrings.CHANGE_LANGUAGE_ERROR, { type: 'error' })
@@ -193,8 +209,8 @@ const Header = ({
       } else {
         UserService.setLanguage(code)
         if (code && code !== currentLang) {
-          // Refresh page
-          refreshPage()
+          // Refresh page in the new language URL
+          refreshPage(code)
         }
       }
     }

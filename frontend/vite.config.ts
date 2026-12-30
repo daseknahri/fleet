@@ -6,7 +6,7 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { createHtmlPlugin } from 'vite-plugin-html'
 import babelPlugin from '@rolldown/plugin-babel'
 import { brandAssetPlan, missingBrandEnv, resolveBrand, ZHO_BRAND_ASSETS } from './src/config/brandCore'
-import { buildLocalBusinessJsonLd, buildRobotsTxt, buildSitemapXml, robotsIndexable } from './src/config/seoCore'
+import { buildHreflangLinkTags, buildLocalBusinessJsonLd, buildRobotsTxt, buildSitemapXml, robotsIndexable } from './src/config/seoCore'
 
 // https://vitejs.dev/config/
 export default ({ mode }: { mode: string }) => {
@@ -48,6 +48,9 @@ export default ({ mode }: { mode: string }) => {
   // injected into the shell beside the OG tags. Omitted when
   // indexing is held back (seoCore.ts honest-fields rule).
   const brandJsonLd = buildLocalBusinessJsonLd(brand, indexable)
+  // R33 (gap-hunt #6): home hreflang alternates in the shell;
+  // App.tsx keeps canonical/alternates current per route.
+  const brandHreflangLinks = buildHreflangLinkTags(brand.siteUrl, '/', indexable)
   const sitemapXml = buildSitemapXml(brand.siteUrl)
   const brandSeoPlugin: Plugin = {
     name: 'ga-brand-assets-seo',
@@ -108,6 +111,7 @@ export default ({ mode }: { mode: string }) => {
             BRAND_LOGO_SRC: brand.logoSrc,
             BRAND_BANNER_SRC: brand.bannerSrc,
             BRAND_JSON_LD: brandJsonLd,
+            BRAND_HREFLANG_LINKS: brandHreflangLinks,
           },
         },
       }),

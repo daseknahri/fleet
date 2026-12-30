@@ -38,6 +38,103 @@ export const SITEMAP_PATHS = [
   '/cookie-policy',
 ] as const
 
+/**
+ * R33 (gap-hunt #6) - language-prefixed public routes + hreflang.
+ *
+ * The storefront renders fr/en/ar/es from a client-side switch on
+ * unprefixed routes, so a crawler saw one URL whose language
+ * depended on JS state and the Arabic/French versions could not
+ * be indexed separately. Public pages now also live under
+ * /fr/... /en/... /ar/... /es/... (App.tsx mounts the same
+ * children per prefix; main.tsx boots the prefixed language).
+ * Unprefixed URLs keep working exactly as before (stored/query/IP
+ * negotiation) - they are the x-default-less entry, canonicals
+ * and hreflang point at the prefixed versions. Default language
+ * is fr (provision BC/VITE_BC_DEFAULT_LANGUAGE=fr, shell lang=fr):
+ * x-default resolves to the French URL. Token routes
+ * (/sign/<token>, /inspect/<token>) are never prefixed.
+ */
+export const STOREFRONT_LANGUAGES = ['fr', 'en', 'ar', 'es'] as const
+export type StorefrontLanguage = typeof STOREFRONT_LANGUAGES[number]
+export const DEFAULT_STOREFRONT_LANGUAGE: StorefrontLanguage = 'fr'
+
+export const isStorefrontLanguage = (value: string | undefined | null): value is StorefrontLanguage => (
+  (STOREFRONT_LANGUAGES as readonly string[]).includes(String(value || ''))
+)
+
+/** Language prefix of a pathname ('/ar/search' -> 'ar'), else null. */
+export const languageFromPathname = (pathname: string): StorefrontLanguage | null => {
+  const first = String(pathname || '').split(/[?#]/)[0].split('/').filter(Boolean)[0]
+  return isStorefrontLanguage(first) ? first : null
+}
+
+/** Split '/ar/search' into { language: 'ar', path: '/search' }. */
+export const stripLanguagePrefix = (
+  pathname: string,
+): { language: StorefrontLanguage | null, path: string } => {
+  const clean = `/${String(pathname || '').split(/[?#]/)[0].replace(/^\/+/, '')}`
+  const language = languageFromPathname(clean)
+  if (!language) {
+    return { language: null, path: clean }
+  }
+  const rest = clean.slice(language.length + 1)
+  return { language, path: rest === '' ? '/' : rest }
+}
+
+/** '/search' + 'ar' -> '/ar/search'; '/' + 'fr' -> '/fr/'. */
+export const localizedPath = (path: string, language: StorefrontLanguage): string => {
+  const { path: bare } = stripLanguagePrefix(path)
+  return bare === '/' ? `/${language}/` : `/${language}${bare}`
+}
+
+/** True for the public pages the sitemap advertises (any prefix). */
+export const isSitemapPath = (pathname: string): boolean => {
+  const { path } = stripLanguagePrefix(pathname)
+  const normalized = path.length > 1 ? path.replace(/\/+$/, '') : path
+  return (SITEMAP_PATHS as readonly string[]).includes(normalized)
+}
+
+export interface HreflangAlternate {
+  hreflang: string
+  href: string
+}
+
+/**
+ * Reciprocal hreflang set for one public path: every language
+ * version plus x-default (the default-language URL). Empty
+ * without a brand site URL - alternates must be absolute.
+ */
+export const hreflangAlternates = (siteUrl: string, path: string): HreflangAlternate[] => {
+  const base = cleanSiteUrl(siteUrl)
+  if (!base) {
+    return []
+  }
+  const alternates = STOREFRONT_LANGUAGES.map((language) => ({
+    hreflang: language as string,
+    href: `${base}${localizedPath(path, language)}`,
+  }))
+  alternates.push({
+    hreflang: 'x-default',
+    href: `${base}${localizedPath(path, DEFAULT_STOREFRONT_LANGUAGE)}`,
+  })
+  return alternates
+}
+
+/**
+ * Shell <link rel="alternate" hreflang> tags for one path
+ * (vite.config.ts injects the home set into index.html; App.tsx
+ * keeps the set current per route). Omitted when indexing is
+ * held back, like the JSON-LD block.
+ */
+export const buildHreflangLinkTags = (siteUrl: string, path = '/', indexable = true): string => {
+  if (!indexable) {
+    return ''
+  }
+  return hreflangAlternates(siteUrl, path)
+    .map(({ hreflang, href }) => `<link rel="alternate" hreflang="${hreflang}" href="${escapeXml(href)}" />`)
+    .join('\n  ')
+}
+
 /** Routes crawlers must never index: sign-in/account/checkout/token. */
 export const ROBOTS_DISALLOW_PATHS = [
   '/sign-in',
@@ -77,7 +174,13 @@ export const buildRobotsTxt = (siteUrl: string, indexable: boolean): string => {
   return [
     'User-agent: *',
     'Allow: /',
-    ...ROBOTS_DISALLOW_PATHS.map((path) => `Disallow: ${path}`),
+    // R33: auth/checkout/token routes exist under every language
+    // prefix too - disallow those shapes as well, or /fr/checkout
+    // is crawlable while /checkout is not.
+    ...ROBOTS_DISALLOW_PATHS.flatMap((path) => [
+      `Disallow: ${path}`,
+      ...STOREFRONT_LANGUAGES.map((language) => `Disallow: /${language}${path}`),
+    ]),
     ...(base ? ['', `Sitemap: ${base}/sitemap.xml`] : []),
     '',
   ].join('\n')
@@ -96,15 +199,31 @@ const escapeXml = (text: string): string => text
  * empty; production builds require the site URL in brand env.
  * No lastmod: the build cannot prove page freshness, so it does
  * not claim any.
+ *
+ * R33 (gap-hunt #6): every public page is listed once per
+ * language (/fr/search, /ar/search, ...) and each entry carries
+ * the full reciprocal xhtml:link hreflang set + x-default, so
+ * the French and Arabic versions can be indexed and ranked
+ * separately. Unprefixed URLs stay live for humans/shared links
+ * but are not advertised here - the prefixed URL is canonical.
  */
 export const buildSitemapXml = (siteUrl: string): string => {
   const base = cleanSiteUrl(siteUrl)
   const urls = base
-    ? SITEMAP_PATHS.map((path) => `  <url><loc>${escapeXml(`${base}${path}`)}</loc></url>`)
+    ? SITEMAP_PATHS.flatMap((path) => {
+      const alternates = hreflangAlternates(base, path)
+        .map(({ hreflang, href }) => `    <xhtml:link rel="alternate" hreflang="${hreflang}" href="${escapeXml(href)}" />`)
+      return STOREFRONT_LANGUAGES.map((language) => [
+        '  <url>',
+        `    <loc>${escapeXml(`${base}${localizedPath(path, language)}`)}</loc>`,
+        ...alternates,
+        '  </url>',
+      ].join('\n'))
+    })
     : []
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
     ...urls,
     '</urlset>',
     '',

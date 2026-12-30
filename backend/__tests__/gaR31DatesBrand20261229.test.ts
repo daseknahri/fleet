@@ -221,12 +221,18 @@ describe('robots/sitemap per brand env (gap-hunt #7)', () => {
   })
 
   test('sitemap lists only public pages on the brand origin', () => {
+    // R33 (gap-hunt #6): loc values are language-prefixed with
+    // reciprocal hreflang alternates; unprefixed URLs are not
+    // advertised (the prefixed URL is canonical).
     const sitemap = buildSitemapXml('https://agency2.example.com/')
-    expect(sitemap).toContain('<loc>https://agency2.example.com/</loc>')
-    expect(sitemap).toContain('<loc>https://agency2.example.com/search</loc>')
-    expect(sitemap).toContain('<loc>https://agency2.example.com/contact</loc>')
+    expect(sitemap).toContain('<loc>https://agency2.example.com/fr/</loc>')
+    expect(sitemap).toContain('<loc>https://agency2.example.com/ar/search</loc>')
+    expect(sitemap).toContain('<loc>https://agency2.example.com/fr/contact</loc>')
+    expect(sitemap).toContain('hreflang="x-default" href="https://agency2.example.com/fr/"')
     for (const path of SITEMAP_PATHS) {
-      expect(sitemap).toContain(`<loc>https://agency2.example.com${path}</loc>`)
+      const suffix = path === '/' ? '/' : path
+      expect(sitemap).toContain(`<loc>https://agency2.example.com/fr${suffix}</loc>`)
+      expect(sitemap).not.toContain(`<loc>https://agency2.example.com${path}</loc>`)
     }
     expect(sitemap).not.toMatch(/checkout|sign-in|bookings|settings|inspect/)
     // No fake freshness.

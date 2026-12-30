@@ -122,6 +122,13 @@ services:
 
   bc-backend:
     logging: *default-logging
+    # R33 (gap-hunt #7): retained image per deploy head. Set
+    # GA_IMAGE_TAG (= GIT_COMMIT) to the deploy head in Coolify
+    # env before redeploy; the previous head's images stay on the
+    # host for scripts/rollback.mjs (docs/rollback-runbook.md).
+    # GA_IMAGE_PREFIX is per stack (ga-<slug>) so client copies
+    # on one host never overwrite each other's retained images.
+    image: ${GA_IMAGE_PREFIX:-gestionauto}-backend:${GA_IMAGE_TAG:-latest}
     # R32: entrypoint chowns the cdn/logs volumes as root, then
     # su-exec drops to node (CHOWN/DAC_OVERRIDE/SETGID/SETUID).
     # Writes: cdn + backend_logs volumes and /tmp (multer disk
@@ -303,6 +310,8 @@ services:
 
   bc-admin:
     logging: *default-logging
+    # R33 (gap-hunt #7): retained image per deploy head (see bc-backend).
+    image: ${GA_IMAGE_PREFIX:-gestionauto}-admin:${GA_IMAGE_TAG:-latest}
     # R32: nginx master chowns its cache dirs and drops workers to
     # the nginx user (CHOWN/DAC_OVERRIDE/SETGID/SETUID; port 3001
     # needs no NET_BIND_SERVICE). Writes: cache + pid + temp paths,
@@ -321,6 +330,9 @@ services:
         VITE_BC_WEBSITE_NAME: ${VITE_BC_WEBSITE_NAME:-Gestion Auto}
         VITE_BC_API_HOST: ${VITE_BC_API_HOST:-https://api.gestionauto.ibnbatoutaweb.com}
         VITE_BC_CONTACT_EMAIL: ${VITE_BC_CONTACT_EMAIL:-}
+        # R33: admin error-reporting DSN (empty = dark) + default language.
+        VITE_BC_SENTRY_DSN_ADMIN: ${VITE_BC_SENTRY_DSN_ADMIN:-}
+        VITE_BC_DEFAULT_LANGUAGE: ${VITE_BC_DEFAULT_LANGUAGE:-fr}
     # R13-INF-05 — 512m / 0.5 CPU.
     mem_limit: 512m
     cpus: 0.5
@@ -338,6 +350,8 @@ services:
 
   bc-frontend:
     logging: *default-logging
+    # R33 (gap-hunt #7): retained image per deploy head (see bc-backend).
+    image: ${GA_IMAGE_PREFIX:-gestionauto}-frontend:${GA_IMAGE_TAG:-latest}
     # R32: as bc-admin, plus NET_BIND_SERVICE for nginx on port 80.
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, NET_BIND_SERVICE, SETGID, SETUID]
@@ -383,6 +397,10 @@ services:
         # R31: generated robots/sitemap indexing toggle (default
         # indexable; false holds a pre-launch copy out of Google).
         VITE_BC_ROBOTS_INDEXABLE: ${VITE_BC_ROBOTS_INDEXABLE:-true}
+        # R33: storefront error-reporting DSN (empty = dark) +
+        # default language (fr = x-default hreflang target).
+        VITE_BC_SENTRY_DSN_FRONTEND: ${VITE_BC_SENTRY_DSN_FRONTEND:-}
+        VITE_BC_DEFAULT_LANGUAGE: ${VITE_BC_DEFAULT_LANGUAGE:-fr}
     # R13-INF-05 — 512m / 0.5 CPU.
     mem_limit: 512m
     cpus: 0.5

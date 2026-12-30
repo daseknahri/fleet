@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react'
 import { strings as commonStrings } from '@/lang/common'
+import { captureError } from '@/utils/errorReporting'
 
 interface Props {
   children?: ReactNode;
@@ -21,7 +22,10 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    // You can log the error to an external service here (like Sentry)
+    // R33 (gap-hunt #5): report to Sentry when a DSN was baked
+    // in at build time; dark (no DSN) this is a no-op. The
+    // component stack is scrubbed in errorReportingCore.
+    captureError(error, errorInfo.componentStack || undefined)
     console.error('Uncaught error:', error, errorInfo)
   }
 

@@ -15,6 +15,7 @@ import * as UserService from '@/services/UserService'
 import { strings as commonStrings } from '@/lang/common'
 import env from '@/config/env.config'
 import App from '@/App'
+import { initErrorReporting } from '@/utils/errorReporting'
 
 import '@/assets/css/common.css'
 import '@/assets/css/index.css'
@@ -22,6 +23,11 @@ import '@/assets/css/index.css'
 if (import.meta.env.VITE_NODE_ENV === 'production') {
   disableDevTools()
 }
+
+// R33 (gap-hunt #5): browser error reporting, dark without a
+// build-time DSN (no handlers, no network - see
+// utils/errorReportingCore.ts).
+initErrorReporting()
 
 // GA-Q4-4 (#54): register the admin service worker in production builds
 // only — never in dev, where the worker would cache the dev server's

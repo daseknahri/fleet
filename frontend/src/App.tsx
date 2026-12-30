@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react'
 import { createBrowserRouter, RouterProvider, Outlet, Navigate, useLocation } from 'react-router-dom'
+import type { RouteObject } from 'react-router-dom'
 import env from '@/config/env.config'
 import { NotificationProvider } from '@/context/NotificationContext'
 import { UserProvider } from '@/context/UserContext'
@@ -11,6 +12,16 @@ import { initHistats } from '@/utils/histats'
 import ScrollToTop from '@/components/ScrollToTop'
 import NProgressIndicator from '@/components/NProgressIndicator'
 import ErrorBoundary from '@/components/ErrorBoundary'
+import brand from '@/config/brand'
+import {
+  DEFAULT_STOREFRONT_LANGUAGE,
+  STOREFRONT_LANGUAGES,
+  hreflangAlternates,
+  isSitemapPath,
+  isStorefrontLanguage,
+  localizedPath,
+  stripLanguagePrefix,
+} from '@/config/seoCore'
 import OfflineBanner from '@/components/OfflineBanner'
 
 if (env.GOOGLE_ANALYTICS_ENABLED) {
@@ -51,12 +62,61 @@ const InspectUpload = lazy(() => import('@/pages/InspectUpload'))
 const Pricing = lazy(() => import('@/pages/Pricing'))
 const SaasTerms = lazy(() => import('@/pages/SaasTerms'))
 
+/**
+ * R33 (gap-hunt #6): keep canonical + hreflang truthful per
+ * route. The static shell carries the home set (vite.config.ts);
+ * on navigation the canonical moves to this page's
+ * language-prefixed URL and the alternate set follows. Non-public
+ * routes (auth/checkout/account) get neither - robots already
+ * disallows them and a canonical to home would be a lie.
+ */
+const syncSeoLinks = (pathname: string) => {
+  const head = document.head
+  const alternates = [...head.querySelectorAll('link[rel="alternate"][hreflang]')]
+  let canonical = head.querySelector('link[rel="canonical"]')
+  if (!isSitemapPath(pathname)) {
+    alternates.forEach((link) => link.remove())
+    canonical?.remove()
+    return
+  }
+  const origin = (brand.siteUrl || window.location.origin).replace(/\/+$/, '')
+  const { language, path } = stripLanguagePrefix(pathname)
+  const current = language
+    || (isStorefrontLanguage(document.documentElement.lang)
+      ? document.documentElement.lang
+      : DEFAULT_STOREFRONT_LANGUAGE)
+  if (!canonical) {
+    canonical = document.createElement('link')
+    canonical.setAttribute('rel', 'canonical')
+    head.appendChild(canonical)
+  }
+  canonical.setAttribute('href', `${origin}${localizedPath(path, current)}`)
+  const wanted = hreflangAlternates(origin, path)
+  const wantedLangs = new Set(wanted.map((alternate) => alternate.hreflang))
+  alternates.forEach((link) => {
+    if (!wantedLangs.has(link.getAttribute('hreflang') || '')) {
+      link.remove()
+    }
+  })
+  for (const alternate of wanted) {
+    let link = head.querySelector(`link[rel="alternate"][hreflang="${alternate.hreflang}"]`)
+    if (!link) {
+      link = document.createElement('link')
+      link.setAttribute('rel', 'alternate')
+      link.setAttribute('hreflang', alternate.hreflang)
+      head.appendChild(link)
+    }
+    link.setAttribute('href', alternate.href)
+  }
+}
+
 const AppLayout = () => {
   const location = useLocation()
   const [refreshKey, setRefreshKey] = useState(0) // refreshKey to check user and notifications when navigating between routes
 
   useEffect(() => {
     setRefreshKey((prev) => prev + 1)
+    syncSeoLinks(location.pathname)
   }, [location.pathname])
 
   return (
@@ -83,48 +143,56 @@ const AppLayout = () => {
   )
 }
 
+// R33 (gap-hunt #6): the same children mount unprefixed (legacy
+// links, stored-language negotiation) and under every language
+// prefix (/fr/search, /ar/search, ...) so each language version
+// is a real, shareable, indexable URL. Token routes stay
+// unprefixed on purpose.
+const appChildren: RouteObject[] = [
+  { index: true, element: <Home /> },
+  { path: 'sign-in', element: <SignIn /> },
+  { path: 'sign-up', element: <SignUp /> },
+  { path: 'activate', element: <Activate /> },
+  { path: 'forgot-password', element: <ForgotPassword /> },
+  { path: 'reset-password', element: <ResetPassword /> },
+  { path: 'search', element: <Search /> },
+  // R13-FE-10: /fleet is a legacy/typed alias for the search page -
+  // redirect instead of 404ing (NoMatch).
+  { path: 'fleet', element: <Navigate to="/search" replace /> },
+  { path: 'checkout', element: <Checkout /> },
+  { path: 'checkout-session/:sessionId', element: <CheckoutSession /> },
+  { path: 'bookings', element: <Bookings /> },
+  { path: 'booking', element: <Booking /> },
+  { path: 'booking-lookup', element: <BookingLookup /> },
+  { path: 'settings', element: <Settings /> },
+  { path: 'notifications', element: <Notifications /> },
+  { path: 'change-password', element: <ChangePassword /> },
+  { path: 'about', element: <About /> },
+  { path: 'tos', element: <ToS /> },
+  { path: 'privacy', element: <Privacy /> },
+  { path: 'contact', element: <Contact /> },
+  { path: 'locations', element: <Locations /> },
+  { path: 'faq', element: <Faq /> },
+  { path: 'cookie-policy', element: <CookiePolicy /> },
+  { path: 'for-agencies', element: <Pricing /> },
+  { path: 'pricing', element: <Pricing /> },
+  { path: 'saas-terms', element: <SaasTerms /> },
+  ...(env.HIDE_SUPPLIERS ? [] : [{ path: 'suppliers', element: <Suppliers /> }]),
+  { path: '*', element: <NoMatch /> }
+]
+
 const router = createBrowserRouter([
   // GA-PAR-12: the public signing page stands alone, outside the app
-  // layout — no header/footer, no outbound links, no external
-  // resources — so the capability token in its URL cannot leak.
+  // layout - no header/footer, no outbound links, no external
+  // resources - so the capability token in its URL cannot leak.
   { path: '/sign/:token', element: <Suspense fallback={<NProgressIndicator />}><OfflineBanner /><SignContract /></Suspense> },
   { path: '/inspect/:token', element: <Suspense fallback={<NProgressIndicator />}><OfflineBanner /><InspectUpload /></Suspense> },
-  {
-    path: '/',
+  { path: '/', element: <AppLayout />, children: appChildren },
+  ...STOREFRONT_LANGUAGES.map((language) => ({
+    path: `/${language}`,
     element: <AppLayout />,
-    children: [
-      { index: true, element: <Home /> },
-      { path: 'sign-in', element: <SignIn /> },
-      { path: 'sign-up', element: <SignUp /> },
-      { path: 'activate', element: <Activate /> },
-      { path: 'forgot-password', element: <ForgotPassword /> },
-      { path: 'reset-password', element: <ResetPassword /> },
-      { path: 'search', element: <Search /> },
-      // R13-FE-10: /fleet is a legacy/typed alias for the search page -
-      // redirect instead of 404ing (NoMatch).
-      { path: 'fleet', element: <Navigate to="/search" replace /> },
-      { path: 'checkout', element: <Checkout /> },
-      { path: 'checkout-session/:sessionId', element: <CheckoutSession /> },
-      { path: 'bookings', element: <Bookings /> },
-      { path: 'booking', element: <Booking /> },
-      { path: 'booking-lookup', element: <BookingLookup /> },
-      { path: 'settings', element: <Settings /> },
-      { path: 'notifications', element: <Notifications /> },
-      { path: 'change-password', element: <ChangePassword /> },
-      { path: 'about', element: <About /> },
-      { path: 'tos', element: <ToS /> },
-      { path: 'privacy', element: <Privacy /> },
-      { path: 'contact', element: <Contact /> },
-      { path: 'locations', element: <Locations /> },
-      { path: 'faq', element: <Faq /> },
-      { path: 'cookie-policy', element: <CookiePolicy /> },
-      { path: 'for-agencies', element: <Pricing /> },
-      { path: 'pricing', element: <Pricing /> },
-      { path: 'saas-terms', element: <SaasTerms /> },
-      ...(env.HIDE_SUPPLIERS ? [] : [{ path: 'suppliers', element: <Suppliers /> }]),
-      { path: '*', element: <NoMatch /> }
-    ]
-  }
+    children: appChildren,
+  })),
 ])
 
 const App = () => <RouterProvider router={router} />
