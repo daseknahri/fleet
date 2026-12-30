@@ -350,6 +350,7 @@ export const issue = async (req: Request, res: Response) => {
       const approved = approvedAll
       const truth = buildInvoiceLines({
         rentalTotal: Number(invoiceBooking.financialSnapshot?.rentalTotal || invoiceBooking.price || 0),
+        pricingLines: (invoiceBooking as { pricingBreakdown?: Array<{ kind: string, label: string, amount: number }> }).pricingBreakdown,
         approvedCharges: approved.map((c) => ({ id: c._id.toString(), type: c.type, reason: c.reason, amount: c.amount })),
         depositKept: invoiceBooking.depositSettlement?.keptAmount,
         depositReturned: invoiceBooking.depositSettlement?.returnedAmount,

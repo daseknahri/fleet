@@ -6,6 +6,7 @@ import {
   Button,
   Paper,
   FormControlLabel,
+  Checkbox,
   Switch,
   FormHelperText,
   InputLabel,
@@ -37,6 +38,7 @@ import * as UserService from '@/services/UserService'
 import * as BookingService from '@/services/BookingService'
 import * as CarService from '@/services/CarService'
 import * as AgentService from '@/services/AgentService'
+import * as PricingCatalogService from '@/services/PricingCatalogService'
 import { strings as agentStrings } from '@/lang/agents'
 import * as helper from '@/utils/helper'
 import { isCommissionValueValid } from '@/utils/formValidation'
@@ -119,6 +121,11 @@ const CreateBooking = () => {
   const [collectionLeg, setCollectionLeg] = useState<DeliveryLegForm>(emptyLeg())
   const [discountAmount, setDiscountAmount] = useState('')
   const [discountReason, setDiscountReason] = useState('')
+  // R36 money growth — staff promo code + extras picker. Only the
+  // code and extra ids travel; the server prices both.
+  const [promoCode, setPromoCode] = useState('')
+  const [extrasCatalogue, setExtrasCatalogue] = useState<bookcarsTypes.RentalExtra[]>([])
+  const [selectedExtras, setSelectedExtras] = useState<Record<string, number>>({})
   // Opfix27 A - explicit confirmation that a 00:00 endpoint is the
   // real agreed time (backend BOOKING_TIME_UNCONFIRMED otherwise).
   const [midnightConfirmed, setMidnightConfirmed] = useState(false)
@@ -210,6 +217,18 @@ const CreateBooking = () => {
           setAgentsLoadFailed(true)
         }
       })
+    // R36 — extras picker for this agency (best-effort).
+    PricingCatalogService.listExtras(supplierId, true)
+      .then((list) => {
+        if (!cancelled) {
+          setExtrasCatalogue(list)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setExtrasCatalogue([])
+        }
+      })
     return () => {
       cancelled = true
     }
@@ -283,11 +302,20 @@ const CreateBooking = () => {
         additionalDriver: !!additionalDriverEnabled,
       })
       const discount = discountAmount.trim() === '' ? 0 : Number(discountAmount)
-      setPreviewPrice(Number.isFinite(discount) && discount > 0 ? Math.max(0, price - discount) : price)
+      const rentalDays = Math.max(1, bookcarsHelper.days(from, to))
+      const extrasTotal = extrasCatalogue.reduce((sum, extra) => {
+        const quantity = selectedExtras[extra._id!] || 0
+        if (!quantity) {
+          return sum
+        }
+        return sum + (extra.pricingMode === 'perDay' ? extra.price * quantity * rentalDays : extra.price * quantity)
+      }, 0)
+      const gross = price + extrasTotal
+      setPreviewPrice(Number.isFinite(discount) && discount > 0 ? Math.max(0, gross - discount) : gross)
     } catch {
       setPreviewPrice(undefined)
     }
-  }, [carObj, from, to, cancellationOn, amendmentsOn, theftProtectionOn, collisionDamageWaiverOn, fullInsuranceOn, additionalDriverEnabled, discountAmount])
+  }, [carObj, from, to, cancellationOn, amendmentsOn, theftProtectionOn, collisionDamageWaiverOn, fullInsuranceOn, additionalDriverEnabled, discountAmount, extrasCatalogue, selectedExtras])
 
   useEffect(() => {
     if (from) {
@@ -511,6 +539,16 @@ const CreateBooking = () => {
       const payload: bookcarsTypes.UpsertBookingPayload = discount > 0
         ? { booking, additionalDriver: _additionalDriver, discountAmount: discount, discountReason: discountReason.trim() }
         : { booking, additionalDriver: _additionalDriver }
+      // R36 — code + ids only; the server prices promo and extras.
+      if (promoCode.trim()) {
+        payload.promoCode = promoCode.trim().toUpperCase()
+      }
+      const extraSelections = Object.entries(selectedExtras)
+        .filter(([, quantity]) => quantity > 0)
+        .map(([extraId, quantity]) => ({ extraId, quantity }))
+      if (extraSelections.length > 0) {
+        payload.extraSelections = extraSelections
+      }
       // Eligibility override retry: attach the Owner/Manager reason;
       // the backend re-checks the role and stamps who/when + warnings.
       if (plannedTimesUnconfirmed(data.from, data.to) && midnightConfirmed) {
@@ -1243,6 +1281,39 @@ const CreateBooking = () => {
             )}
 
             {overlapWarning && <FormHelperText error>{strings.OVERLAP_WARNING}</FormHelperText>}
+
+            {extrasCatalogue.length > 0 && (
+              <CompactSection
+                id="create-extras"
+                title={strings.EXTRAS}
+                summary={Object.values(selectedExtras).some((quantity) => quantity > 0) ? strings.EXTRAS : strings.COMPACT_OFF}
+                forceOpen={Object.values(selectedExtras).some((quantity) => quantity > 0)}
+              >
+                {extrasCatalogue.map((extra) => (
+                  <FormControlLabel
+                    key={extra._id}
+                    control={(
+                      <Checkbox
+                        checked={(selectedExtras[extra._id!] || 0) > 0}
+                        onChange={(e) => setSelectedExtras({ ...selectedExtras, [extra._id!]: e.target.checked ? 1 : 0 })}
+                      />
+                    )}
+                    label={`${extra.name[UserService.getLanguage() as 'fr' | 'ar' | 'en' | 'es'] || extra.name.fr || extra.name.en || ''} — ${bookcarsHelper.formatPrice(extra.price, commonStrings.CURRENCY, UserService.getLanguage())} ${extra.pricingMode === 'perDay' ? strings.EXTRA_PER_DAY : strings.EXTRA_PER_RENTAL}`}
+                  />
+                ))}
+              </CompactSection>
+            )}
+
+            <CompactSection
+              id="create-promo"
+              title={strings.PROMO_CODE}
+              summary={promoCode.trim() ? promoCode.trim().toUpperCase() : strings.COMPACT_OFF}
+              forceOpen={!!promoCode.trim()}
+            >
+              <FormControl fullWidth margin="dense">
+                <TextField label={strings.PROMO_CODE} value={promoCode} onChange={(e) => setPromoCode(e.target.value.toUpperCase())} inputProps={{ maxLength: 40 }} />
+              </FormControl>
+            </CompactSection>
 
             <CompactSection
               id="create-discount"

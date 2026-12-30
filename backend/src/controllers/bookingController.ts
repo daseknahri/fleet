@@ -52,6 +52,47 @@ import ClientCredit from '../models/ClientCredit'
 import InspectionMediaUpload from '../models/InspectionMediaUpload'
 import ReturnAlert from '../models/ReturnAlert'
 import { approvalRequiredWithAggregate, maskMoneyForRole } from '../utils/moneyMasking'
+import { buildPricingLines, parseExtraSelections } from '../utils/pricingLinesCore'
+import {
+  redeemPromo, releasePromoForBooking, releasePromoReservation,
+  resolveExtras, resolvePromo, PromoReservation, ResolvedPromo,
+} from '../utils/pricingCatalog'
+
+/** R36 — a promo/extras refusal raised inside the booking-save
+ * lock (cap or stock exhausted by a concurrent booking). Mapped
+ * to 409 by create/checkout; nothing is saved when it throws. */
+export class PricingLineConflictError extends Error {
+  code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+export const promoRefusalMessage = (code: string): string => {
+  const messages: Record<string, string> = {
+    PROMO_NOT_FOUND: 'PROMO_NOT_FOUND: This promo code is not valid for this agency.',
+    PROMO_INACTIVE: 'PROMO_INACTIVE: This promo code is no longer active.',
+    PROMO_NOT_YET_VALID: 'PROMO_NOT_YET_VALID: This promo code is not valid yet.',
+    PROMO_EXPIRED: 'PROMO_EXPIRED: This promo code has expired.',
+    PROMO_EXHAUSTED: 'PROMO_EXHAUSTED: This promo code has reached its usage limit.',
+    PROMO_CLIENT_CAP: 'PROMO_CLIENT_CAP: You have already used this promo code the maximum number of times.',
+    PROMO_MIN_DAYS: 'PROMO_MIN_DAYS: This promo code needs a longer rental.',
+    PROMO_MIN_AMOUNT: 'PROMO_MIN_AMOUNT: This promo code needs a higher rental amount.',
+    PROMO_CAR_SCOPE: 'PROMO_CAR_SCOPE: This promo code does not apply to this car.',
+    PROMO_CATEGORY_SCOPE: 'PROMO_CATEGORY_SCOPE: This promo code does not apply to this car category.',
+  }
+  return messages[code] || `PROMO_INVALID: This promo code cannot be applied (${code}).`
+}
+
+export const extrasRefusalMessage = (code: string): string => {
+  const messages: Record<string, string> = {
+    EXTRA_NOT_FOUND: 'EXTRA_NOT_FOUND: One of the selected extras is not available from this agency.',
+    EXTRA_INACTIVE: 'EXTRA_INACTIVE: One of the selected extras is no longer offered.',
+    EXTRA_OUT_OF_STOCK: 'EXTRA_OUT_OF_STOCK: One of the selected extras is fully booked for these dates. Remove it or choose other dates.',
+  }
+  return messages[code] || `EXTRA_INVALID: The selected extras cannot be applied (${code}).`
+}
 import { defaultPaymentDueBy, effectivePaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit, resolveDepositAmount, DEPOSIT_MAX } from '../utils/depositDefaults'
 import { applyOwnerControlOverride, autoDamageChargeReason, AUTO_DAMAGE_CHARGE_REASON_PREFIX, buildInsuranceSnapshot, damageChargePlan, damageLiability } from '../utils/ownerControls'
@@ -498,17 +539,51 @@ export const create = async (req: Request, res: Response) => {
       return
     }
     const serverPrice = Number((Number(serverBasePrice || 0) + createOneWayFee + createDelivery.leg.fee + createCollection.leg.fee).toFixed(2))
+    // R36 money growth — extras + promo, server-priced lines. The
+    // caller sends extra ids/quantities and a promo CODE only; any
+    // amount travelling with them is dropped by parseExtraSelections
+    // / never read. Stock + cap are re-checked atomically inside
+    // the save lock below; this pass prices the lines.
+    const createRentalDays = Math.max(1, bookcarsHelper.days(fromDate, toDate))
+    const createSelections = parseExtraSelections((body as { extraSelections?: unknown }).extraSelections)
+    if (!createSelections) {
+      res.status(400).send('EXTRA_SELECTION: Extra selections must be ids with a quantity of 1-10.')
+      return
+    }
+    const createExtras = await resolveExtras({
+      supplierId, selections: createSelections, rentalDays: createRentalDays, from: fromDate, to: toDate,
+    })
+    if (!createExtras.ok) {
+      res.status(createExtras.code === 'EXTRA_OUT_OF_STOCK' ? 409 : 400).send(extrasRefusalMessage(createExtras.code))
+      return
+    }
+    const createGrossPrice = Number((serverPrice + createExtras.total).toFixed(2))
+    const createPromoResult = await resolvePromo({
+      supplierId,
+      rawCode: (body as { promoCode?: unknown }).promoCode,
+      carId,
+      carCategory: (vehicle as { range?: string }).range,
+      rentalDays: createRentalDays,
+      eligibleAmount: createGrossPrice,
+      driverId: driver._id.toString(),
+    })
+    if (!createPromoResult.ok) {
+      res.status(400).send(promoRefusalMessage(createPromoResult.code))
+      return
+    }
+    const createPromo: ResolvedPromo | null = createPromoResult.promo
+    const createPromoDiscount = createPromo?.discountAmount || 0
     // R29 — money ceiling on the server-computed total too: a car
     // price / priceChangeRate fat-finger must not mint an absurd
     // contract even though the caller never typed the total.
-    if (exceedsMoneyCeiling(serverPrice, env.BASE_CURRENCY)) {
+    if (exceedsMoneyCeiling(createGrossPrice, env.BASE_CURRENCY)) {
       res.status(400).send('AMOUNT_TOO_LARGE: The computed booking price exceeds the maximum amount (10000000 MAD-equivalent). Check the car price and agency price settings.')
       return
     }
     const discountAmountRaw = (body as { discountAmount?: unknown }).discountAmount
     const discountReasonRaw = (body as { discountReason?: unknown }).discountReason
     const discountAmount = discountAmountRaw === undefined || discountAmountRaw === null ? 0 : (typeof discountAmountRaw === 'number' ? discountAmountRaw : Number.NaN)
-    if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount > serverPrice) {
+    if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount > createGrossPrice - createPromoDiscount) {
       res.status(400).send('DISCOUNT_AMOUNT: A discount must be a number between 0 and the server-computed price.')
       return
     }
@@ -516,7 +591,11 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('DISCOUNT_REASON: A staff discount requires an explicit discount amount and a reason of 3 to 1000 characters.')
       return
     }
-    const staffPrice = Number((serverPrice - discountAmount).toFixed(2))
+    const staffPrice = Number((createGrossPrice - createPromoDiscount - discountAmount).toFixed(2))
+    // R36 — the approval aggregate guards the TOTAL reduction: a
+    // promo code must not become a way to stack a staff discount
+    // past the threshold unnoticed.
+    const totalReduction = Number((createPromoDiscount + discountAmount).toFixed(2))
     // Caller-supplied price is ignored entirely: the stored price is the
     // server total minus an explicit discount (amount + reason above).
     // Charging less without those fields is impossible, and a stale
@@ -524,16 +603,16 @@ export const create = async (req: Request, res: Response) => {
     // Full-SAAS 2026-12-24 (Track C): anti-splitting — repeated
     // just-under-threshold discounts in one agency-day aggregate.
     const discountDayStart = new Date(); discountDayStart.setUTCHours(0, 0, 0, 0)
-    const priorDiscountsToday = discountAmount > 0
+    const priorDiscountsToday = totalReduction > 0
       ? await Booking.aggregate([
         { $match: { supplier: new mongoose.Types.ObjectId(supplierId), createdAt: { $gte: discountDayStart }, deletedAt: null, status: { $nin: [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void] } } },
         { $project: { discount: { $max: [0, { $subtract: [{ $ifNull: ['$originalPrice', '$price'] }, '$price'] }] } } },
         { $group: { _id: null, total: { $sum: '$discount' } } },
       ]).then((rows) => Number(rows[0]?.total || 0)).catch(() => 0)
       : 0
-    if (discountAmount > 0 && approvalRequiredWithAggregate(discountAmount, priorDiscountsToday, 10000)) {
+    if (totalReduction > 0 && approvalRequiredWithAggregate(totalReduction, priorDiscountsToday, 10000)) {
       const gate = await findLatestApproval(supplierId, 'booking', carId)
-      if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < discountAmount) {
+      if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < totalReduction) {
         // No booking exists yet to anchor an approval subject to; the
         // threshold rule is retained by refusing until an Owner/Manager
         // creates the booking at full price and discounts via update
@@ -550,7 +629,7 @@ export const create = async (req: Request, res: Response) => {
           && sessionUser.type !== bookcarsTypes.UserType.Admin
           && req.agency?.supplierId === supplierId
         if (!ownerSelfDiscount) {
-          res.status(409).send(`DISCOUNT_APPROVAL_REQUIRED: A discount of ${discountAmount} ${env.BASE_CURRENCY} needs owner approval first. Create the booking at full price, then apply the discount via update so the owner can approve it.`)
+          res.status(409).send(`DISCOUNT_APPROVAL_REQUIRED: A discount of ${totalReduction} ${env.BASE_CURRENCY} needs owner approval first. Create the booking at full price, then apply the discount via update so the owner can approve it.`)
           return
         }
       }
@@ -637,7 +716,37 @@ export const create = async (req: Request, res: Response) => {
       eligibilityOverride: eligibilityOverrideRecord,
       depositOverride: resolvedDeposit.override,
       price: staffPrice,
-      originalPrice: serverPrice,
+      originalPrice: createGrossPrice,
+      promo: createPromo ? {
+        promoId: createPromo.promoId,
+        code: createPromo.code,
+        kind: createPromo.kind,
+        value: createPromo.value,
+        discountAmount: createPromoDiscount,
+      } : undefined,
+      extras: createExtras.lines,
+      pricingBreakdown: buildPricingLines({
+        breakdownLines: bookcarsHelper.calculatePriceBreakdown(
+          vehicle as unknown as bookcarsTypes.Car, fromDate, toDate,
+          supplierForPricing?.priceChangeRate || 0,
+          {
+            cancellation: bookingInput.cancellation,
+            amendments: bookingInput.amendments,
+            theftProtection: bookingInput.theftProtection,
+            collisionDamageWaiver: bookingInput.collisionDamageWaiver,
+            fullInsurance: bookingInput.fullInsurance,
+            additionalDriver: bookingInput.additionalDriver,
+          },
+        ).lines,
+        baseTotal: Number(serverBasePrice || 0),
+        priceChangeRate: supplierForPricing?.priceChangeRate || 0,
+        oneWayFee: createOneWayFee,
+        deliveryFee: createDelivery.leg.fee,
+        collectionFee: createCollection.leg.fee,
+        extraLines: createExtras.lines,
+        promo: createPromo ? { code: createPromo.code, discountAmount: createPromoDiscount } : null,
+        staffDiscount: discountAmount,
+      }).lines,
       oneWayFee: createOneWayFee,
       delivery: createDelivery.leg,
       returnCollection: createCollection.leg,
@@ -675,6 +784,8 @@ export const create = async (req: Request, res: Response) => {
         oneWayFee: createOneWayFee,
         deliveryFee: createDelivery.leg.fee,
         collectionFee: createCollection.leg.fee,
+        extrasTotal: createExtras.total,
+        promoDiscount: createPromoDiscount,
         depositAmount: resolvedDeposit.amount,
         amountDueNow: 0,
         amountDueNowInPaymentCurrency: 0,
@@ -726,26 +837,50 @@ export const create = async (req: Request, res: Response) => {
     // GH-15 / R3-04 - the reference is allocated inside
     // saveBookingWithAvailability, after its internal re-check, so a
     // refused create burns no number (a save-time failure still can).
-    await withCarLock([carId], async () => {
-      await checkBookingAvailability(booking, [booking._id], {
-        allowOverlapException: !!overlapGate.reason,
-        includePendingBookings: true,
-        bookingConflictsOnly: true,
-        onBookingConflict: (conflictingBookingId) => {
- overlapConflictingBookingId = conflictingBookingId
-},
-      })
-      await saveBookingWithAvailability(booking, {
-        skipCarLock: true,
-        allowOverlapException: !!overlapGate.reason,
-        onBookingConflict: (conflictingBookingId) => {
- overlapConflictingBookingId = conflictingBookingId
-},
-        allowDateBlockOverride: !!dateBlockGate.reason,
-        onDateBlockOverride: (blockId) => {
- dateBlockOverrideBlockId = blockId
-},
-      })
+    // R36 — the per-extra lock keys serialise stock check + save
+    // for the same extra; the promo cap itself is atomic in Mongo
+    // (redeemPromo), so concurrent creates cannot oversell either.
+    await withCarLock([carId, ...createSelections.map((selection) => `extra:${selection.extraId}`)], async () => {
+      let reservation: PromoReservation | null = null
+      try {
+        const stockCheck = await resolveExtras({
+          supplierId, selections: createSelections, rentalDays: createRentalDays, from: fromDate, to: toDate,
+        })
+        if (!stockCheck.ok) {
+          throw new PricingLineConflictError(stockCheck.code, extrasRefusalMessage(stockCheck.code))
+        }
+        if (createPromo) {
+          reservation = await redeemPromo(createPromo, supplierId, driver._id.toString())
+          if (!reservation) {
+            throw new PricingLineConflictError('PROMO_EXHAUSTED', promoRefusalMessage('PROMO_EXHAUSTED'))
+          }
+          booking.promo = { ...booking.promo, redeemedAt: new Date() } as never
+        }
+        await checkBookingAvailability(booking, [booking._id], {
+          allowOverlapException: !!overlapGate.reason,
+          includePendingBookings: true,
+          bookingConflictsOnly: true,
+          onBookingConflict: (conflictingBookingId) => {
+   overlapConflictingBookingId = conflictingBookingId
+  },
+        })
+        await saveBookingWithAvailability(booking, {
+          skipCarLock: true,
+          allowOverlapException: !!overlapGate.reason,
+          onBookingConflict: (conflictingBookingId) => {
+   overlapConflictingBookingId = conflictingBookingId
+  },
+          allowDateBlockOverride: !!dateBlockGate.reason,
+          onDateBlockOverride: (blockId) => {
+            dateBlockOverrideBlockId = blockId
+          },
+        })
+      } catch (lockErr) {
+        // The booking never saved: return the redemption so a
+        // refused create does not burn the customer's code.
+        await releasePromoReservation(reservation)
+        throw lockErr
+      }
     })
     if (overlapGate.reason && overlapConflictingBookingId) {
       booking.overlapException = {
@@ -772,7 +907,7 @@ export const create = async (req: Request, res: Response) => {
     // GA-PAR-10: availability conflicts surface as 409 on create too,
     // matching checkout/update/updateStatus (previously the generic 400
     // below swallowed BookingConflictError on this funnel only).
-    if (err instanceof BookingConflictError) {
+    if (err instanceof BookingConflictError || err instanceof PricingLineConflictError) {
       res.status(409).send(err.message)
       return
     }
@@ -2707,9 +2842,42 @@ export const checkout = async (req: Request, res: Response) => {
     const oneWayFeeAmount = body.booking.pickupLocation.toString() !== body.booking.dropOffLocation.toString()
       ? Number(returnSettings?.oneWayFee || 0)
       : 0
-    const rentalTotalInBaseCurrency = Number((expectedBasePriceInBaseCurrency + oneWayFeeAmount).toFixed(2))
+    // R36 money growth — extras + promo, server-priced lines. The
+    // customer sends extra ids/quantities and a promo CODE only;
+    // amounts travelling with them are never read. Stock + cap are
+    // re-checked atomically inside the save lock below.
+    const checkoutRentalDays = Math.max(1, bookcarsHelper.days(fromDate, toDate))
+    const checkoutSelections = parseExtraSelections((body as { extraSelections?: unknown }).extraSelections)
+    if (!checkoutSelections) {
+      res.status(400).send('EXTRA_SELECTION: Extra selections must be ids with a quantity of 1-10.')
+      return
+    }
+    const checkoutExtras = await resolveExtras({
+      supplierId, selections: checkoutSelections, rentalDays: checkoutRentalDays, from: fromDate, to: toDate,
+    })
+    if (!checkoutExtras.ok) {
+      res.status(checkoutExtras.code === 'EXTRA_OUT_OF_STOCK' ? 409 : 400).send(extrasRefusalMessage(checkoutExtras.code))
+      return
+    }
+    const grossRentalTotal = Number((expectedBasePriceInBaseCurrency + oneWayFeeAmount + checkoutExtras.total).toFixed(2))
+    const checkoutPromoResult = await resolvePromo({
+      supplierId,
+      rawCode: (body as { promoCode?: unknown }).promoCode,
+      carId: carObj._id.toString(),
+      carCategory: (carObj as { range?: string }).range,
+      rentalDays: checkoutRentalDays,
+      eligibleAmount: grossRentalTotal,
+      driverId: user._id.toString(),
+    })
+    if (!checkoutPromoResult.ok) {
+      res.status(400).send(promoRefusalMessage(checkoutPromoResult.code))
+      return
+    }
+    const checkoutPromo: ResolvedPromo | null = checkoutPromoResult.promo
+    const checkoutPromoDiscount = checkoutPromo?.discountAmount || 0
+    const rentalTotalInBaseCurrency = Number((grossRentalTotal - checkoutPromoDiscount).toFixed(2))
     // R29 — money ceiling on the checkout total (see staff create).
-    if (exceedsMoneyCeiling(rentalTotalInBaseCurrency, env.BASE_CURRENCY)) {
+    if (exceedsMoneyCeiling(grossRentalTotal, env.BASE_CURRENCY)) {
       res.status(400).send('AMOUNT_TOO_LARGE: The computed booking price exceeds the maximum amount (10000000 MAD-equivalent).')
       return
     }
@@ -2761,6 +2929,8 @@ export const checkout = async (req: Request, res: Response) => {
       mode: paymentMode,
       rentalTotal: rentalTotalInBaseCurrency,
       oneWayFee: oneWayFeeAmount,
+      extrasTotal: checkoutExtras.total,
+      promoDiscount: checkoutPromoDiscount,
       depositAmount,
       amountDueNow,
       amountDueNowInPaymentCurrency,
@@ -2827,6 +2997,34 @@ export const checkout = async (req: Request, res: Response) => {
       additionalDriver: !!body.booking.additionalDriver,
       _additionalDriver: additionalDriverId,
       price: rentalTotalInBaseCurrency,
+      originalPrice: grossRentalTotal,
+      promo: checkoutPromo ? {
+        promoId: checkoutPromo.promoId,
+        code: checkoutPromo.code,
+        kind: checkoutPromo.kind,
+        value: checkoutPromo.value,
+        discountAmount: checkoutPromoDiscount,
+      } : undefined,
+      extras: checkoutExtras.lines,
+      pricingBreakdown: buildPricingLines({
+        breakdownLines: bookcarsHelper.calculatePriceBreakdown(
+          carObj as unknown as bookcarsTypes.Car, fromDate, toDate,
+          supplier.priceChangeRate || 0,
+          {
+            cancellation: body.booking.cancellation,
+            amendments: body.booking.amendments,
+            theftProtection: body.booking.theftProtection,
+            collisionDamageWaiver: body.booking.collisionDamageWaiver,
+            fullInsurance: body.booking.fullInsurance,
+            additionalDriver: body.booking.additionalDriver,
+          },
+        ).lines,
+        baseTotal: expectedBasePriceInBaseCurrency,
+        priceChangeRate: supplier.priceChangeRate || 0,
+        oneWayFee: oneWayFeeAmount,
+        extraLines: checkoutExtras.lines,
+        promo: checkoutPromo ? { code: checkoutPromo.code, discountAmount: checkoutPromoDiscount } : null,
+      }).lines,
       oneWayFee: oneWayFeeAmount,
       isDeposit: paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit,
       isPayedInFull: paymentMode === bookcarsTypes.CheckoutPaymentMode.Full,
@@ -2843,8 +3041,40 @@ export const checkout = async (req: Request, res: Response) => {
     // the non-transactional path (in prod the transaction already
     // serialises it; the lock is harmless there). The save skips
     // re-acquiring the lock it already holds.
-    await withCarLock([carObj._id.toString()], async () => {
-      await checkBookingAvailability(booking, [booking._id])
+    await withCarLock([carObj._id.toString(), ...checkoutSelections.map((selection) => `extra:${selection.extraId}`)], async () => {
+      // R36 — stock re-check + atomic promo redemption inside the
+      // same lock as the save: concurrent checkouts cannot
+      // oversell an extra or a capped code. A refusal throws
+      // before anything is saved (mapped to 409 in the catch).
+      let reservation: PromoReservation | null = null
+      try {
+        const stockCheck = await resolveExtras({
+          supplierId, selections: checkoutSelections, rentalDays: checkoutRentalDays, from: fromDate, to: toDate,
+        })
+        if (!stockCheck.ok) {
+          throw new PricingLineConflictError(stockCheck.code, extrasRefusalMessage(stockCheck.code))
+        }
+        if (checkoutPromo) {
+          reservation = await redeemPromo(checkoutPromo, supplierId, user._id.toString())
+          if (!reservation) {
+            throw new PricingLineConflictError('PROMO_EXHAUSTED', promoRefusalMessage('PROMO_EXHAUSTED'))
+          }
+          booking.promo = { ...booking.promo, redeemedAt: new Date() } as never
+        }
+      } catch (lockErr) {
+        await releasePromoReservation(reservation)
+        throw lockErr
+      }
+      try {
+        await checkBookingAvailability(booking, [booking._id])
+      } catch (availabilityErr) {
+        if (checkoutPromo) {
+          await releasePromoReservation({
+            promoId: checkoutPromo.promoId, supplierId, driverId: user._id.toString(),
+          })
+        }
+        throw availabilityErr
+      }
       // GH-15 / R3-04 — the reference is allocated inside
       // saveBookingWithAvailability, after its internal re-check, so a
       // refused checkout burns no number (a save-time failure still can).
@@ -2852,7 +3082,17 @@ export const checkout = async (req: Request, res: Response) => {
       // provider-error path deletes, so it must not allocate a reference
       // number yet (finalizePaidCheckoutBooking allocates). Pay-later
       // bookings are real Pending holds and keep allocating at creation.
-      await saveBookingWithAvailability(booking, { skipCarLock: true, deferReference: !isPayLater })
+      try {
+        await saveBookingWithAvailability(booking, { skipCarLock: true, deferReference: !isPayLater })
+      } catch (saveErr) {
+        // R36 — the hold never saved: return the redemption.
+        if (checkoutPromo) {
+          await releasePromoReservation({
+            promoId: checkoutPromo.promoId, supplierId, driverId: user._id.toString(),
+          })
+        }
+        throw saveErr
+      }
     })
     bookingSaved = true
 
@@ -2940,6 +3180,8 @@ export const checkout = async (req: Request, res: Response) => {
             logger.error('[booking.checkout] Could not cancel unlinked Stripe payment intent', cancelError)
           })
         }
+        // R36 — the placeholder is deleted: return its promo usage.
+        await releasePromoForBooking(booking._id)
         await Booking.deleteOne({ _id: booking._id, status: bookcarsTypes.BookingStatus.Void }).catch((deleteError) => {
           logger.error('[booking.checkout] Could not release unpaid temporary booking', deleteError)
         })
@@ -3002,6 +3244,30 @@ export const checkout = async (req: Request, res: Response) => {
       financialSnapshot,
     } satisfies bookcarsTypes.CheckoutResult)
   } catch (err) {
+    if (err instanceof PricingLineConflictError) {
+      // R36 — cap/stock exhausted by a concurrent checkout: same
+      // guest cleanup as a booking conflict, named 409 answer.
+      if (guestUserCreatedInRequest && guestUserId) {
+        try {
+          if (guestUserLicenseFile) {
+            await asyncFs.unlink(path.resolve(env.CDN_LICENSES, guestUserLicenseFile)).catch(() => undefined)
+          }
+          await Token.deleteMany({ user: new mongoose.Types.ObjectId(guestUserId) })
+          await User.deleteOne({ _id: new mongoose.Types.ObjectId(guestUserId) })
+        } catch (cleanupError) {
+          logger.error('[booking.checkout] Could not clean up guest account after pricing conflict', cleanupError)
+        }
+      }
+      if (guestAdditionalDriverId) {
+        try {
+          await AdditionalDriver.deleteOne({ _id: new mongoose.Types.ObjectId(guestAdditionalDriverId) })
+        } catch (cleanupError) {
+          logger.error('[booking.checkout] Could not clean up additional driver after pricing conflict', cleanupError)
+        }
+      }
+      res.status(409).send(err.message)
+      return
+    }
     if (err instanceof BookingConflictError) {
       // F4 / W1 #10 — the conflict leaves the just-created guest user
       // behind with no `expireAt` (it is set only after the availability
@@ -4302,6 +4568,7 @@ export const updateStatus = async (req: Request, res: Response) => {
     if (status === bookcarsTypes.BookingStatus.Cancelled) {
       for (const [index, booking] of bookings.entries()) {
         if (previousStatuses[index] !== bookcarsTypes.BookingStatus.Cancelled) {
+          await releasePromoForBooking(booking._id)
           await flagWhatsAppClaimsRefundOwed(booking._id, 'Booking cancelled before the WhatsApp transfer was confirmed; refund owed / needs review')
         }
       }
@@ -4522,6 +4789,8 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
       // requirement (pay-later guests never get one — see orphanGuest).
       await voidDraftInvoicesForBooking(hold._id)
       await deleteOrphanGuest(hold.driver, hold._id)
+      // R36 — hard delete: return the promo usage first.
+      await releasePromoForBooking(hold._id)
       await hold.deleteOne()
     }
     if (booking) {
@@ -4544,6 +4813,7 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
       // invoice must not survive it.
       await voidDraftInvoicesForBooking(booking._id)
       await deleteOrphanGuest(booking.driver, booking._id)
+      await releasePromoForBooking(booking._id)
     }
     await booking?.deleteOne()
     res.sendStatus(200)
@@ -6730,6 +7000,8 @@ const executeStaffCancelLocked = async (
     await recordPartialCancelRefund(reversedLegs, `Booking save failed after ${reversedLegs.length} refund(s): ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`)
     throw saveErr
   }
+  // R36 — cancel/refund returns the promo usage exactly once.
+  await releasePromoForBooking(booking._id)
   // R16 P2-3 — a WhatsApp claim still pending at cancel may be money
   // already transferred: flag it refund-owed for the queue.
   await flagWhatsAppClaimsRefundOwed(booking._id, 'Booking cancelled before the WhatsApp transfer was confirmed; refund owed / needs review')
@@ -8442,6 +8714,8 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
   // frees the dates (and bumps the reservation version for any
   // concurrent check) — the same shape as executeStaffCancel.
   await saveBookingWithAvailability(booking)
+  // R36 — a no-show cancels the rental: promo usage returns.
+  await releasePromoForBooking(booking._id)
   // R16 P2-3 — pending WhatsApp claim at no-show: refund-owed.
   await flagWhatsAppClaimsRefundOwed(booking._id, 'Booking marked no-show before the WhatsApp transfer was confirmed; refund owed / needs review')
 }

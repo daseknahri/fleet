@@ -448,6 +448,165 @@ export const calculateTotalPrice = (car: bookcarsTypes.Car, from: Date, to: Date
   return Number(totalPrice.toFixed(2))
 }
 
+export interface PriceBreakdownLine {
+  kind: 'rental' | 'option'
+  /** daily | threeDay | weekly | monthly | seasonal | hourly | option key */
+  label: string
+  tierDays?: number
+  quantity: number
+  unitPrice: number
+  amount: number
+}
+
+export interface PriceBreakdown {
+  days: number
+  lines: PriceBreakdownLine[]
+  /** Sum of lines before the agency price-change rate. */
+  subtotal: number
+  priceChangeRate: number
+  priceChangeAmount: number
+  /** Identical to calculateTotalPrice for the same inputs. */
+  total: number
+  /** True when seasonal date-based prices priced the rental (the
+   * explicit per-day tariff wins; duration tiers do not stack). */
+  seasonal: boolean
+}
+
+/**
+ * R36 duration pricing — the tier breakdown behind
+ * calculateTotalPrice: which daily / 3-day / weekly (7d) / monthly
+ * (30d) blocks the optimal-price DP chose, plus option lines, so a
+ * quote can SHOW the tier math instead of one opaque total. Tiers
+ * are optional per car; with none set the rental is daily x days
+ * (the pre-existing fallback). Seasonal date-based prices are an
+ * explicit per-day tariff and take precedence — tiers never stack
+ * on top of them (composition order pinned by test). The total is
+ * calculateTotalPrice itself, so display and charge cannot drift.
+ */
+export const calculatePriceBreakdown = (car: bookcarsTypes.Car, from: Date, to: Date, priceChangeRate: number, options?: bookcarsTypes.CarOptions): PriceBreakdown => {
+  const total = calculateTotalPrice(car, from, to, priceChangeRate, options)
+  const rentalDays = days(from, to)
+  const lines: PriceBreakdownLine[] = []
+  const r2 = (n: number) => Number(n.toFixed(2))
+
+  if (car.isDateBasedPrice) {
+    // Seasonal: group consecutive days by applicable rate.
+    let currentDate = new Date(from)
+    currentDate.setHours(0, 0, 0, 0)
+    let currentDay = 1
+    while (currentDay <= rentalDays) {
+      let applicableRate = (car.discountedDailyPrice || car.dailyPrice)
+      for (const dateBasedPrice of car.dateBasedPrices || []) {
+        const _startDate = new Date(dateBasedPrice.startDate!)
+        _startDate.setHours(0, 0, 0, 0)
+        const _endDate = new Date(dateBasedPrice.endDate!)
+        _endDate.setHours(0, 0, 0, 0)
+        if (currentDate.getTime() >= _startDate.getTime() && currentDate.getTime() <= _endDate.getTime()) {
+          applicableRate = Number(dateBasedPrice.dailyPrice)
+          break
+        }
+      }
+      const last = lines[lines.length - 1]
+      if (last && last.label === 'seasonal' && last.unitPrice === applicableRate) {
+        last.quantity += 1
+        last.amount = r2(last.unitPrice * last.quantity)
+      } else {
+        lines.push({ kind: 'rental', label: 'seasonal', tierDays: 1, quantity: 1, unitPrice: applicableRate, amount: r2(applicableRate) })
+      }
+      currentDate.setDate(currentDate.getDate() + 1)
+      currentDate.setHours(0, 0, 0, 0)
+      currentDay += 1
+    }
+  } else {
+    const totalHours = hours(from, to)
+    const wholeDays = Math.floor(totalHours / 24)
+    const remainingHours = totalHours % 24
+    const dayRates: { days: number, price: number, label: string }[] = [
+      { days: 1, price: car.discountedDailyPrice || car.dailyPrice, label: 'daily' },
+    ]
+    if (car.discountedBiWeeklyPrice || car.biWeeklyPrice) {
+      dayRates.push({ days: 3, price: (car.discountedBiWeeklyPrice || car.biWeeklyPrice)!, label: 'threeDay' })
+    }
+    if (car.discountedWeeklyPrice || car.weeklyPrice) {
+      dayRates.push({ days: 7, price: (car.discountedWeeklyPrice || car.weeklyPrice)!, label: 'weekly' })
+    }
+    if (car.discountedMonthlyPrice || car.monthlyPrice) {
+      dayRates.push({ days: 30, price: (car.discountedMonthlyPrice || car.monthlyPrice)!, label: 'monthly' })
+    }
+    if (wholeDays > 0) {
+      const dp = new Array<number>(wholeDays + 1).fill(Number.POSITIVE_INFINITY)
+      const choice = new Array<number>(wholeDays + 1).fill(0)
+      dp[0] = 0
+      for (let day = 1; day <= wholeDays; day += 1) {
+        dayRates.forEach((rate, index) => {
+          if (day >= rate.days && dp[day - rate.days] + rate.price < dp[day]) {
+            dp[day] = dp[day - rate.days] + rate.price
+            choice[day] = index
+          }
+        })
+      }
+      const counts = new Map<number, number>()
+      let remaining = wholeDays
+      while (remaining > 0) {
+        const index = choice[remaining]
+        counts.set(index, (counts.get(index) || 0) + 1)
+        remaining -= dayRates[index].days
+      }
+      // Largest tier first, daily last — the order a customer reads.
+      ;[...counts.entries()]
+        .sort((a, b) => dayRates[b[0]].days - dayRates[a[0]].days)
+        .forEach(([index, quantity]) => {
+          const rate = dayRates[index]
+          lines.push({ kind: 'rental', label: rate.label, tierDays: rate.days, quantity, unitPrice: rate.price, amount: r2(rate.price * quantity) })
+        })
+    }
+    if (wholeDays === 0 || remainingHours > 0) {
+      const hourlyRate = car.discountedHourlyPrice || car.hourlyPrice
+      if (hourlyRate) {
+        lines.push({ kind: 'rental', label: 'hourly', quantity: remainingHours, unitPrice: hourlyRate, amount: r2(hourlyRate * remainingHours) })
+      } else if (car.dailyPrice || car.discountedDailyPrice) {
+        const dailyRate = car.discountedDailyPrice || car.dailyPrice
+        lines.push({ kind: 'rental', label: 'daily', tierDays: 1, quantity: 1, unitPrice: dailyRate, amount: r2(dailyRate) })
+      }
+    }
+  }
+
+  const optionDays = Math.max(car.isDateBasedPrice ? rentalDays : Math.floor(hours(from, to) / 24), rentalDays)
+  if (options) {
+    const flat: Array<[keyof bookcarsTypes.CarOptions, number]> = [
+      ['cancellation', car.cancellation],
+      ['amendments', car.amendments],
+    ]
+    const perDay: Array<[keyof bookcarsTypes.CarOptions, number]> = [
+      ['theftProtection', car.theftProtection],
+      ['collisionDamageWaiver', car.collisionDamageWaiver],
+      ['fullInsurance', car.fullInsurance],
+      ['additionalDriver', car.additionalDriver],
+    ]
+    flat.forEach(([key, price]) => {
+      if (options[key] && price > 0) {
+        lines.push({ kind: 'option', label: key, quantity: 1, unitPrice: price, amount: r2(price) })
+      }
+    })
+    perDay.forEach(([key, price]) => {
+      if (options[key] && price > 0) {
+        lines.push({ kind: 'option', label: key, quantity: optionDays, unitPrice: price, amount: r2(price * optionDays) })
+      }
+    })
+  }
+
+  const subtotal = r2(lines.reduce((sum, line) => sum + line.amount, 0))
+  return {
+    days: rentalDays,
+    lines,
+    subtotal,
+    priceChangeRate,
+    priceChangeAmount: r2(total - subtotal),
+    total,
+    seasonal: !!car.isDateBasedPrice,
+  }
+}
+
 /**
  * F2 / W4 GAP-02 — module-level FX rate cache for `convertPrice`.
  *

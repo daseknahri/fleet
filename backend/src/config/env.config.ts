@@ -1642,6 +1642,10 @@ export interface Booking extends Document {
     days?: number
   }
   price: number
+  /** R36 money growth — server-stamped promo/extras/breakdown. */
+  promo?: bookcarsTypes.BookingPromo
+  extras?: bookcarsTypes.BookingExtraLine[]
+  pricingBreakdown?: bookcarsTypes.PricingLine[]
   /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
   oneWayFee?: number
   /** Delivery to the customer at pickup time (22 Dec 2026). */
@@ -2052,7 +2056,7 @@ export interface Invoice extends Document {
   // still an open ADR-001 decision; the flag only records provenance.
   taxOverride?: boolean
   total: number
-  lines?: Array<{ kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned', label: string, amount: number, chargeId?: string, chargeType?: string }>
+  lines?: Array<{ kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned' | 'extra' | 'promoDiscount' | 'rentalLine', label: string, amount: number, chargeId?: string, chargeType?: string }>
   rentalPeriod?: { from?: Date, to?: Date }
   depositKept?: number
   depositReturned?: number

@@ -20,6 +20,7 @@ import { expireWaitlistEntries, sendDueAbandonedReminders } from './waitlistNoti
 import { getContractReceivable } from './contractReceivable'
 import { flagWhatsAppClaimsRefundOwed } from './ledger'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
+import { releasePromoForBooking } from './pricingCatalog'
 import { postedStatusOr } from './postedStatus'
 import { applyTrash, persistTrash } from './trash'
 import { stampOrphanGuestExpiry } from './orphanGuest'
@@ -373,6 +374,9 @@ export const reconcileOneVoidBooking = async (
       // itself: void its Draft invoice now, or the TTL orphans it
       // (issuable, unvoidable). Never throws (the util logs).
       await voidDraftInvoicesForBooking(booking._id, { reason: 'Booking refunded at reconcile; draft invoice voided before TTL cleanup.' })
+      // R36 — refunded at reconcile: the promo usage returns
+      // before the TTL deletes the row (idempotent claim).
+      await releasePromoForBooking(booking._id)
     }
     logger.info(`[checkoutSweeper] Booking ${booking._id} reconciled: ${outcome}`)
   } else if (outcome === 'held') {
@@ -668,6 +672,9 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
         }
         summary.expiredHolds += 1
         logger.info(`[checkoutSweeper] Pay-later hold expired, booking ${hold._id} voided`)
+        // R36 — expired hold: promo usage returns, extras stock
+        // frees by construction (Void + lapsed expireAt).
+        await releasePromoForBooking(hold._id)
         // R16 P2-3 — a WhatsApp claim declared against the expired
         // hold may be money already transferred: refund-owed.
         await flagWhatsAppClaimsRefundOwed(hold._id, 'Pay-later hold expired before the WhatsApp transfer was confirmed; refund owed / needs review')

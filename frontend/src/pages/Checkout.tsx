@@ -52,6 +52,7 @@ import * as CarService from '@/services/CarService'
 import * as LocationService from '@/services/LocationService'
 import * as PaymentService from '@/services/PaymentService'
 import * as PayPalService from '@/services/PayPalService'
+import * as PricingService from '@/services/PricingService'
 import { useRecaptchaContext, RecaptchaContextType } from '@/context/RecaptchaContext'
 import { useSetting } from '@/context/SettingContext'
 import Layout from '@/components/Layout'
@@ -102,6 +103,17 @@ const Checkout = () => {
   const [phoneInfo, setPhoneInfo] = useState(true)
   const [price, setPrice] = useState(0)
   const [oneWayFee, setOneWayFee] = useState(0)
+  // R36 money growth — extras catalogue + promo code. Amounts are
+  // display values converted from the server quote/catalogue; the
+  // charge is recomputed server-side from code + ids only.
+  const [baseOptionsPrice, setBaseOptionsPrice] = useState(0)
+  const [extrasCatalogue, setExtrasCatalogue] = useState<bookcarsTypes.RentalExtra[]>([])
+  const [selectedExtras, setSelectedExtras] = useState<Record<string, number>>({})
+  const [extrasTotal, setExtrasTotal] = useState(0)
+  const [promoCodeInput, setPromoCodeInput] = useState('')
+  const [appliedPromo, setAppliedPromo] = useState<{ code: string, discount: number } | null>(null)
+  const [promoError, setPromoError] = useState(false)
+  const [promoChecking, setPromoChecking] = useState(false)
   const [depositPrice, setDepositPrice] = useState(0)
   const [amountDueNow, setAmountDueNow] = useState<number>()
   const [success, setSuccess] = useState(false)
@@ -242,6 +254,105 @@ const Checkout = () => {
   const cautionDueAtPickup = payInFull || payDeposit ? 0 : depositPrice
   const dueAtPickupAmount = rentDueAtPickup + cautionDueAtPickup
   const paymentModeValue = payLater ? 'payLater' : payDeposit ? 'payDeposit' : payInFull ? 'payInFull' : 'payOnline'
+
+  // R36 — final displayed rental price = rental+options (CheckoutOptions)
+  // + one-way fee + extras - promo discount.
+  useEffect(() => {
+    if (baseOptionsPrice > 0) {
+      setPrice(Number((baseOptionsPrice + oneWayFee + extrasTotal - (appliedPromo?.discount || 0)).toFixed(2)))
+    }
+  }, [baseOptionsPrice, oneWayFee, extrasTotal, appliedPromo])
+
+  const extraSelections = Object.entries(selectedExtras)
+    .filter(([, quantity]) => quantity > 0)
+    .map(([extraId, quantity]) => ({ extraId, quantity }))
+
+  const refreshExtrasTotal = async (next: Record<string, number>) => {
+    const rentalDays = Math.max(1, days)
+    const totalBase = extrasCatalogue.reduce((sum, extra) => {
+      const quantity = next[extra._id!] || 0
+      if (!quantity) {
+        return sum
+      }
+      return sum + (extra.pricingMode === 'perDay' ? extra.price * quantity * rentalDays : extra.price * quantity)
+    }, 0)
+    try {
+      setExtrasTotal(totalBase > 0 ? await PaymentService.convertPrice(totalBase) : 0)
+    } catch {
+      setExtrasTotal(totalBase)
+    }
+  }
+
+  const applyPromoCode = async (code: string, selections = extraSelections) => {
+    if (!car || !from || !to || !code.trim()) {
+      return
+    }
+    setPromoChecking(true)
+    setPromoError(false)
+    try {
+      const quote = await PricingService.quote({
+        carId: car._id!,
+        from,
+        to,
+        pickupLocation: pickupLocation?._id,
+        dropOffLocation: dropOffLocation?._id,
+        options: {
+          cancellation: !!formValues.cancellation,
+          amendments: !!formValues.amendments,
+          theftProtection: !!formValues.theftProtection,
+          collisionDamageWaiver: !!formValues.collisionDamageWaiver,
+          fullInsurance: !!formValues.fullInsurance,
+          additionalDriver: !!formValues.additionalDriver,
+        },
+        promoCode: code.trim(),
+        extraSelections: selections,
+      })
+      if (quote.promoError || !quote.promoCode) {
+        setAppliedPromo(null)
+        setPromoError(true)
+        return
+      }
+      let discount = quote.promoDiscount
+      try {
+        discount = discount > 0 ? await PaymentService.convertPrice(discount) : 0
+      } catch { /* base-currency display fallback */ }
+      setAppliedPromo({ code: quote.promoCode, discount })
+    } catch {
+      setAppliedPromo(null)
+      setPromoError(true)
+    } finally {
+      setPromoChecking(false)
+    }
+  }
+
+  const toggleExtra = (extraId: string, checked: boolean) => {
+    const next = { ...selectedExtras, [extraId]: checked ? 1 : 0 }
+    setSelectedExtras(next)
+    void refreshExtrasTotal(next)
+    // A percent promo is priced on the gross incl. extras: refresh it.
+    if (appliedPromo) {
+      const selections = Object.entries(next)
+        .filter(([, quantity]) => quantity > 0)
+        .map(([id, quantity]) => ({ extraId: id, quantity }))
+      void applyPromoCode(appliedPromo.code, selections)
+    }
+  }
+
+  const tierLabel = (label: string) => {
+    const labels: Record<string, string> = {
+      daily: strings.TIER_DAILY,
+      threeDay: strings.TIER_THREE_DAY,
+      weekly: strings.TIER_WEEKLY,
+      monthly: strings.TIER_MONTHLY,
+      seasonal: strings.TIER_SEASONAL,
+      hourly: strings.TIER_HOURLY,
+    }
+    return labels[label] || label
+  }
+  const tierLines = car && from && to
+    ? bookcarsHelper.calculatePriceBreakdown(car, from, to, car.supplier.priceChangeRate || 0).lines
+      .filter((line) => line.kind === 'rental')
+    : []
   const bookLabel = payLater ? strings.BOOK_PAY_LATER : strings.BOOK_ONLINE
 
   // R28 - is online payment actually available? The backend says so
@@ -358,6 +469,11 @@ const Checkout = () => {
         } else {
           helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
         }
+      } else if (/promo_/i.test(message)) {
+        setPromoError(true)
+        helper.error(err, strings.PROMO_INVALID)
+      } else if (/extra_/i.test(message)) {
+        helper.error(err, strings.EXTRA_OUT_OF_STOCK)
       } else if (status === 400) {
         if (/already[ _]registered/i.test(message)) {
           helper.error(err, strings.INVALID_REQUEST)
@@ -473,6 +589,9 @@ const Checkout = () => {
         currency: PaymentService.getCurrency(),
         paymentGateway: env.PAYMENT_GATEWAY,
         confirmMidnightTimes: midnightUnconfirmed && midnightConfirmed ? true : undefined,
+        // R36 — code + ids only; amounts are server-computed.
+        promoCode: appliedPromo?.code,
+        extraSelections: extraSelections.length > 0 ? extraSelections : undefined,
       }
 
       lastPayloadRef.current = payload
@@ -658,7 +777,13 @@ const Checkout = () => {
       const included = (val: number) => val === 0
 
       setCar(_car)
+      setBaseOptionsPrice(_price)
       setPrice(_price + _oneWayFee)
+      // R36 — extras picker catalogue (best-effort: no catalogue,
+      // no picker; checkout itself is unaffected).
+      PricingService.getPublicExtras(_car._id!)
+        .then((extras) => setExtrasCatalogue(extras))
+        .catch(() => setExtrasCatalogue([]))
       setOneWayFee(_oneWayFee)
       setDepositPrice(_depositPrice)
       setPickupLocation(_pickupLocation)
@@ -746,7 +871,7 @@ const Checkout = () => {
                       language={language}
                       clientSecret={clientSecret}
                       payPalLoaded={payPalLoaded}
-                      onPriceChange={(value) => setPrice(value + oneWayFee)}
+                      onPriceChange={(value) => setBaseOptionsPrice(value)}
                       onAdManuallyCheckedChange={(value) => setAdManuallyChecked(value)}
                       onCancellationChange={(value) => setValue('cancellation', value)}
                       onAmendmentsChange={(value) => setValue('amendments', value)}
@@ -755,6 +880,99 @@ const Checkout = () => {
                       onFullInsuranceChange={(value) => setValue('fullInsurance', value)}
                       onAdditionalDriverChange={(value) => setValue('additionalDriver', value)}
                     />
+
+                    {extrasCatalogue.length > 0 && (
+                      <div className="checkout-details-container">
+                        <div className="checkout-info">
+                          <CarIcon />
+                          <span>{strings.EXTRAS}</span>
+                        </div>
+                        <div className="checkout-details">
+                          {extrasCatalogue.map((extra) => (
+                            <div className="checkout-detail" key={extra._id}>
+                              <FormControlLabel
+                                control={(
+                                  <Checkbox
+                                    checked={(selectedExtras[extra._id!] || 0) > 0}
+                                    onChange={(e) => toggleExtra(extra._id!, e.target.checked)}
+                                  />
+                                )}
+                                label={`${extra.name[language as 'fr' | 'ar' | 'en' | 'es'] || extra.name.fr || extra.name.en || ''} — ${bookcarsHelper.formatPrice(extra.price, commonStrings.CURRENCY, language)} ${extra.pricingMode === 'perDay' ? strings.EXTRA_PER_DAY : strings.EXTRA_PER_RENTAL}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="checkout-details-container">
+                      <div className="checkout-info">
+                        <CarIcon />
+                        <span>{strings.PROMO_CODE}</span>
+                      </div>
+                      <div className="checkout-details">
+                        <FormControl fullWidth margin="dense">
+                          <InputLabel htmlFor="checkout-promoCode">{strings.PROMO_CODE}</InputLabel>
+                          <OutlinedInput
+                            id="checkout-promoCode"
+                            type="text"
+                            label={strings.PROMO_CODE}
+                            value={promoCodeInput}
+                            error={promoError}
+                            onChange={(e) => {
+                              setPromoCodeInput(e.target.value)
+                              setPromoError(false)
+                            }}
+                          />
+                          {promoError && <FormHelperText error>{strings.PROMO_INVALID}</FormHelperText>}
+                          {appliedPromo && !promoError && (
+                            <FormHelperText>{`${strings.PROMO_APPLIED}: ${appliedPromo.code} (-${bookcarsHelper.formatPrice(appliedPromo.discount, commonStrings.CURRENCY, language)})`}</FormHelperText>
+                          )}
+                        </FormControl>
+                        {appliedPromo ? (
+                          <Button
+                            type="button"
+                            onClick={() => {
+                              setAppliedPromo(null)
+                              setPromoCodeInput('')
+                            }}
+                          >
+                            {strings.PROMO_REMOVE}
+                          </Button>
+                        ) : (
+                          <Button type="button" disabled={promoChecking || !promoCodeInput.trim()} onClick={() => void applyPromoCode(promoCodeInput)}>{strings.PROMO_APPLY}</Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {tierLines.length > 0 && (
+                      <div className="checkout-details-container">
+                        <div className="checkout-info">
+                          <CarIcon />
+                          <span>{strings.PRICE_BREAKDOWN}</span>
+                        </div>
+                        <div className="checkout-details">
+                          {tierLines.map((line, index) => (
+                            <div className="checkout-detail" key={`${line.label}-${index}`}>
+                              <span className="checkout-detail-title">{`${tierLabel(line.label)} × ${line.quantity}`}</span>
+                              <div className="checkout-detail-value">{bookcarsHelper.formatPrice(line.amount * (1 + (car.supplier.priceChangeRate || 0) / 100), commonStrings.CURRENCY, language)}</div>
+                            </div>
+                          ))}
+                          {extrasTotal > 0 && (
+                            <div className="checkout-detail">
+                              <span className="checkout-detail-title">{strings.EXTRAS}</span>
+                              <div className="checkout-detail-value">{bookcarsHelper.formatPrice(extrasTotal, commonStrings.CURRENCY, language)}</div>
+                            </div>
+                          )}
+                          {appliedPromo && appliedPromo.discount > 0 && (
+                            <div className="checkout-detail">
+                              <span className="checkout-detail-title">{`${strings.PROMO_CODE} ${appliedPromo.code}`}</span>
+                              <div className="checkout-detail-value">{`-${bookcarsHelper.formatPrice(appliedPromo.discount, commonStrings.CURRENCY, language)}`}</div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="checkout-details-container">
                       <div className="checkout-info">

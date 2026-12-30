@@ -7,7 +7,7 @@
  * paid + receivable + kept reconciles to totalDue.
  */
 export interface InvoiceLineInput {
-  kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned'
+  kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned' | 'extra' | 'promoDiscount' | 'rentalLine'
   label: string
   amount: number
   chargeId?: string
@@ -15,6 +15,11 @@ export interface InvoiceLineInput {
 }
 export interface InvoiceTruthInput {
   rentalTotal: number
+  /** R36 — booking pricing-breakdown lines (duration tiers,
+   * options, fees, extras, promo). When present and summing to
+   * rentalTotal they replace the single 'Rental' line, so the
+   * paper shows the same named lines the customer booked. */
+  pricingLines?: Array<{ kind: string, label: string, amount: number }>
   approvedCharges: Array<{ id?: string, type?: string, reason?: string, amount: number }>
   depositKept?: number
   depositReturned?: number
@@ -38,8 +43,24 @@ export const buildInvoiceLines = (input: InvoiceTruthInput) => {
   const approvedChargesTotal = r2(chargeLines.reduce((s, l) => s + l.amount, 0))
   const depositKept = nonNeg(input.depositKept)
   const depositReturned = nonNeg(input.depositReturned)
+  // R36 — breakdown lines are trusted only when they reconcile to
+  // the rental total to the centime; anything else falls back to
+  // the single rent line (a stale/foreign breakdown can never
+  // rewrite the fiscal total).
+  const breakdown = (input.pricingLines || [])
+    .filter((line) => line && typeof line.label === 'string' && Number.isFinite(line.amount))
+  const breakdownSum = r2(breakdown.reduce((sum, line) => sum + line.amount, 0))
+  const rentLines: InvoiceLineInput[] = breakdown.length > 0 && Math.abs(breakdownSum - rent) <= 0.01
+    ? breakdown.map((line) => ({
+      kind: (line.kind === 'extra' ? 'extra'
+        : line.kind === 'promoDiscount' ? 'promoDiscount'
+          : 'rentalLine') as InvoiceLineInput['kind'],
+      label: line.label.slice(0, 300),
+      amount: r2(line.amount),
+    }))
+    : [{ kind: 'rent', label: 'Rental', amount: rent }]
   const lines: InvoiceLineInput[] = [
-    { kind: 'rent', label: 'Rental', amount: rent },
+    ...rentLines,
     ...chargeLines,
     ...(depositKept > 0 ? [{ kind: 'depositKept' as const, label: 'Deposit kept (settles charges above)', amount: depositKept }] : []),
     ...(depositReturned > 0 ? [{ kind: 'depositReturned' as const, label: 'Deposit returned', amount: depositReturned }] : []),

@@ -192,6 +192,51 @@ const bookingSchema = new Schema<env.Booking>(
       type: Number,
       min: 0,
     },
+    // R36 money growth — server-stamped promo snapshot. The client
+    // sends the code only; discountAmount is computed server-side.
+    // redeemedAt is stamped when the atomic usage counters move
+    // (booking hold creation); releasedAt when cancel/refund/expire
+    // returns the usage exactly once (idempotent claim in
+    // utils/pricingCatalog.ts).
+    promo: {
+      promoId: { type: Schema.Types.ObjectId, ref: 'PromoCode' },
+      code: { type: String, trim: true, uppercase: true, maxlength: 40 },
+      kind: { type: String, enum: ['percent', 'fixed'] },
+      value: { type: Number, min: 0 },
+      discountAmount: { type: Number, min: 0 },
+      redeemedAt: { type: Date },
+      releasedAt: { type: Date },
+    },
+    // R36 money growth — server-priced extras lines snapshot
+    // (catalogue name/price copied at booking time; later catalogue
+    // edits never rewrite a contract).
+    extras: [{
+      extraId: { type: Schema.Types.ObjectId, ref: 'RentalExtra' },
+      name: {
+        fr: { type: String, maxlength: 120 },
+        ar: { type: String, maxlength: 120 },
+        en: { type: String, maxlength: 120 },
+        es: { type: String, maxlength: 120 },
+      },
+      pricingMode: { type: String, enum: ['perDay', 'perRental'] },
+      unitPrice: { type: Number, min: 0 },
+      quantity: { type: Number, min: 1 },
+      days: { type: Number, min: 1 },
+      amount: { type: Number, min: 0 },
+      _id: false,
+    }],
+    // R36 money growth — named server-priced lines summing exactly
+    // to price (duration tiers, options, fees, extras, discounts).
+    pricingBreakdown: [{
+      kind: { type: String, enum: ['rental', 'option', 'fee', 'extra', 'promoDiscount', 'staffDiscount'] },
+      label: { type: String, maxlength: 200 },
+      amount: { type: Number },
+      quantity: { type: Number },
+      unitPrice: { type: Number },
+      days: { type: Number },
+      tierDays: { type: Number },
+      _id: false,
+    }],
     // R10-C11 — flat one-way fee collected at checkout.
     oneWayFee: {
       type: Number,
@@ -633,6 +678,8 @@ const bookingSchema = new Schema<env.Booking>(
       oneWayFee: Number,
       deliveryFee: Number,
       collectionFee: Number,
+      extrasTotal: Number,
+      promoDiscount: Number,
       depositAmount: Number,
       amountDueNow: Number,
       amountDueNowInPaymentCurrency: Number,
