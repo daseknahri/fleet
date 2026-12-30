@@ -173,8 +173,8 @@ describe('app shape: booking detail dedup + one primary', () => {
     expect(ui).toContain('currentLifecycle === bookcarsTypes.ContractLifecycle.Draft || currentLifecycle === bookcarsTypes.ContractLifecycle.Confirmed || currentLifecycle === bookcarsTypes.ContractLifecycle.Active ? true : undefined')
   })
 
-  test('complete is contained only in return review', () => {
+  test('complete is outlined (sticky bar is the one primary)', () => {
     const ui = read('admin/src/components/ContractOperations.tsx')
-    expect(ui).toContain("variant={currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? 'contained' : 'outlined'}")
+    expect(ui).toContain('variant="outlined" disabled={busy || loading || !moneyKnown')
   })
 })

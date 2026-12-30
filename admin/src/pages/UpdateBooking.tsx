@@ -1981,7 +1981,7 @@ const UpdateBooking = () => {
                   id="resv-signing"
                   title={strings.SIGNING_TITLE}
                   summary={booking.onlineSignature?.signedAt ? strings.SIGNING_SIGNED : strings.SIGNING_UNSIGNED}
-                  forceOpen={!!signingLink || !!booking.onlineSignature?.signedAt}
+                  forceOpen={!!signingLink}
                 >
                 {booking.onlineSignature?.signedAt ? (
                   <p>{`${strings.SIGNING_SIGNED} — ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</p>
@@ -2002,7 +2002,7 @@ const UpdateBooking = () => {
                       <p>{strings.SIGNING_EXPIRES.replace('{date}', formatAgencyDateTime(signingExpiresAt))}</p>
                     )}
                     <div className="buttons">
-                      <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" onClick={handleIssueSigningLink} disabled={signingBusy}>
+                      <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleIssueSigningLink} disabled={signingBusy}>
                         {strings.SIGNING_ISSUE}
                       </Button>
                       {signingLink && (

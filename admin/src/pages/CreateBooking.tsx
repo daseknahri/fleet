@@ -885,11 +885,25 @@ const CreateBooking = () => {
                 </FormControl>
                 {newClientError && <FormHelperText error>{newClientError}</FormHelperText>}
                 {newClientDone && <Alert severity="success" sx={{ mt: 1 }}>{newClientDone}</Alert>}
-                <Button type="button" variant="contained" className="btn-secondary" size="small" disabled={newClientBusy} onClick={() => void handleCreateClientInline()}>
+                <Button type="button" variant="outlined" size="small" disabled={newClientBusy} onClick={() => void handleCreateClientInline()}>
                   {strings.NEW_CLIENT_CREATE}
                 </Button>
               </CompactSection>
             )}
+
+            <FormControl fullWidth margin="dense">
+              <InputLabel>{strings.CHANNEL}</InputLabel>
+              <Select
+                label={strings.CHANNEL}
+                value={channel || 'whatsapp'}
+                onChange={(e) => setValue('channel', e.target.value as 'whatsapp' | 'phone' | 'walkIn')}
+              >
+                <MenuItem value="whatsapp">{strings.CHANNEL_WHATSAPP}</MenuItem>
+                <MenuItem value="phone">{strings.CHANNEL_PHONE}</MenuItem>
+                <MenuItem value="walkIn">{strings.CHANNEL_WALKIN}</MenuItem>
+              </Select>
+              <FormHelperText>{helpStrings.BK_H08}</FormHelperText>
+            </FormControl>
 
             {carObj && (
               <CompactSection
@@ -919,21 +933,12 @@ const CreateBooking = () => {
             )}
 
 
+            {/* Exact-shape lane A: plain wizard steps -
+                1 period+car, 2 client (+ source), 3 payment
+                (deposit method; discount/agent/delivery/options
+                stay folded below), confirm = sticky recap bar. */}
+            <h2 className="create-step-title">{strings.STEP_PAYMENT}</h2>
             <div className="resv-pair">
-            <FormControl fullWidth margin="dense">
-              <InputLabel>{strings.CHANNEL}</InputLabel>
-              <Select
-                label={strings.CHANNEL}
-                value={channel || 'whatsapp'}
-                onChange={(e) => setValue('channel', e.target.value as 'whatsapp' | 'phone' | 'walkIn')}
-              >
-                <MenuItem value="whatsapp">{strings.CHANNEL_WHATSAPP}</MenuItem>
-                <MenuItem value="phone">{strings.CHANNEL_PHONE}</MenuItem>
-                <MenuItem value="walkIn">{strings.CHANNEL_WALKIN}</MenuItem>
-              </Select>
-              <FormHelperText>{helpStrings.BK_H08}</FormHelperText>
-            </FormControl>
-
             <FormControl fullWidth margin="dense">
               <InputLabel>{strings.DEPOSIT_METHOD}</InputLabel>
               <Select
@@ -1266,14 +1271,14 @@ const CreateBooking = () => {
                 {previewPrice !== undefined && from && to
                   ? (
                     <>
-                      {`${helper.getDays(bookcarsHelper.days(from, to))}${plannedTimesUnconfirmed(from, to) ? ` ${blStrings.DAY_COUNT_PROVISIONAL}` : ''} · ${strings.PREVIEW_TOTAL.split('{amount}')[0]}`}
+                      {`${carObj?.name ? `${carObj.name} · ` : ''}${driver?.name ? `${driver.name} · ` : ''}${helper.getDays(bookcarsHelper.days(from, to))}${plannedTimesUnconfirmed(from, to) ? ` ${blStrings.DAY_COUNT_PROVISIONAL}` : ''} · ${strings.PREVIEW_TOTAL.split('{amount}')[0]}`}
                       <bdi dir="ltr">{bookcarsHelper.formatPrice(previewPrice, commonStrings.CURRENCY, UserService.getLanguage())}</bdi>
                     </>
                   )
                   : strings.PREVIEW_HINT}
               </span>
               <div className="buttons">
-                <Button variant="contained" className="btn-secondary" size="small" onClick={() => navigate('/bookings')}>
+                <Button variant="outlined" size="small" onClick={() => navigate('/bookings')}>
                   {commonStrings.CANCEL}
                 </Button>
                 <Button type="submit" variant="contained" className="btn-primary" size="small" disabled={isSubmitting || reservedLoadFailed}>

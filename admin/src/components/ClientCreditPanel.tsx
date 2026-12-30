@@ -84,7 +84,7 @@ const ClientCreditPanel = ({ bookingId, clientId, supplierId, onApplied }: Props
           inputProps={{ min: 0, max: balance }}
           sx={{ minWidth: 160 }}
         />
-        <Button variant="contained" size="small" disabled={busy} onClick={apply}>{strings.APPLY}</Button>
+        <Button variant="outlined" size="small" disabled={busy} onClick={apply}>{strings.APPLY}</Button>
       </div>
     </Paper>
   )

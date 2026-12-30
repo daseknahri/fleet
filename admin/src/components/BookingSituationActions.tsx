@@ -472,12 +472,12 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
         {breakdown?.settlementStatus === 'settled' && <p style={{ margin: '6px 0 0' }}>{strings.BREAKDOWN_SETTLED}</p>}
         <div style={buttonsSx}>
           {!breakdown?.closedAt && (
-            <Button variant="contained" color="error" sx={btnSx} disabled={!!busy || !canAct || !breakdownEligible} onClick={openBreakdown}>
+            <Button variant="outlined" color="error" sx={btnSx} disabled={!!busy || !canAct || !breakdownEligible} onClick={openBreakdown}>
               {strings.BREAKDOWN_ACTION}
             </Button>
           )}
           {breakdown?.settlementStatus === 'held' && (
-            <Button variant="contained" className="btn-primary" sx={btnSx} disabled={!!busy || !canSettle} onClick={settleBreakdown}>
+            <Button variant="outlined" sx={btnSx} disabled={!!busy || !canSettle} onClick={settleBreakdown}>
               {strings.BREAKDOWN_SETTLE}
             </Button>
           )}
@@ -522,7 +522,7 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
             {damage.depositHoldStatus === 'held' && (
               <>
                 <div style={buttonsSx}>
-                  <Button variant="contained" className="btn-primary" sx={btnSx} disabled={!!busy || !canSettle} onClick={() => settleDamage(false)}>
+                  <Button variant="outlined" sx={btnSx} disabled={!!busy || !canSettle} onClick={() => settleDamage(false)}>
                     {strings.DAMAGE_SETTLE}
                   </Button>
                   <Button variant="outlined" sx={btnSx} disabled={!!busy || !canSettle} onClick={() => settleDamage(true)}>
@@ -573,7 +573,7 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
             />
             {damageError && <Alert severity="error" sx={{ mt: 1 }}>{damageError}</Alert>}
             <div style={buttonsSx}>
-              <Button variant="contained" className="btn-primary" sx={btnSx} disabled={!!busy || !canAct || !damageEligible} onClick={submitDamage}>
+              <Button variant="outlined" sx={btnSx} disabled={!!busy || !canAct || !damageEligible} onClick={submitDamage}>
                 {strings.DAMAGE_RECORD}
               </Button>
             </div>
@@ -650,7 +650,7 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
         <TextField label={strings.OWNER_REASON} fullWidth margin="dense" multiline minRows={2} inputProps={{ maxLength: 1000 }} value={ocReason} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcReason(e.target.value)} />
         {ocError && <Alert severity="error" sx={{ mt: 1 }}>{ocError}</Alert>}
         <div style={buttonsSx}>
-          <Button variant="contained" className="btn-primary" sx={btnSx} disabled={!!busy || !canAct || closedStatus} onClick={submitOwnerControls}>
+          <Button variant="outlined" sx={btnSx} disabled={!!busy || !canAct || closedStatus} onClick={submitOwnerControls}>
             {strings.OWNER_APPLY}
           </Button>
         </div>
@@ -689,7 +689,7 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
         {noShowEligible && (
           <>
             <div style={buttonsSx}>
-              <Button variant="contained" color="error" sx={btnSx} disabled={!!busy || !canAct || !pickupReached} onClick={() => noShowCall('wontShow')}>
+              <Button variant="outlined" color="error" sx={btnSx} disabled={!!busy || !canAct || !pickupReached} onClick={() => noShowCall('wontShow')}>
                 {strings.NOSHOW_WONTSHOW}
               </Button>
               <Button variant="outlined" sx={btnSx} disabled={!!busy || !canAct || !pickupReached} onClick={() => noShowCall('noAnswer')}>
