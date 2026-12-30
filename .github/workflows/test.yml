@@ -14,7 +14,7 @@ jobs:
     
     strategy:
       matrix:
-        node-version: [lts/*]
+        node-version: ['26.15.0']
         # See supported Node.js release schedule at https://nodejs.org/en/about/releases/
 
     steps:
@@ -62,7 +62,7 @@ jobs:
            echo BC_PAYPAL_CLIENT_ID=$BC_PAYPAL_CLIENT_ID >> .env
            echo BC_PAYPAL_CLIENT_SECRET=$BC_PAYPAL_CLIENT_SECRET >> .env
            echo BC_ADMIN_EMAIL=$BC_ADMIN_EMAIL >> .env
-           npm install
+           npm ci
            npm test
       env:
         NODE_ENV: ${{ vars.NODE_ENV }}

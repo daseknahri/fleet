@@ -16,6 +16,7 @@ import * as helper from '@/utils/helper'
 import { schema, FormFields } from '@/models/ChangePasswordForm'
 import NoMatch from '@/pages/NoMatch'
 import PasswordInput from '@/components/PasswordInput'
+import SessionList from '@/components/SessionList'
 
 import '@/assets/css/change-password.css'
 
@@ -177,6 +178,11 @@ const ChangePassword = () => {
             </div>
           </form>
         </Paper>
+        {userId && (
+          <Paper className="password-reset-form password-reset-form-wrapper" elevation={10} sx={{ mt: 3 }}>
+            <SessionList userId={userId} self={userId === loggedUser?._id} />
+          </Paper>
+        )}
       </div>)}
       {loading && <Backdrop text={commonStrings.PLEASE_WAIT} />}
       {noMatch && <NoMatch hideHeader />}

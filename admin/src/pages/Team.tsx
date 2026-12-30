@@ -8,6 +8,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as SupplierService from '@/services/SupplierService'
 import * as AgencyMembershipService from '@/services/AgencyMembershipService'
 import Layout from '@/components/Layout'
+import SessionList from '@/components/SessionList'
 import * as helper from '@/utils/helper'
 import { teamMemberFormValid } from '@/utils/formValidation'
 import env from '@/config/env.config'
@@ -68,6 +69,8 @@ const Team = () => {
   const [dialogOpen, setDialogOpen] = useState(false)
   // F8 / W5 T4 — membership removal: the row awaiting confirmation.
   const [removeTarget, setRemoveTarget] = useState<MembershipRow | null>(null)
+  // R34 (gap-hunt #5) - staff session list/revoke dialog target.
+  const [sessionsTarget, setSessionsTarget] = useState<{ userId: string, name: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState(false)
   const [form, setForm] = useState<MembershipForm>(emptyForm)
@@ -356,6 +359,15 @@ const Team = () => {
                       </Select>
                     </span>
                     <span>
+                      {!isOwner && member?._id && (canManage || isManager) && (
+                        <Button
+                          variant="text"
+                          disabled={saving}
+                          onClick={() => setSessionsTarget({ userId: member._id as string, name: member.fullName || '' })}
+                        >
+                          {strings.SESSIONS}
+                        </Button>
+                      )}
                       {!isOwner && (
                         <Button
                           variant="text"
@@ -437,6 +449,16 @@ const Team = () => {
               <Button variant="contained" onClick={handleCreate} disabled={saving || !selectedAgencyId}>
                 {strings.SAVE}
               </Button>
+            </DialogActions>
+          </Dialog>
+
+                    <Dialog open={sessionsTarget !== null} onClose={() => setSessionsTarget(null)} fullWidth maxWidth="sm">
+            <DialogTitle>{sessionsTarget?.name ? `${strings.SESSIONS} - ${sessionsTarget.name}` : strings.SESSIONS}</DialogTitle>
+            <DialogContent>
+              {sessionsTarget && <SessionList userId={sessionsTarget.userId} />}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setSessionsTarget(null)}>{strings.CANCEL}</Button>
             </DialogActions>
           </Dialog>
 

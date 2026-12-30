@@ -35,6 +35,11 @@ const routes = {
   trashWarning: '/api/users/:id/trash-warning',
   checkPasswordPost: '/api/check-password/:id',
   signout: '/api/sign-out',
+  // R34 (gap-hunt #5): active-session list + revoke-one /
+  // revoke-all-others (self, or staff for Owner/Manager).
+  listSessions: '/api/sessions/:userId',
+  revokeSession: '/api/sessions/:userId/revoke',
+  revokeOtherSessions: '/api/sessions/:userId/revoke-others',
   verifyRecaptcha: '/api/verify-recaptcha/:token/:ip',
   sendEmail: '/api/send-email',
   hasPassword: '/api/has-password/:id',

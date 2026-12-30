@@ -1222,6 +1222,10 @@ export interface User extends Document {
   verifiedAt?: Date
   signupOrigin?: 'self' | 'admin' | 'guest'
   tokenVersion?: number
+  // R34 (gap-hunt #5) - last successful sign-in stamp, server-set
+  // only (never in a create/update allowlist). Absent on accounts
+  // that have not signed in since the stamp shipped.
+  lastLoginAt?: Date
   // R13-INF-02 — forced password change on first login. Set for the
   // seeded admin (setup.ts); signin refuses the account while it is
   // set and changePassword clears it. Legacy rows read as false.
@@ -2820,6 +2824,29 @@ export interface RevokedSession extends Document {
   sid: string
   user: Types.ObjectId
   expireAt: Date
+}
+
+/**
+ * UserSession Document (R34 gap-hunt #5 - active-session registry
+ * row, one per issued JWT sid; visibility/revoke surface only, the
+ * RevokedSession denylist stays the enforcement mechanism).
+ *
+ * @export
+ * @interface UserSession
+ * @typedef {UserSession}
+ * @extends {Document}
+ */
+export interface UserSession extends Document {
+  sid: string
+  user: Types.ObjectId
+  tokenVersion?: number
+  deviceLabel?: string
+  userAgent?: string
+  ip?: string
+  lastSeenAt: Date
+  expireAt: Date
+  createdAt?: Date
+  updatedAt?: Date
 }
 
 /**

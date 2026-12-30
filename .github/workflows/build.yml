@@ -13,7 +13,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [lts/*]
+        node-version: ['26.15.0']
         # See supported Node.js release schedule at https://nodejs.org/en/about/releases/
 
     steps:
@@ -26,24 +26,24 @@ jobs:
     - name: Build backend
       run: |
            cd ./backend
-           npm install
+           npm ci
            npm run lint
            npm run build
     - name: Build admin panel
       run: |
            cd ./admin
-           npm install --force
+           npm ci --force
            npm run lint
            npm run build
     - name: Build frontend
       run: |
            cd ./frontend
-           npm install --force
+           npm ci --force
            npm run lint
            npm run build
     - name: Build mobile app
       run: |
            cd ./mobile
-           npm install
+           npm ci
            npm run lint
            npm run ts:check

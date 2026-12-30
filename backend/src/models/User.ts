@@ -84,6 +84,12 @@ const userSchema = new Schema<env.User>(
       type: Number,
       default: 0,
     },
+    // R34 (gap-hunt #5) - last successful sign-in, stamped by
+    // signin/socialSignin only. Lets an owner spot dormant staff
+    // credentials worth disabling. Legacy rows read as unset.
+    lastLoginAt: {
+      type: Date,
+    },
     // R13-INF-02 — forced password change on first login. Set for the
     // seeded admin (setup.ts); signin refuses the account while it is
     // set and changePassword, activate, or changePasswordForced clears

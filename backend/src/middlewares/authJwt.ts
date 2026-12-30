@@ -8,12 +8,17 @@ import { AgencyContext, hasUniqueActiveMembershipCount } from '../utils/agencyAu
 import User from '../models/User'
 import AgencyMembership from '../models/AgencyMembership'
 import RevokedSession from '../models/RevokedSession'
+import { touchSession } from '../utils/sessionRegistry'
 
 // Extend Express Request interface to include user property
 declare module 'express-serve-static-core' {
   interface Request {
     user?: { _id: string, type: bookcarsTypes.UserType }
     agency?: AgencyContext
+    // R34 (gap-hunt #5): the presented token's session id, so the
+    // session list can mark the current device and revoke-others
+    // can keep it. Absent on pre-H-007 tokens.
+    sessionSid?: string
   }
 }
 
@@ -108,6 +113,10 @@ const verifyToken = async (req: Request, res: Response, next: NextFunction) => {
 
     // 4. Attach user to request for use in the next middleware/controller
     req.user = { _id: user._id.toString(), type: user.type as bookcarsTypes.UserType }
+    req.sessionSid = sessionData.sid
+    // R34 (gap-hunt #5): keep the registry row's lastSeenAt fresh
+    // (throttled in-process, fire-and-forget - never blocks auth).
+    touchSession(sessionData.sid)
     next()
   } catch (err) {
     logger.info('Token verification failed', err)

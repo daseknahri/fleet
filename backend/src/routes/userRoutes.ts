@@ -4,6 +4,7 @@ import routeNames from '../config/userRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as userController from '../controllers/userController'
+import * as sessionController from '../controllers/sessionController'
 import rateLimiter, { licenseRateLimiter, mailRateLimiter, signoutRateLimiter } from '../middlewares/rateLimiter'
 const routes = express.Router()
 
@@ -24,6 +25,12 @@ routes.route(routeNames.socialSignin).post(rateLimiter, userController.socialSig
 // rateLimiter.ts) - an auth-surface write, metered like its
 // siblings without draining the sign-in bucket.
 routes.route(routeNames.signout).post(signoutRateLimiter, userController.signout)
+// R34 (gap-hunt #5): session visibility/revocation. Authenticated
+// only; who may manage whose sessions is enforced in the controller
+// (self / Owner / Manager over own-agency staff / platform Admin).
+routes.route(routeNames.listSessions).get(authJwt.verifyToken, sessionController.listSessions)
+routes.route(routeNames.revokeSession).post(authJwt.verifyToken, sessionController.revokeSession)
+routes.route(routeNames.revokeOtherSessions).post(authJwt.verifyToken, sessionController.revokeOtherSessions)
 routes.route(routeNames.getPushToken).get(authJwt.verifyToken, userController.getPushToken)
 routes.route(routeNames.createPushToken).post(authJwt.verifyToken, userController.createPushToken)
 routes.route(routeNames.deletePushToken).post(authJwt.verifyToken, userController.deletePushToken)

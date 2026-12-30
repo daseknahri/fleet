@@ -1,0 +1,78 @@
+# R34 (gap-hunt #4) - scheduled dependency audit over EVERY
+# lockfile in the repo. Before this, audit ran only on PRs to main
+# and covered 3 of the lockfiles; the ga-deploy branch production
+# ships from had no audit at all, and mobile/packages were audited
+# nowhere, so a vulnerable transitive dependency could sit in a
+# client copy between deploys with no signal.
+#
+# Shape: weekly schedule + every ga-deploy push + manual dispatch.
+# Installs are exact-tree (npm ci, never a floating install) on the
+# same Node the shipped images pin (node:26.15.0-alpine in the
+# Dockerfiles, mirrored in .nvmrc). Production advisories at
+# high/critical FAIL the job loud; the full tree (incl. dev) is
+# reported in a second, non-blocking step. This workflow never
+# fixes or bumps anything - dependabot opens the update PRs, a
+# human merges them.
+name: dependency-audit
+
+on:
+  schedule:
+    # Weekly, Monday 05:17 UTC (off the hour to dodge the cron rush).
+    - cron: '17 5 * * 1'
+  push:
+    branches: [ga-deploy]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: audit (${{ matrix.dir }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # One bad lockfile must not hide the state of the others.
+      fail-fast: false
+      matrix:
+        dir:
+          - .
+          - backend
+          - frontend
+          - admin
+          - mobile
+          - packages/bookcars-helper
+          - packages/bookcars-types
+          - packages/currency-converter
+          - packages/disable-react-devtools
+          - packages/reactjs-social-login
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js (Docker pin)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26.15.0'
+          cache: npm
+          cache-dependency-path: ${{ matrix.dir }}/package-lock.json
+
+      # Exact-tree install proves the lockfile resolves as locked.
+      # --ignore-scripts: an audit job never executes dependency
+      # install scripts; it only needs the resolved tree.
+      - name: Install exact locked tree
+        working-directory: ${{ matrix.dir }}
+        run: npm ci --ignore-scripts
+
+      # Fail loud on high/critical in production dependencies.
+      - name: Audit production dependencies
+        working-directory: ${{ matrix.dir }}
+        run: npm audit --omit=dev --audit-level=high
+
+      # Report-only for the full tree including dev dependencies:
+      # visible in the run log, never blocks on a dev-only advisory.
+      - name: Audit full tree (report only)
+        if: always()
+        continue-on-error: true
+        working-directory: ${{ matrix.dir }}
+        run: npm audit --audit-level=high

@@ -478,6 +478,39 @@ export const changePassword = (data: bookcarsTypes.ChangePasswordPayload): Promi
     )
     .then((res) => res.status)
 
+// R34 (gap-hunt #5) - active-session list + per-device revocation.
+export interface UserSessionInfo {
+  sid: string
+  deviceLabel: string
+  userAgent: string | null
+  ip: string | null
+  createdAt: string | null
+  lastSeenAt: string
+  expireAt: string
+  current: boolean
+}
+
+export interface UserSessionsResponse {
+  userId: string
+  lastLoginAt: string | null
+  sessions: UserSessionInfo[]
+}
+
+export const getSessions = (userId: string): Promise<UserSessionsResponse> =>
+  axiosInstance
+    .get(`/api/sessions/${encodeURIComponent(userId)}`, { withCredentials: true })
+    .then((res) => res.data as UserSessionsResponse)
+
+export const revokeSession = (userId: string, sid: string): Promise<number> =>
+  axiosInstance
+    .post(`/api/sessions/${encodeURIComponent(userId)}/revoke`, { sid }, { withCredentials: true })
+    .then((res) => (res.data as { revoked: number }).revoked)
+
+export const revokeOtherSessions = (userId: string): Promise<number> =>
+  axiosInstance
+    .post(`/api/sessions/${encodeURIComponent(userId)}/revoke-others`, null, { withCredentials: true })
+    .then((res) => (res.data as { revoked: number }).revoked)
+
 /**
  * Delete Users.
  *

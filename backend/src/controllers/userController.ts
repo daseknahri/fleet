@@ -15,6 +15,8 @@ import User from '../models/User'
 import Booking from '../models/Booking'
 import Token from '../models/Token'
 import RevokedSession from '../models/RevokedSession'
+import UserSession from '../models/UserSession'
+import { recordLoginSession, forgetSession } from '../utils/sessionRegistry'
 import PushToken from '../models/PushToken'
 import * as helper from '../utils/helper'
 import * as authHelper from '../utils/authHelper'
@@ -1496,8 +1498,12 @@ export const signin = async (req: Request, res: Response) => {
         cookieOptions.maxAge = env.JWT_EXPIRE_AT * 1000
       }
 
-      const payload: authHelper.SessionData = { id: user._id.toString(), sid: nanoid(), tv: user.tokenVersion ?? 0 }
+      const sid = nanoid()
+      const payload: authHelper.SessionData = { id: user._id.toString(), sid, tv: user.tokenVersion ?? 0 }
       const token = await authHelper.encryptJWT(payload, stayConnected)
+      // R34 (gap-hunt #5): last-login stamp + session registry row
+      // (best-effort inside; never fails the sign-in).
+      await recordLoginSession(req, user._id.toString(), sid, user.tokenVersion ?? 0, stayConnected)
 
       const loggedUser: bookcarsTypes.User = {
         _id: user._id.toString(),
@@ -1661,8 +1667,11 @@ export const socialSignin = async (req: Request, res: Response) => {
       cookieOptions.maxAge = env.JWT_EXPIRE_AT * 1000
     }
 
-    const payload: authHelper.SessionData = { id: user._id.toString(), sid: nanoid(), tv: user.tokenVersion ?? 0 }
+    const sid = nanoid()
+    const payload: authHelper.SessionData = { id: user._id.toString(), sid, tv: user.tokenVersion ?? 0 }
     const token = await authHelper.encryptJWT(payload, stayConnected)
+    // R34 (gap-hunt #5): last-login stamp + session registry row.
+    await recordLoginSession(req, user._id.toString(), sid, user.tokenVersion ?? 0, stayConnected)
 
     const loggedUser: bookcarsTypes.User = {
       _id: user._id.toString(),
@@ -1742,6 +1751,9 @@ export const signout = async (req: Request, res: Response) => {
           { $setOnInsert: { sid: sessionData.sid, user: sessionData.id, expireAt } },
           { upsert: true },
         )
+        // R34 (gap-hunt #5): the signed-out device leaves the
+        // active-session list at once, not at token expiry.
+        await forgetSession(sessionData.sid)
       }
     }
   } catch (err) {
@@ -3765,6 +3777,7 @@ export const deleteUsers = async (req: Request, res: Response) => {
           await Token.deleteMany({ user: id }, opts)
           await PushToken.deleteMany({ user: id }, opts)
           await RevokedSession.deleteMany({ user: id }, opts)
+          await UserSession.deleteMany({ user: id }, opts)
           await ReportView.deleteMany({ user: id }, opts)
         }
 

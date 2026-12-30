@@ -10,6 +10,7 @@ import NotificationCounter from '../models/NotificationCounter'
 import PushToken from '../models/PushToken'
 import Token, { TOKEN_EXPIRE_AT_INDEX_NAME } from '../models/Token'
 import RevokedSession from '../models/RevokedSession'
+import UserSession from '../models/UserSession'
 import User, { USER_EXPIRE_AT_INDEX_NAME } from '../models/User'
 import Country from '../models/Country'
 import ParkingSpot from '../models/ParkingSpot'
@@ -383,6 +384,10 @@ export const models = defineModels([
   PushToken,
   Token,
   RevokedSession,
+  // R34 (gap-hunt #5): registered so initialize() builds the
+  // unique sid + TTL expireAt indexes at boot (same load-bearing
+  // reason as RevokedSession - autoIndex does not run here).
+  UserSession,
   User,
   ContractInspection,
   ContractCharge,
