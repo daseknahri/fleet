@@ -33,5 +33,8 @@ const schema = new Schema<env.MaintenanceExpenseAudit>(
 )
 
 schema.index({ supplier: 1, expense: 1, createdAt: -1 })
+// R28 roles (gap-hunt #2): mechanic aggregate cap reads one actor's
+// Created rows inside a rolling window.
+schema.index({ supplier: 1, actor: 1, action: 1, createdAt: -1 })
 
 export default model<env.MaintenanceExpenseAudit>('MaintenanceExpenseAudit', schema)

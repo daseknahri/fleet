@@ -21,7 +21,7 @@ import { sendApiError } from '../utils/apiError'
 import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
-import { agencySupplierId, AgencyPermission, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { agencySupplierId, AgencyPermission, filterSupplierFiscalFields, hasAgencyPermission, logAdminCrossAgencyAccess, supplierFiscalAccess } from '../utils/agencyAuthorization'
 import { BOOKING_RESERVATION_STATUSES, reservationStatusOrExpr } from '../utils/bookingReservationHelper'
 import Location from '../models/Location'
 import { normalizeFiscalFields, applyFiscalFields } from '../utils/fiscal'
@@ -267,7 +267,10 @@ export const update = async (req: Request, res: Response) => {
       }
 
       await supplier.save()
-      res.json({
+      // R28 roles (gap-hunt #1): same fiscal tier as getSupplier.
+      // ManageAgencyProfile is Owner-only today (Admin/self resolve
+      // 'full'), so this is defence in depth if that grant widens.
+      res.json(filterSupplierFiscalFields({
         _id,
         fullName: supplier.fullName,
         phone: supplier.phone,
@@ -297,7 +300,9 @@ export const update = async (req: Request, res: Response) => {
         contractTermsFr: supplier.contractTermsFr,
         contractTermsAr: supplier.contractTermsAr,
         printSettings: supplier.printSettings,
-      })
+      }, isAdmin || sessionUser.type === bookcarsTypes.UserType.Supplier
+        ? 'full'
+        : supplierFiscalAccess(req.agency)))
       return
     }
     logger.error('[supplier.update] Supplier not found:', _id)
@@ -641,7 +646,16 @@ export const getSupplier = async (req: Request, res: Response) => {
       printSettings,
     } = user
 
-    res.json({
+    // R28 roles (gap-hunt #1): ReadAgencyProfile holders no longer
+    // all receive the RIB / fiscal IDs / stamp filename. Admin and
+    // the supplier itself stay whole; staff tiers come from
+    // supplierFiscalAccess (Mechanic/ReadOnly masked, counter RIB
+    // masked by default pending the owner's ruling).
+    const fiscalAccess = sessionUser.type === bookcarsTypes.UserType.Admin
+      || sessionUser.type === bookcarsTypes.UserType.Supplier
+      ? 'full' as const
+      : supplierFiscalAccess(req.agency)
+    res.json(filterSupplierFiscalFields({
       _id,
       email,
       fullName,
@@ -674,7 +688,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       contractTermsFr,
       contractTermsAr,
       printSettings,
-    })
+    }, fiscalAccess))
   } catch (err) {
     logger.error(`[supplier.getSupplier] ${i18n.t('ERROR')} ${id}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))

@@ -328,6 +328,114 @@ export const isMechanicContext = (context: AgencyContext | null | undefined) => 
   context?.role === bookcarsTypes.AgencyRole.Mechanic
 )
 
+/**
+ * R28 roles (gap-hunt #1) - supplier fiscal/bank field access on the
+ * agency profile door (GET /api/supplier/:id, update response).
+ * ReadAgencyProfile alone used to hand every holder the agency RIB,
+ * fiscal IDs (ice / registreCommerce / identifiantFiscal / patente),
+ * fiscalAddress and the stamp filename, although the stamp image
+ * itself needs ReadPrivateDocuments (which Mechanic does not hold)
+ * and bank details are Owner/Admin-only.
+ *
+ * Tiers:
+ *  - 'full': Owner / Manager / Accountant (the money roles; Manager
+ *    also holds ReadPrivateDocuments, Accountant is the fiscal
+ *    reader) - every field, unchanged.
+ *  - 'counter': CounterAgent holds ReadPrivateDocuments and prints
+ *    invoices/contracts, so fiscal IDs + stampFile stay; the RIB is
+ *    masked by DEFAULT pending the owner's one-liner ruling on
+ *    whether the counter needs it on this door for WhatsApp-pay
+ *    instructions (the invoice door still carries it for printing).
+ *  - 'masked': Mechanic / ReadOnly / no context - identity, contact
+ *    and terms only; no rib, fiscal IDs, fiscalAddress or stampFile
+ *    keys at all. (ReadOnly does not currently hold
+ *    ReadAgencyProfile; masking is defence in depth if that grant
+ *    ever changes.)
+ * Platform Admin and the supplier itself are resolved by the
+ * controller as 'full' before this helper is consulted.
+ */
+export type SupplierFiscalAccess = 'full' | 'counter' | 'masked'
+
+export const supplierFiscalAccess = (
+  context: AgencyContext | null | undefined,
+): SupplierFiscalAccess => {
+  switch (context?.role) {
+    case bookcarsTypes.AgencyRole.Owner:
+    case bookcarsTypes.AgencyRole.Manager:
+    case bookcarsTypes.AgencyRole.Accountant:
+      return 'full'
+    case bookcarsTypes.AgencyRole.CounterAgent:
+      return 'counter'
+    default:
+      return 'masked'
+  }
+}
+
+/** Fiscal/bank keys stripped from a supplier profile row per tier. */
+export const SUPPLIER_FISCAL_KEYS = [
+  'rib', 'ice', 'registreCommerce', 'identifiantFiscal', 'patente',
+  'fiscalAddress', 'stampFile',
+] as const
+
+/**
+ * Apply the tier to a plain supplier profile object. 'full' returns
+ * the object itself (byte-unchanged response); other tiers return a
+ * copy with the gated keys ABSENT (not null), so a masked caller
+ * cannot tell a set RIB from an unset one.
+ */
+export const filterSupplierFiscalFields = <T extends Record<string, unknown>>(
+  row: T,
+  access: SupplierFiscalAccess,
+): T => {
+  if (access === 'full') {
+    return row
+  }
+  const filtered = { ...row }
+  const keys = access === 'counter' ? ['rib'] : [...SUPPLIER_FISCAL_KEYS]
+  for (const key of keys) {
+    delete filtered[key]
+  }
+  return filtered
+}
+
+/**
+ * R28 roles (gap-hunt #2) - mechanic expense cap, aggregate guard.
+ * The per-row ceiling above is bypassed by splitting (ten 1,999 MAD
+ * rows move ~20,000 MAD with no manager/accountant act). The
+ * aggregate guard therefore caps what ONE mechanic can move in a
+ * ROLLING 24-hour window, in two separate ledgers so recording and
+ * then paying the same <=cap bill stays mechanic work:
+ *
+ *  - Record ledger (create + amount-raising edit): the sum of the
+ *    current amounts of expenses this mechanic created in the
+ *    window (server createdAt, via the append-only audit Created
+ *    rows - the payload expense date is never consulted, so
+ *    backdating cannot evade, and a rolling window has no midnight
+ *    seam to split across). A create is refused when
+ *    windowTotal + newAmount > cap; an amount-raising edit is
+ *    refused when (windowTotal excluding that row) + newAmount
+ *    > cap, whatever row it is. Non-raising edits are not charged.
+ *  - Pay ledger (recordPayment): the sum of non-reversed payments
+ *    this mechanic recorded in the window (payment actor +
+ *    server createdAt) + the new payment must stay <= cap.
+ *
+ * Idempotent replays are never charged twice (the guard runs after
+ * the replay lookup on both doors). Owner / Manager / Accountant
+ * are exempt, exactly like the per-row cap. The window shape is
+ * the agent proposal from gap-hunt #2; the owner confirms it (and
+ * can change the value/window here in one place).
+ */
+export const MECHANIC_EXPENSE_AGGREGATE_WINDOW_MS = 24 * 60 * 60 * 1000
+
+export const mechanicAggregateExceeded = (
+  context: AgencyContext | null | undefined,
+  windowTotal: number,
+  amount: number,
+) => context?.role === bookcarsTypes.AgencyRole.Mechanic
+  && Number.isFinite(windowTotal)
+  && Number.isFinite(amount)
+  && windowTotal + amount > MECHANIC_EXPENSE_CAP + 0.005
+
 export const agencySupplierId = (req: Pick<Request, 'user' | 'agency'>) => (
   req.agency?.supplierId
   || (req.user?.type === bookcarsTypes.UserType.Supplier ? req.user._id : undefined)

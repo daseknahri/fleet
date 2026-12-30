@@ -22,7 +22,7 @@ import CashSession from '../models/CashSession'
 import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid, reverseExpensePaymentMovement } from '../utils/expensePayment'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { AgencyPermission, MECHANIC_EXPENSE_CAP, agencySupplierId, hasAgencyPermission, isMechanicContext, logAdminCrossAgencyAccess, mechanicExpenseCapExceeded } from '../utils/agencyAuthorization'
+import { AgencyPermission, MECHANIC_EXPENSE_AGGREGATE_WINDOW_MS, MECHANIC_EXPENSE_CAP, agencySupplierId, hasAgencyPermission, isMechanicContext, logAdminCrossAgencyAccess, mechanicAggregateExceeded, mechanicExpenseCapExceeded } from '../utils/agencyAuthorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
@@ -264,6 +264,86 @@ const recordAudit = async (
   await MaintenanceExpenseAudit.create({ supplier, expense: expenseId, action, actor, reason: reason || undefined, changes })
 }
 
+/**
+ * R28 roles (gap-hunt #2) - mechanic aggregate cap totals. See
+ * MECHANIC_EXPENSE_AGGREGATE_WINDOW_MS in agencyAuthorization for
+ * the full definition: rolling 24h by SERVER time, per mechanic
+ * actor + agency, record ledger and pay ledger kept separate so
+ * recording then paying the same <=cap bill stays mechanic work.
+ * Record total = current amounts of expenses this mechanic created
+ * in the window (append-only audit Created rows name the creator;
+ * a since-deleted expense simply drops out of the sum). Payload
+ * dates are never consulted, so backdating cannot evade the cap.
+ */
+const mechanicRecordWindowTotal = async (
+  supplierId: string,
+  actorId: string,
+  excludeExpenseId?: string,
+): Promise<number> => {
+  const since = new Date(Date.now() - MECHANIC_EXPENSE_AGGREGATE_WINDOW_MS)
+  const created = await MaintenanceExpenseAudit.find({
+    supplier: supplierId,
+    actor: actorId,
+    action: bookcarsTypes.MaintenanceExpenseAuditAction.Created,
+    createdAt: { $gte: since },
+  }).select('expense').lean()
+  const ids = created
+    .map((row) => row.expense)
+    .filter((id) => !excludeExpenseId || id.toString() !== excludeExpenseId)
+  if (ids.length === 0) {
+    return 0
+  }
+  const agg = await MaintenanceExpense.aggregate<{ total: number }>([
+    { $match: { _id: { $in: ids }, supplier: new mongoose.Types.ObjectId(supplierId) } },
+    { $group: { _id: null, total: { $sum: '$amount' } } },
+  ])
+  return agg[0]?.total || 0
+}
+
+/** Pay ledger: non-reversed payments this mechanic recorded in the window. */
+const mechanicPayWindowTotal = async (
+  supplierId: string,
+  actorId: string,
+): Promise<number> => {
+  const since = new Date(Date.now() - MECHANIC_EXPENSE_AGGREGATE_WINDOW_MS)
+  const agg = await MaintenanceExpensePayment.aggregate<{ total: number }>([
+    {
+      $match: {
+        supplier: new mongoose.Types.ObjectId(supplierId),
+        actor: new mongoose.Types.ObjectId(actorId),
+        createdAt: { $gte: since },
+        reversedAt: { $in: [null, undefined] },
+      },
+    },
+    { $group: { _id: null, total: { $sum: '$amount' } } },
+  ])
+  return agg[0]?.total || 0
+}
+
+const mechanicAggregateRefusal = (res: Response, verb: string) => {
+  res.status(403).send(`EXPENSE_MECHANIC_CAP: A mechanic can ${verb} up to ${MECHANIC_EXPENSE_CAP} ${env.BASE_CURRENCY.toUpperCase()} in total in 24 hours. Ask the manager or accountant for the rest.`)
+}
+
+/**
+ * Serialise one mechanic's aggregate check + write (create / edit /
+ * pay) so two parallel split rows cannot both read the same window
+ * total and both pass. Same in-process lock pattern as the
+ * per-expense payment lock; non-mechanic roles never queue here.
+ */
+const withMechanicAggregateLock = async (
+  req: Request,
+  fn: () => Promise<void>,
+): Promise<void> => {
+  if (!isMechanicContext(req.agency)) {
+    await fn()
+    return
+  }
+  await withExpensePaymentLock(
+    `mechanic-aggregate:${req.agency?.supplierId || ''}:${req.user?._id || ''}`,
+    fn,
+  )
+}
+
 const changeValue = (value: unknown): string | number | null => {
   if (value === undefined || value === null) {
     return null
@@ -459,7 +539,7 @@ export const fixedDoorError = (body: bookcarsTypes.UpsertMaintenanceExpensePaylo
   return null
 }
 
-export const create = async (req: Request, res: Response) => {
+const createExpense = async (req: Request, res: Response) => {
   try {
     const user = req.user
     // F7 / W3 M-2 — a typed-in paidAmount is rejected (400), never stored.
@@ -629,6 +709,17 @@ export const create = async (req: Request, res: Response) => {
       }
     }
 
+    // R28 roles (gap-hunt #2): aggregate anti-split guard, after the
+    // idempotent replay above (a retry is never charged twice) and
+    // before the receipt move (a refusal orphans no file).
+    if (isMechanicContext(req.agency)) {
+      const windowTotal = await mechanicRecordWindowTotal(expenseSupplier, user._id)
+      if (mechanicAggregateExceeded(req.agency, windowTotal, payload.amount)) {
+        mechanicAggregateRefusal(res, 'record expenses')
+        return
+      }
+    }
+
     // Cross-door papers soft warning: this car's paper is tracked
     // in Papers & recurring money; recording it here too would count the
     // same instalment twice. Confirming (confirmDuplicate:true,
@@ -740,7 +831,11 @@ export const create = async (req: Request, res: Response) => {
   }
 }
 
-export const update = async (req: Request, res: Response) => {
+export const create = async (req: Request, res: Response) => {
+  await withMechanicAggregateLock(req, () => createExpense(req, res))
+}
+
+const updateExpense = async (req: Request, res: Response) => {
   try {
     const user = req.user
     // F7 / W3 M-2 — a typed-in paidAmount is rejected (400), never stored.
@@ -888,6 +983,24 @@ export const update = async (req: Request, res: Response) => {
       category: expense.category ? expense.category.toString() : null,
     }
 
+    // R28 roles (gap-hunt #2): an amount-RAISING mechanic edit is
+    // charged against the record ledger (window total excluding
+    // this row, plus the new amount), whatever row it is - raising
+    // a manager's old bill cannot launder a split. Non-raising
+    // edits (note/vendor/date, lowering) are never charged.
+    if (isMechanicContext(req.agency)
+      && payload.amount > Number(expense.amount || 0) + 0.005) {
+      const windowTotal = await mechanicRecordWindowTotal(
+        expense.supplier.toString(),
+        user._id,
+        expense._id.toString(),
+      )
+      if (mechanicAggregateExceeded(req.agency, windowTotal, payload.amount)) {
+        mechanicAggregateRefusal(res, 'record expenses')
+        return
+      }
+    }
+
     const previousReceipt = expense.receipt
     const receipt = await moveReceiptIntoPrivateStorage(payload.receipt, expense.supplier.toString())
     expense.car = car ? car._id : null as unknown as typeof expense.car
@@ -961,6 +1074,10 @@ await removePrivateReceipt(previousReceipt)
     logger.error(`[maintenanceExpense.update] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
   }
+}
+
+export const update = async (req: Request, res: Response) => {
+  await withMechanicAggregateLock(req, () => updateExpense(req, res))
 }
 
 export const remove = async (req: Request, res: Response) => {
@@ -1101,6 +1218,16 @@ const recordPaymentLocked = async (req: Request, res: Response) => {
         return
       }
     }
+    // R28 roles (gap-hunt #2): pay-ledger aggregate guard, after the
+    // idempotent replay above (a retry is never charged twice).
+    if (isMechanicContext(req.agency) && req.user?._id) {
+      const windowTotal = await mechanicPayWindowTotal(expense.supplier.toString(), req.user._id)
+      if (mechanicAggregateExceeded(req.agency, windowTotal, amount)) {
+        mechanicAggregateRefusal(res, 'pay expenses')
+        return
+      }
+    }
+
     // 25 Dec 2026 (maint money/dup) — natural-duplicate soft
     // warning: a NEW-key payment with the same amount + method on
     // the same calendar day as a live payment on this expense looks
@@ -1216,7 +1343,9 @@ const recordPaymentLocked = async (req: Request, res: Response) => {
 }
 
 export const recordPayment = async (req: Request, res: Response) => {
-  await withExpensePaymentLock(String(req.params.id || ''), () => recordPaymentLocked(req, res))
+  await withMechanicAggregateLock(req, async () => {
+    await withExpensePaymentLock(String(req.params.id || ''), () => recordPaymentLocked(req, res))
+  })
 }
 
 // GH-24 — the repair path for expense payments posted unlinked (wire with
