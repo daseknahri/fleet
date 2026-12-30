@@ -12,7 +12,9 @@ import { fileURLToPath } from 'node:url'
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
-const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8')
+// Normalize CRLF: a fresh Windows checkout (core.autocrlf) writes
+// these files with \r\n, and the pins below match on \n.
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n')
 
 // Every package-lock.json in the repo (root, apps, mobile, packages/*),
 // discovered - not hardcoded - so a new lockfile without audit
