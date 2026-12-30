@@ -281,7 +281,7 @@ describe('R33 #3 analytics env + privacy disclosure', () => {
         expect(text).toContain(name)
       }
     }
-    // @ts-ignore - plain .mjs script, no type declarations
+    // @ts-expect-error - plain .mjs script, no type declarations
     const prov = await import('../../scripts/provision-client.mjs')
     const { env, checklist } = prov.buildProvisionFiles({
       slug: 'agency2',

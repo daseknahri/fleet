@@ -70,7 +70,9 @@ describe('R33 #5 error reporting core (both SPAs, identical)', () => {
 
     test(`${name}: no DSN = no-op reporter, fetch never called, no handlers`, async () => {
       let calls = 0
-      const fetchFn = async () => { calls += 1 }
+      const fetchFn = async () => {
+ calls += 1
+}
       for (const dsn of ['', undefined, 'REPLACE_IN_COOLIFY_ENV', 'garbage']) {
         const reporter = core.createErrorReporter({
           dsn, surface: name, fetchFn, getUrl: () => 'https://agency.example.com/search',
@@ -79,7 +81,9 @@ describe('R33 #5 error reporting core (both SPAs, identical)', () => {
         await expect(reporter.capture(new Error('crash'))).resolves.toBe(false)
         let added = 0
         const uninstall = core.installGlobalErrorHandlers(reporter, {
-          addEventListener: () => { added += 1 },
+          addEventListener: () => {
+ added += 1
+},
           removeEventListener: () => undefined,
         })
         expect(added).toBe(0)
@@ -93,7 +97,9 @@ describe('R33 #5 error reporting core (both SPAs, identical)', () => {
       const reporter = core.createErrorReporter({
         dsn: DSN,
         surface: name,
-        fetchFn: async (url, init) => { seen.push({ url, init: init as Record<string, unknown> }) },
+        fetchFn: async (url, init) => {
+ seen.push({ url, init: init as Record<string, unknown> })
+},
         getUrl: () => 'https://agency.example.com/sign/SECRETTOKEN123?email=owner@agency.example.com',
       })
       expect(reporter.enabled).toBe(true)
@@ -120,13 +126,19 @@ describe('R33 #5 error reporting core (both SPAs, identical)', () => {
       let calls = 0
       const reporter = core.createErrorReporter({
         dsn: DSN, surface: name, maxEvents: 2,
-        fetchFn: async () => { calls += 1 },
+        fetchFn: async () => {
+ calls += 1
+},
         getUrl: () => 'https://agency.example.com/',
       })
       const listeners = new Map<string, unknown>()
       const uninstall = core.installGlobalErrorHandlers(reporter, {
-        addEventListener: (type, listener) => { listeners.set(type, listener) },
-        removeEventListener: (type) => { listeners.delete(type) },
+        addEventListener: (type, listener) => {
+ listeners.set(type, listener)
+},
+        removeEventListener: (type) => {
+ listeners.delete(type)
+},
       })
       expect([...listeners.keys()].sort()).toEqual(['error', 'unhandledrejection'])
       uninstall()
@@ -153,7 +165,7 @@ describe('R33 #5 error reporting core (both SPAs, identical)', () => {
     const compose = read('docker-compose.prod.yml')
     expect(compose).toContain('VITE_BC_SENTRY_DSN_FRONTEND: ${VITE_BC_SENTRY_DSN_FRONTEND:-}')
     expect(compose).toContain('VITE_BC_SENTRY_DSN_ADMIN: ${VITE_BC_SENTRY_DSN_ADMIN:-}')
-    // @ts-ignore - plain .mjs script, no type declarations
+    // @ts-expect-error - plain .mjs script, no type declarations
     const prov = await import('../../scripts/provision-client.mjs')
     const { env, checklist } = prov.buildProvisionFiles({
       slug: 'agency2', brand: 'Agency Two', domain: 'agency.example.co.ma',
@@ -237,7 +249,7 @@ describe('R33 #6 language routes + hreflang', () => {
 
 describe('R33 #7 rollback retention', () => {
   const loadRollback = async () => {
-    // @ts-ignore - plain .mjs script, no type declarations
+    // @ts-expect-error - plain .mjs script, no type declarations
     return import('../../scripts/rollback.mjs')
   }
 
@@ -297,7 +309,7 @@ describe('R33 #7 rollback retention', () => {
         `image: \${GA_IMAGE_PREFIX:-gestionauto}-${service}:\${GA_IMAGE_TAG:-latest}`,
       )
     }
-    // @ts-ignore - plain .mjs script, no type declarations
+    // @ts-expect-error - plain .mjs script, no type declarations
     const prov = await import('../../scripts/provision-client.mjs')
     const { env, checklist } = prov.buildProvisionFiles({
       slug: 'agency2', brand: 'Agency Two', domain: 'agency.example.co.ma',

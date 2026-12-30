@@ -130,6 +130,19 @@ function langBlocksFromFile(file) {
       return Object.keys(blocks).length ? blocks : null
     }
   }
+  // frontend sentence tables: Record<DisclosureLanguage, {...}>
+  // shaped as { fr: {...}, ar: {...}, en: {...}, es: {...} }
+  // (analyticsDisclosure.ts, R33) - same parity contract.
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i].type === 'punct' && tokens[i].value === '{') {
+      const { entries } = parseObject(tokens, i)
+      const blocks = {}
+      for (const lang of LANGS) {
+        if (entries.has(lang) && entries.get(lang).object) blocks[lang] = entries.get(lang).object
+      }
+      if (Object.keys(blocks).length === LANGS.length) return blocks
+    }
+  }
   // backend: export const fr = { ... } (one language per file)
   const base = path.basename(file, '.ts')
   if (LANGS.includes(base)) {
@@ -192,7 +205,10 @@ export function checkParity(root) {
           }
         }
         for (const [key, entry] of block) {
-          if (entry.value === '') problems.push(`${unit.label}: '${lang}' key ${key} is an empty string`)
+          if (entry.value === ''
+            && !LANGS.every((l) => unit.blocks[l]?.get(key)?.value === '')) {
+            problems.push(`${unit.label}: '${lang}' key ${key} is an empty string`)
+          }
         }
       }
       // Placeholder parity vs the first language that has the key.
