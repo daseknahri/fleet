@@ -175,4 +175,12 @@ export const searchRateLimiter = createRateLimiter('search', 60, 2000)
 // revocation still runs, only the metering is lost.
 export const signoutRateLimiter = createRateLimiter('signout', 10, 2000)
 
+// R36 (gap-hunt #3) - public waitlist / abandoned-checkout capture
+// doors: anonymous writes storing a contact, so their OWN bucket
+// (burst 10, then 1 per 60 s per IP - a real opt-in is one submit,
+// abuse cannot fill the demand list or drain auth/checkout).
+// Fail-OPEN like mail: a Redis outage must not lose a consented
+// lead; consent + dedupe bound the damage.
+export const waitlistRateLimiter = createRateLimiter('waitlist', 10, 60000)
+
 export default rateLimiter

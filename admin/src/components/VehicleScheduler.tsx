@@ -46,13 +46,15 @@ type CalendarView = 'vehicles' | 'month' | 'week' | 'day'
 interface AgencyDate { year: number, month: number, day: number } // month 0-based
 
 const MAINTENANCE_COLOR = '#7b1fa2'
+const BLOCK_COLOR = '#455a64'
+const BLOCK_TEXT_COLOR = '#ffffff'
 const MAINTENANCE_TEXT_COLOR = '#ffffff'
 const CAR_CAP = 1000
 
 const STRINGS: Record<string, Record<string, string>> = {
   fr: {
     vehicles: 'Véhicules', month: 'Mois', week: 'Semaine', day: 'Jour', today: "Aujourd'hui",
-    prev: 'Période précédente', next: 'Période suivante', maintenance: 'Entretien',
+    prev: 'Période précédente', next: 'Période suivante', maintenance: 'Entretien', agencyClosed: 'Agence fermée', carBlocked: 'Véhicule bloqué',
     help: 'Cliquez sur une réservation pour ouvrir son contrat. Le bouton + sur un jour libre crée une réservation. Les couleurs sont les statuts ci-dessus.',
     empty: 'Aucune réservation sur cette période.',
     emptyStatuses: 'Aucun statut coché : cochez au moins un statut pour voir les réservations.',
@@ -64,7 +66,7 @@ const STRINGS: Record<string, Record<string, string>> = {
   },
   en: {
     vehicles: 'Vehicles', month: 'Month', week: 'Week', day: 'Day', today: 'Today',
-    prev: 'Previous period', next: 'Next period', maintenance: 'Maintenance',
+    prev: 'Previous period', next: 'Next period', maintenance: 'Maintenance', agencyClosed: 'Agency closed', carBlocked: 'Car blocked',
     help: 'Click a booking to open its contract. The + button on a free day creates a booking. Colours are the statuses above.',
     empty: 'No bookings in this period.',
     emptyStatuses: 'No status checked: tick at least one status to see bookings.',
@@ -76,7 +78,7 @@ const STRINGS: Record<string, Record<string, string>> = {
   },
   ar: {
     vehicles: 'السيارات', month: 'الشهر', week: 'الأسبوع', day: 'اليوم', today: 'اليوم',
-    prev: 'الفترة السابقة', next: 'الفترة التالية', maintenance: 'الصيانة',
+    prev: 'الفترة السابقة', next: 'الفترة التالية', maintenance: 'الصيانة', agencyClosed: 'الوكالة مغلقة', carBlocked: 'سيارة محظورة',
     help: 'انقر على حجز لفتح عقده. زر + في يوم فارغ ينشئ حجزًا جديدًا. الألوان هي الحالات أعلاه.',
     empty: 'لا توجد حجوزات في هذه الفترة.',
     emptyStatuses: 'لم يتم اختيار أي حالة: اختر حالة واحدة على الأقل لرؤية الحجوزات.',
@@ -89,7 +91,7 @@ const STRINGS: Record<string, Record<string, string>> = {
   },
   es: {
     vehicles: 'Vehículos', month: 'Mes', week: 'Semana', day: 'Día', today: 'Hoy',
-    prev: 'Período anterior', next: 'Período siguiente', maintenance: 'Mantenimiento',
+    prev: 'Período anterior', next: 'Período siguiente', maintenance: 'Mantenimiento', agencyClosed: 'Agencia cerrada', carBlocked: 'Coche bloqueado',
     help: 'Haga clic en una reserva para abrir su contrato. El botón + en un día libre crea una reserva. Los colores son los estados de arriba.',
     empty: 'Sin reservas en este período.',
     emptyStatuses: 'Ningún estado marcado: marque al menos uno para ver las reservas.',
@@ -128,7 +130,7 @@ const sameDate = (a: AgencyDate, b: AgencyDate) => a.year === b.year && a.month 
 
 interface CalEvent {
   id: string
-  kind: 'booking' | 'maintenance'
+  kind: 'booking' | 'maintenance' | 'block'
   title: string
   tooltip: string
   fromMs: number
@@ -155,6 +157,7 @@ const VehicleScheduler = ({ suppliers, statuses, filter, language, canCreate }: 
   const [bookings, setBookings] = useState<bookcarsTypes.CalendarBooking[]>([])
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
   const [schedules, setSchedules] = useState<bookcarsTypes.CalendarMaintenance[]>([])
+  const [dateBlocks, setDateBlocks] = useState<bookcarsTypes.CalendarDateBlock[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
   const [partial, setPartial] = useState(false)
@@ -188,6 +191,7 @@ return { start: selected, end: selected }
       seqRef.current += 1
       setBookings([])
       setSchedules([])
+      setDateBlocks([])
       setPartial(false)
       setLoading(false)
       setError(false)
@@ -216,6 +220,7 @@ return
 } // stale response, a newer fetch owns the screen
         setBookings(data?.bookings || [])
         setSchedules(data?.maintenance || [])
+        setDateBlocks(data?.dateBlocks || [])
         setPartial(Boolean(data?.truncated || data?.maintenanceTruncated))
         setError(false)
       })
@@ -323,8 +328,24 @@ continue
         textColor: MAINTENANCE_TEXT_COLOR,
       })
     }
+    // R36 (gap-hunt #1): closure/car blocks as a band. Agency
+    // blocks carry no carId and render on every vehicle row.
+    for (const block of dateBlocks) {
+      const title = block.scope === 'agency' ? t.agencyClosed : t.carBlocked
+      list.push({
+        id: `block-${block._id}`,
+        kind: 'block',
+        title: block.label ? `${title} — ${block.label}` : title,
+        tooltip: `${title}${block.label ? ` — ${block.label}` : ''} · ${plannedDateTime(new Date(block.from).getTime())} → ${plannedDateTime(new Date(block.to).getTime())}`,
+        fromMs: new Date(block.from).getTime(),
+        toMs: new Date(block.to).getTime(),
+        carId: block.scope === 'car' ? block.carId : undefined,
+        color: BLOCK_COLOR,
+        textColor: BLOCK_TEXT_COLOR,
+      })
+    }
     return list.sort((a, b) => a.fromMs - b.fromMs)
-  }, [bookings, schedules, timeFmt, dateTimeFmt, dateFmt, t.maintenance, t.deletedCar, t.deletedClient, t.deliverTo, t.collectFrom, t.timeToConfirm])
+  }, [bookings, schedules, dateBlocks, timeFmt, dateTimeFmt, dateFmt, t.maintenance, t.agencyClosed, t.carBlocked, t.deletedCar, t.deletedClient, t.deliverTo, t.collectFrom, t.timeToConfirm])
 
   const eventsOn = useCallback((d: AgencyDate) => {
     const b = boundsOf(d)
@@ -334,6 +355,8 @@ continue
   const openEvent = (e: CalEvent) => {
     if (e.kind === 'maintenance') {
 navigate('/maintenance')
+} else if (e.kind === 'block') {
+navigate('/settings')
 } else {
 navigate(`/update-booking?b=${e.id}`)
 }
@@ -447,7 +470,7 @@ return fmt(selected, { weekday: 'long', day: 'numeric', month: 'long', year: 'nu
           })}
         </div>
         {rowList.map((row) => {
-          const rowEvents = events.filter((e) => e.carId === row.id && e.fromMs <= monthEnd && e.toMs > monthStart)
+          const rowEvents = events.filter((e) => (e.carId === row.id || (e.kind === 'block' && !e.carId)) && e.fromMs <= monthEnd && e.toMs > monthStart)
           // Greedy lane assignment so overlapping bars stack, never hide.
           const laneEnds: number[] = []
           const placed = rowEvents.map((e) => {

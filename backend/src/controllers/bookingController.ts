@@ -27,6 +27,7 @@ import { isPlausiblePhone, normalizePhone, phoneChangeAllowed, INVALID_PHONE_MES
 import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification, incrementNotificationCounter } from '../utils/reminderNotify'
 import { notifyAgencyStaff } from '../utils/staffNotify'
+import { notifyMatchingWaitlist } from '../utils/waitlistNotify'
 import { emailParagraphAttrs, emailShell, escapeHtml } from '../utils/emailHtml'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
@@ -101,6 +102,7 @@ export const resolveOverlapExceptionGate = async (
   actor: { _id: string, type?: bookcarsTypes.UserType },
   supplierId: string,
   raw: unknown,
+  kind: 'overlap' | 'dateBlock' = 'overlap',
 ): Promise<OverlapExceptionGate> => {
   if (raw === undefined || raw === null) {
     return { ok: true }
@@ -115,11 +117,15 @@ export const resolveOverlapExceptionGate = async (
     }
   }
   if (role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) {
-    return { ok: false, status: 403, message: 'OVERLAP_EXCEPTION_FORBIDDEN: Only an agency Owner or Manager may confirm an overlap exception.' }
+    return kind === 'dateBlock'
+      ? { ok: false, status: 403, message: 'DATE_BLOCK_OVERRIDE_FORBIDDEN: Only an agency Owner or Manager may book over a closure or car block.' }
+      : { ok: false, status: 403, message: 'OVERLAP_EXCEPTION_FORBIDDEN: Only an agency Owner or Manager may confirm an overlap exception.' }
   }
   const reason = (raw as { reason?: unknown })?.reason
   if (typeof reason !== 'string' || reason.trim().length < 3 || reason.trim().length > 1000) {
-    return { ok: false, status: 400, message: 'OVERLAP_EXCEPTION_REASON: An overlap exception requires a reason of 3 to 1000 characters.' }
+    return kind === 'dateBlock'
+      ? { ok: false, status: 400, message: 'DATE_BLOCK_OVERRIDE_REASON: Booking over a closure or car block requires a reason of 3 to 1000 characters.' }
+      : { ok: false, status: 400, message: 'OVERLAP_EXCEPTION_REASON: An overlap exception requires a reason of 3 to 1000 characters.' }
   }
   return { ok: true, reason }
 }
@@ -402,6 +408,22 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+    // R36 (gap-hunt #1): date-block override gate - same
+    // Owner/Manager + reason rule as the overlap exception.
+    // Without it, a staff create over an agency closure or car
+    // block 409s in the availability helper like checkout does.
+    const dateBlockGate = await resolveOverlapExceptionGate(
+      req,
+      { _id: String(sessionUser?._id || ''), type: sessionUser?.type },
+      supplierId,
+      bookingInput.dateBlockOverride,
+      'dateBlock',
+    )
+    if (!dateBlockGate.ok) {
+      res.status(dateBlockGate.status).send(dateBlockGate.message)
+      return
+    }
+
     const fromDate = new Date(bookingInput.from)
     const toDate = new Date(bookingInput.to)
     if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate >= toDate) {
@@ -666,6 +688,7 @@ export const create = async (req: Request, res: Response) => {
       // record is stamped below only when a conflict was actually
       // bypassed under the gate above.
       overlapException: undefined,
+      dateBlockOverride: undefined,
     })
 
     // GA-PAR-10: with a gated exception the helper bypasses
@@ -675,6 +698,7 @@ export const create = async (req: Request, res: Response) => {
     // (e.g. a blockOnPay=false car), no record is stamped — an exception
     // that excepts nothing would be audit noise.
     let overlapConflictingBookingId: string | undefined
+    let dateBlockOverrideBlockId: string | undefined
     // O-02 - when an exception reason was supplied, run the FULL
     // check explicitly first so a maintenance conflict (never
     // excepted) is discovered for the exception stamp; the explicit
@@ -717,6 +741,10 @@ export const create = async (req: Request, res: Response) => {
         onBookingConflict: (conflictingBookingId) => {
  overlapConflictingBookingId = conflictingBookingId
 },
+        allowDateBlockOverride: !!dateBlockGate.reason,
+        onDateBlockOverride: (blockId) => {
+ dateBlockOverrideBlockId = blockId
+},
       })
     })
     if (overlapGate.reason && overlapConflictingBookingId) {
@@ -725,6 +753,15 @@ export const create = async (req: Request, res: Response) => {
         authorisedBy: new mongoose.Types.ObjectId(sessionUser._id),
         authorisedAt: new Date(),
         conflictingBooking: new mongoose.Types.ObjectId(overlapConflictingBookingId),
+      }
+      await booking.save()
+    }
+    if (dateBlockGate.reason && dateBlockOverrideBlockId) {
+      booking.dateBlockOverride = {
+        reason: dateBlockGate.reason,
+        authorisedBy: new mongoose.Types.ObjectId(sessionUser._id),
+        authorisedAt: new Date(),
+        block: new mongoose.Types.ObjectId(dateBlockOverrideBlockId),
       }
       await booking.save()
     }
@@ -6406,10 +6443,28 @@ const executeStaffCancel = async (
   reason: string,
   refundDecision: bookcarsTypes.CancelRefundDecision,
   partial?: { amount: number, reason: string },
-): Promise<StaffCancelResult> => withBookingLock(
-  booking._id.toString(),
-  () => executeStaffCancelLocked(booking, actorId, reason, refundDecision, partial),
-)
+): Promise<StaffCancelResult> => {
+  const result = await withBookingLock(
+    booking._id.toString(),
+    () => executeStaffCancelLocked(booking, actorId, reason, refundDecision, partial),
+  )
+  // R36 (gap-hunt #3): a cancellation frees the car - notify
+  // matching consented waitlist entries exactly once
+  // (claim-first in waitlistNotify; best-effort, never blocks
+  // the cancel response).
+  if (result.ok) {
+    const idOf = (value: unknown): string => String(
+      (value as { _id?: unknown })?._id ?? value,
+    )
+    void notifyMatchingWaitlist({
+      supplierId: idOf(booking.supplier),
+      carId: idOf(booking.car),
+      from: booking.from,
+      to: booking.to,
+    })
+  }
+  return result
+}
 
 const executeStaffCancelLocked = async (
   booking: env.Booking,

@@ -7,6 +7,8 @@ import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import Setting from '../models/Setting'
+import DateBlock from '../models/DateBlock'
+import { dateBlockRefusal } from './availabilityBlocks'
 import { effectiveNextDueMileage, expiredDocumentOf, findOverdueSchedule } from './maintenanceSchedule'
 import { nextBookingReference } from './bookingReference'
 import * as helper from '../utils/helper'
@@ -273,6 +275,16 @@ export class ExpiredDocumentError extends BookingConflictError {
   }
 }
 
+export class DateBlockConflictError extends BookingConflictError {
+  code: 'AGENCY_CLOSED' | 'CAR_DATE_BLOCKED'
+  constructor(code: 'AGENCY_CLOSED' | 'CAR_DATE_BLOCKED', message: string) {
+    super()
+    this.name = 'DateBlockConflictError'
+    this.code = code
+    this.message = message
+  }
+}
+
 export interface BookingSaveOptions {
   expectedStatus?: bookcarsTypes.BookingStatus
   requireExpireAt?: boolean
@@ -333,6 +345,15 @@ export interface BookingSaveOptions {
    * its already-allocated reference (rare, by design).
    */
   deferReference?: boolean
+  /**
+   * R36 (gap-hunt #1) - staff date-block override: when true, an
+   * agency-closure / car-block conflict is bypassed and reported
+   * through onDateBlockOverride (caller stamps the reason on the
+   * booking). Only staff create() sets it, Owner/Manager + reason
+   * gated there; public checkout never does.
+   */
+  allowDateBlockOverride?: boolean
+  onDateBlockOverride?: (blockId: string) => void
 }
 
 // R8-14 — exported for restoreBookings' intra-batch overlap check
@@ -484,6 +505,40 @@ export const checkBookingAvailability = async (
     const expiredDoc = expiredDocumentOf(car, { from: booking.from, to: booking.to })
     if (expiredDoc) {
       throw new ExpiredDocumentError(expiredDoc.label, expiredDoc.date)
+    }
+    // R36 (gap-hunt #1) - agency closure / per-car date block.
+    // Refuses NEW bookings overlapping the block (public checkout
+    // and staff create alike); a booking created before the block
+    // is exempt (existing bookings unaffected - staff were warned
+    // at block creation), and staff create may override with a
+    // recorded reason. Adjacent (touching) dates never overlap.
+    const blockQuery = DateBlock.find({
+      supplier: booking.supplier,
+      from: { $lt: booking.to },
+      to: { $gt: booking.from },
+      $or: [{ scope: 'agency' }, { scope: 'car', car: new mongoose.Types.ObjectId(carId) }],
+    }).lean()
+    if (session) {
+      blockQuery.session(session)
+    }
+    const blocks = await blockQuery
+    const refusal = dateBlockRefusal(
+      blocks as never,
+      String(booking.supplier),
+      carId,
+      booking.from,
+      booking.to,
+      (booking as { createdAt?: Date }).createdAt,
+    )
+    // A booking already carrying a recorded staff override stays
+    // saveable (confirm/update must not re-refuse it).
+    const hasStoredOverride = !!(booking as { dateBlockOverride?: { reason?: string } }).dateBlockOverride?.reason
+    if (refusal && !hasStoredOverride) {
+      if (options.allowDateBlockOverride) {
+        options.onDateBlockOverride?.(String(refusal.block._id))
+      } else {
+        throw new DateBlockConflictError(refusal.code, refusal.message)
+      }
     }
   }
   // Full-SAAS 2026-12-24 (Track D): agency turnaround buffer widens

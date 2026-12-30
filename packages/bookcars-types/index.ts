@@ -1120,6 +1120,8 @@ export interface Booking {
   agent?: BookingAgentSnapshot
   /** GA-PAR-10: recorded overlap exception (see OverlapException). */
   overlapException?: OverlapException
+  /** R36 (gap-hunt #1): recorded staff date-block override. */
+  dateBlockOverride?: DateBlockOverride
   /** GA-PAR-11: contract amendment history (see BookingAmendment). */
   amendmentHistory?: BookingAmendment[]
   /**
@@ -1781,6 +1783,68 @@ export interface CalendarMaintenance {
   dueByMileage?: boolean
 }
 
+export interface DateBlockOverride {
+  reason: string
+  authorisedBy?: string
+  authorisedAt?: Date
+  block?: string
+}
+
+/** R36 (gap-hunt #1): agency closure / per-car date block. */
+export interface DateBlock {
+  _id: string
+  scope: 'agency' | 'car'
+  supplier: string
+  car?: string
+  reason: 'closure' | 'maintenance' | 'ownerUse' | 'other'
+  label?: string
+  from: Date
+  to: Date
+  createdAt?: Date
+  updatedAt?: Date
+}
+
+export interface DateBlockResult {
+  block: DateBlock
+  overlappingBookings: {
+    bookingId: string
+    reference?: string
+    car?: string
+    from: Date
+    to: Date
+  }[]
+}
+
+/** R36 (gap-hunt #3): consented waitlist / abandoned capture row (staff view). */
+export interface WaitlistEntry {
+  _id: string
+  car?: { _id: string, name?: string, licensePlate?: string }
+  carType?: string
+  contactType: 'email' | 'whatsapp'
+  contact: string
+  from: Date
+  to: Date
+  locale: string
+  source: 'waitlist' | 'abandoned'
+  status: 'pending' | 'notified' | 'expired' | 'reminded'
+  consentAt: Date
+  expiresAt: Date
+  notifiedAt?: Date
+  remindedAt?: Date
+  notifyChannel?: string
+  createdAt: Date
+}
+
+export interface CalendarDateBlock {
+  _id: string
+  scope: 'agency' | 'car'
+  carId?: string
+  reason: string
+  label?: string
+  from: Date
+  to: Date
+}
+
 export interface CalendarBookingsResult {
   bookings: CalendarBooking[]
   // Exact match count for the window/filters, even when truncated.
@@ -1792,6 +1856,8 @@ export interface CalendarBookingsResult {
   maintenance: CalendarMaintenance[]
   totalMaintenance: number
   maintenanceTruncated: boolean
+  /** R36 (gap-hunt #1): closure/car blocks overlapping the window. */
+  dateBlocks?: CalendarDateBlock[]
 }
 
 export interface AdditionalDriver {

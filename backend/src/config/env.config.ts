@@ -1808,6 +1808,13 @@ export interface Booking extends Document {
     authorisedAt?: Date
     conflictingBooking?: Types.ObjectId
   }
+  /** R36 (gap-hunt #1): recorded staff date-block override (server-stamped). */
+  dateBlockOverride?: {
+    reason: string
+    authorisedBy?: Types.ObjectId
+    authorisedAt?: Date
+    block?: Types.ObjectId
+  }
   /** GA-PAR-12: recorded online client signature (private store). */
   onlineSignature?: {
     file: string

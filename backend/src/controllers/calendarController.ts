@@ -5,6 +5,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import Booking from '../models/Booking'
 import User from '../models/User'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import DateBlock from '../models/DateBlock'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { tDefault } from '../lang/i18n'
@@ -156,6 +157,26 @@ export const getCalendarBookings = async (req: Request, res: Response) => {
         .filter((row) => row.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed)
     }
 
+    // R36 (gap-hunt #1): closure/car blocks overlapping the
+    // window, so the scheduler shows the band next to bookings.
+    let dateBlocks: bookcarsTypes.CalendarDateBlock[] = []
+    if (supplierIds.length > 0) {
+      const blockRows = await DateBlock.find({
+        supplier: { $in: supplierIds },
+        from: { $lt: to as Date },
+        to: { $gt: from as Date },
+      }).sort({ from: 1 }).limit(500).lean()
+      dateBlocks = blockRows.map((block) => ({
+        _id: block._id.toString(),
+        scope: block.scope,
+        carId: block.car?.toString(),
+        reason: block.reason,
+        label: block.label,
+        from: block.from,
+        to: block.to,
+      }))
+    }
+
     const result: bookcarsTypes.CalendarBookingsResult = {
       bookings: visibleBookings,
       totalBookings,
@@ -164,6 +185,7 @@ export const getCalendarBookings = async (req: Request, res: Response) => {
       maintenance,
       totalMaintenance,
       maintenanceTruncated: calendarTruncation(totalMaintenance, maintenance.length),
+      dateBlocks,
     }
     res.json(result)
   } catch (err) {

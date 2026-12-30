@@ -9,6 +9,7 @@ import * as nodemailer from 'nodemailer'
 import type { SendMailOptions } from 'nodemailer'
 import * as bookcarsTypes from ':bookcars-types'
 import Booking from '../models/Booking'
+import DateBlock from '../models/DateBlock'
 import Car from '../models/Car'
 import { tDefault, tFor } from '../lang/i18n'
 import * as env from '../config/env.config'
@@ -2927,12 +2928,29 @@ export const getCarReservedPeriods = async (req: Request, res: Response) => {
       $or: [...reservationStatusOr(now), { status: bookcarsTypes.BookingStatus.Pending }],
       lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] },
     }).select('from to status reference').sort({ from: 1 }).limit(50).lean()
+    // R36 (gap-hunt #1): closure/car blocks ride along so the
+    // calendar can show the band. Public callers get scope +
+    // reason only; the free-text label is agency-internal.
+    const blocks = await DateBlock.find({
+      // Orphan car (no supplier): an impossible id, never undefined
+      // (undefined would drop the filter and leak other agencies' blocks).
+      supplier: supplierDoc?._id ?? new mongoose.Types.ObjectId(),
+      to: { $gte: now },
+      $or: [{ scope: 'agency' }, { scope: 'car', car: new mongoose.Types.ObjectId(id) }],
+    }).select('scope reason label from to').sort({ from: 1 }).limit(50).lean()
     res.json({
       periods: periods.map((period) => ({
         from: period.from,
         to: period.to,
         status: period.status,
         ...(includeReference ? { reference: period.reference } : {}),
+      })),
+      blocks: blocks.map((block) => ({
+        scope: block.scope,
+        reason: block.reason,
+        from: block.from,
+        to: block.to,
+        ...(includeReference ? { label: block.label } : {}),
       })),
     })
   } catch (err) {
@@ -3850,6 +3868,44 @@ export const getFrontendCars = async (req: Request, res: Response) => {
           },
         },
         // end of late-return block -----------------------------------
+
+        // R36 (gap-hunt #1) - date blocks: a car under a per-car
+        // block, or any car of an agency closed over the requested
+        // window, never reaches the storefront results (checkout
+        // refuses too - bookingReservationHelper). Touching ranges
+        // do not overlap, same boundary rule as bookings.
+        {
+          $lookup: {
+            from: 'DateBlock',
+            let: { carId: '$_id', supplierId: '$supplier._id' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$supplier', '$$supplierId'] },
+                      { $lt: ['$from', new Date(to)] },
+                      { $gt: ['$to', new Date(from)] },
+                      {
+                        $or: [
+                          { $eq: ['$scope', 'agency'] },
+                          { $and: [{ $eq: ['$scope', 'car'] }, { $eq: ['$car', '$$carId'] }] },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+            as: 'dateBlocks',
+          },
+        },
+        {
+          $match: {
+            $expr: { $eq: [{ $size: '$dateBlocks' }, 0] },
+          },
+        },
+        // end of date-block exclusion -----------------------------------
 
         // begining of supplierCarLimit -----------------------------------
         {

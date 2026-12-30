@@ -40,6 +40,8 @@ import * as bookcarsHelper from ':bookcars-helper'
 import SupplierLogo from '@/components/SupplierLogo'
 import env from '@/config/env.config'
 import * as BookingService from '@/services/BookingService'
+import * as AvailabilityService from '@/services/AvailabilityService'
+import { strings as waitlistStrings } from '@/lang/waitlist'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/checkout'
@@ -134,6 +136,24 @@ const Checkout = () => {
   const [payPalProcessing, setPayPalProcessing] = useState(false)
   // Opfix27 A - explicit confirmation of a 00:00 pickup/return.
   const [midnightConfirmed, setMidnightConfirmed] = useState(false)
+  // R36 (gap-hunt #3) - optional abandoned-checkout reminder:
+  // unchecked by default, captured only on explicit tick with a
+  // valid email; one reminder, no sequence (backend claim).
+  const [reminderConsent, setReminderConsent] = useState(false)
+  const [reminderSaved, setReminderSaved] = useState(false)
+  const captureReminder = (email: string) => {
+    if (!car || !from || !to || !isEmail(email)) {
+      return
+    }
+    AvailabilityService.createCheckoutReminder({
+      car: car._id,
+      contactType: 'email',
+      contact: email,
+      from,
+      to,
+      consent: true,
+    }).then(() => setReminderSaved(true)).catch(() => undefined)
+  }
 
   const birthDateRef = useRef<HTMLInputElement | null>(null)
   const additionalDriverBirthDateRef = useRef<HTMLInputElement | null>(null)
@@ -153,6 +173,7 @@ const Checkout = () => {
     register,
     handleSubmit,
     setValue,
+    getValues,
     formState: { errors, isSubmitting },
     clearErrors,
     setFocus,
@@ -824,6 +845,9 @@ const Checkout = () => {
                               onBlur={(e) => {
                                 trigger('email')
                                 setEmailInfo(isEmail(e.target.value))
+                                if (reminderConsent && !reminderSaved) {
+                                  captureReminder(e.target.value)
+                                }
                               }}
                             />
                             <FormHelperText error={!!errors.email}>
@@ -831,6 +855,24 @@ const Checkout = () => {
                               {(emailInfo && !errors.email && strings.EMAIL_INFO) || ''}
                             </FormHelperText>
                             <FormHelperText>{strings.ACCOUNT_DISCLOSURE}</FormHelperText>
+                            <FormControlLabel
+                              control={(
+                                <Checkbox
+                                  checked={reminderConsent}
+                                  onChange={(e) => {
+                                    setReminderConsent(e.target.checked)
+                                    if (e.target.checked) {
+                                      captureReminder(getValues('email') || '')
+                                    }
+                                  }}
+                                  color="primary"
+                                />
+                              )}
+                              label={waitlistStrings.REMINDER_CONSENT}
+                            />
+                            {reminderSaved && (
+                              <FormHelperText>{waitlistStrings.REMINDER_SAVED}</FormHelperText>
+                            )}
                           </FormControl>
                           <FormControl fullWidth margin="dense">
                             <InputLabel className="required" htmlFor="checkout-phone">{commonStrings.PHONE}</InputLabel>

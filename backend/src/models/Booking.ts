@@ -525,6 +525,16 @@ const bookingSchema = new Schema<env.Booking>(
       authorisedAt: { type: Date },
       conflictingBooking: { type: Schema.Types.ObjectId, ref: 'Booking' },
     },
+    // R36 (gap-hunt #1): recorded staff override of an agency
+    // closure / car date block. Reason client-supplied on staff
+    // create only (Owner/Manager gate in bookingController);
+    // authorisedBy/authorisedAt/block stamped server-side.
+    dateBlockOverride: {
+      reason: { type: String, maxlength: 1000 },
+      authorisedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      authorisedAt: { type: Date },
+      block: { type: Schema.Types.ObjectId, ref: 'DateBlock' },
+    },
     // GA-PAR-11: contract amendment history. Each successful POST
     // /api/bookings/:id/amend appends exactly one row. The price basis
     // is the ORIGINAL snapshot's rate basis (the financial snapshot

@@ -16,6 +16,7 @@ import { emailParagraphAttrs, escapeHtml } from './emailHtml'
 import { createInAppNotification, deliverNotification, incrementNotificationCounter, resolveReminderRecipients } from './reminderNotify'
 import { sweepExpiredTempUploads } from './tempLicenseSweep'
 import { runHealthWatchdogTick } from './healthWatchdog'
+import { expireWaitlistEntries, sendDueAbandonedReminders } from './waitlistNotify'
 import { getContractReceivable } from './contractReceivable'
 import { flagWhatsAppClaimsRefundOwed } from './ledger'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
@@ -99,6 +100,10 @@ export interface CheckoutSweepSummary {
   healthAlerts: number
   /** R33 (gap-hunt #1) — health watchdog recoveries mailed this pass. */
   healthRecoveries: number
+  /** R36 (gap-hunt #3) — waitlist/abandoned entries expired this pass. */
+  waitlistExpired: number
+  /** R36 (gap-hunt #3) — single abandoned-checkout reminders sent this pass. */
+  abandonedReminders: number
 }
 
 /**
@@ -526,6 +531,8 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     tempUploadsSwept: 0,
     healthAlerts: 0,
     healthRecoveries: 0,
+    waitlistExpired: 0,
+    abandonedReminders: 0,
   }
   try {
     const bookings = await Booking.find({
@@ -810,7 +817,35 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     logger.error('[checkoutSweeper] health watchdog tick failed', err)
     summary.errors += 1
   }
-  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempUploadsSwept > 0 || summary.healthAlerts > 0 || summary.healthRecoveries > 0 || summary.errors > 0) {
+  // R36 (gap-hunt #3) - waitlist expiry + the ONE abandoned
+  // reminder on the same tick. An abandoned entry whose contact
+  // has since booked the same car is expired silently instead of
+  // reminded (they finished checkout). Best-effort like the
+  // watchdog: never fails the sweep.
+  try {
+    summary.waitlistExpired = await expireWaitlistEntries(now)
+    summary.abandonedReminders = await sendDueAbandonedReminders(now, async (entry) => {
+      if (!entry.car || entry.contactType !== 'email') {
+        return false
+      }
+      const driver = await User.findOne({ email: entry.contact }).select('_id').lean()
+      if (!driver) {
+        return false
+      }
+      const booked = await Booking.exists({
+        driver: driver._id,
+        car: entry.car as mongoose.Types.ObjectId,
+        createdAt: { $gt: entry.createdAt || new Date(0) },
+        status: { $nin: [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void] },
+        deletedAt: null,
+      })
+      return !!booked
+    })
+  } catch (err) {
+    logger.error('[checkoutSweeper] waitlist tick failed', err)
+    summary.errors += 1
+  }
+  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempUploadsSwept > 0 || summary.healthAlerts > 0 || summary.healthRecoveries > 0 || summary.waitlistExpired > 0 || summary.abandonedReminders > 0 || summary.errors > 0) {
     logger.info(`[checkoutSweeper] sweep finished: ${JSON.stringify(summary)}`)
   }
   return summary

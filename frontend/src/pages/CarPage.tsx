@@ -5,6 +5,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import Layout from '@/components/Layout'
 import Car from '@/components/Car'
 import ShareCar from '@/components/ShareCar'
+import WaitlistForm from '@/components/WaitlistForm'
 import Error from '@/components/Error'
 import Progress from '@/components/Progress'
 import brand from '@/config/brand'
@@ -138,6 +139,8 @@ const CarPage = () => {
               dropOffLocation={car.locations?.[0]?._id}
               sizeAuto
             />
+            {/* R36 (gap-hunt #3): notify-me for this car/dates. */}
+            <WaitlistForm from={from} to={to} car={car._id} />
           </>
         )}
       </div>

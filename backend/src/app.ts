@@ -54,6 +54,7 @@ import globalSearchRoutes from './routes/globalSearchRoutes'
 import clientCreditRoutes from './routes/clientCreditRoutes'
 import healthRoutes from './routes/healthRoutes'
 import commercialRoutes from './routes/commercialRoutes'
+import availabilityRoutes from './routes/availabilityRoutes'
 import * as helper from './utils/helper'
 import * as logger from './utils/logger'
 
@@ -171,6 +172,7 @@ app.use('/', dataRightsRoutes)
 app.use('/', globalSearchRoutes)
 app.use('/', clientCreditRoutes)
 app.use('/', commercialRoutes)
+app.use('/', availabilityRoutes)
 
 if (env.ENABLE_SENTRY) {
   Sentry.setupExpressErrorHandler(app)
