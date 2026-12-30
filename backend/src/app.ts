@@ -56,6 +56,7 @@ import healthRoutes from './routes/healthRoutes'
 import commercialRoutes from './routes/commercialRoutes'
 import availabilityRoutes from './routes/availabilityRoutes'
 import pricingCatalogRoutes from './routes/pricingCatalogRoutes'
+import outboundApiRoutes from './routes/outboundApiRoutes'
 import * as helper from './utils/helper'
 import * as logger from './utils/logger'
 
@@ -175,6 +176,7 @@ app.use('/', clientCreditRoutes)
 app.use('/', commercialRoutes)
 app.use('/', availabilityRoutes)
 app.use('/', pricingCatalogRoutes)
+app.use('/', outboundApiRoutes)
 
 if (env.ENABLE_SENTRY) {
   Sentry.setupExpressErrorHandler(app)

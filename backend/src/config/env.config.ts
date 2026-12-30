@@ -321,6 +321,21 @@ export const JWT_SECRET = __env__('BC_JWT_SECRET', true)
 export const TWO_FACTOR_ENCRYPTION_KEY = __env__('BC_TWO_FACTOR_ENCRYPTION_KEY', false, '')
 
 /**
+ * R36 (gap-hunt #8) - copy fleet registry heartbeat, DARK by
+ * default. BC_FLEET_REGISTRY_ENABLED must be exactly 'true' AND
+ * BC_FLEET_REGISTRY_URL set before anything is sent; the
+ * phone-home consent shape is the owner's ruling and is still
+ * owed, so no client copy enables this until it is ruled.
+ * BC_COPY_SLUG is the operator-assigned copy identifier (no
+ * agency PII). BC_FLEET_REGISTRY_TOKEN authenticates the copy
+ * to the operator's registry when enabled.
+ */
+export const FLEET_REGISTRY_ENABLED = __env__('BC_FLEET_REGISTRY_ENABLED', false, 'false')
+export const FLEET_REGISTRY_URL = __env__('BC_FLEET_REGISTRY_URL', false, '')
+export const FLEET_REGISTRY_TOKEN = __env__('BC_FLEET_REGISTRY_TOKEN', false, '')
+export const COPY_SLUG = __env__('BC_COPY_SLUG', false, '')
+
+/**
  * JWT expiration in seconds. Default is 86400 seconds (1 day).
  *
  * @type {number}
