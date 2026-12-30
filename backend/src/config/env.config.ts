@@ -2208,6 +2208,9 @@ export interface RecurringObligation extends Document {
   paperExpiryDate?: Date
   document?: string
   paymentsCount?: number
+  // 29 Dec 2026 (loan/import lane): reviewed bank amortisation
+  // table — only source of the capital/interest split.
+  loanSchedule?: bookcarsTypes.LoanScheduleRow[]
 }
 
 /** F7 / W3 M-2 — one append-only payment record against an expense. */

@@ -29,6 +29,18 @@ export const cashflow = (month: string): Promise<bookcarsTypes.CashFlowSummary> 
 
 // Loan amortisation import preview: parse-only, server writes nothing.
 export interface LoanSchedulePreviewRow { dueDate: string; instalment: number; principal?: number; interest?: number; balanceAfter?: number }
-export interface LoanSchedulePreview { rows: LoanSchedulePreviewRow[]; warnings: string[]; totalInstalments: number; firstDueDate?: string; lastDueDate?: string; saved: false }
+export interface LoanSchedulePreviewWarning { code: string; detail?: string }
+export interface LoanSchedulePreview { rows: LoanSchedulePreviewRow[]; warnings: LoanSchedulePreviewWarning[]; totalInstalments: number; firstDueDate?: string; lastDueDate?: string; saved: false }
 export const loanImportPreview = (text: string): Promise<LoanSchedulePreview> =>
   axiosInstance.post('/api/recurring-obligations/loan-import/preview', { text }, { withCredentials: true }).then((res) => res.data)
+export const loanImportPreviewPdf = (file: File): Promise<LoanSchedulePreview> => {
+  const form = new FormData()
+  form.append('file', file)
+  return axiosInstance.post('/api/recurring-obligations/loan-import/preview', form, { withCredentials: true }).then((res) => res.data)
+}
+// Reviewed rows only — the owner confirms in step 3, never auto-save.
+export const loanImportConfirm = (data: bookcarsTypes.LoanImportConfirmPayload): Promise<{ obligationId: string; key: string; instalments: number; pastPaidCount: number; monthlyAmount: number }> =>
+  axiosInstance.post('/api/recurring-obligations/loan-import/confirm', data, { withCredentials: true }).then((res) => res.data)
+// Plain loan detail read (next payment, left-to-pay, schedule).
+export const loanDetail = (key: string): Promise<bookcarsTypes.LoanDetail> =>
+  axiosInstance.get('/api/recurring-obligations/loan-detail', { params: { key }, withCredentials: true }).then((res) => res.data)

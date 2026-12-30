@@ -3820,8 +3820,91 @@ export interface RecurringObligation {
   creditBalance?: number | null
   paymentsRemaining?: number | null
   nextDueDate?: Date | string | null
+  // 29 Dec 2026 (loan/import lane): the bank amortisation table as
+  // reviewed at import — the ONLY source of a capital/interest
+  // split. Absent = no split is shown, never invented from a rate.
+  loanSchedule?: LoanScheduleRow[]
   createdAt?: Date
   updatedAt?: Date
+}
+
+/** One row of the bank amortisation table (imported, reviewed). */
+export interface LoanScheduleRow {
+  dueDate: string
+  instalment: number
+  principal?: number
+  interest?: number
+  balanceAfter?: number
+}
+
+export interface LoanDetailRow {
+  index: number
+  dueDate: string
+  period: string
+  amount: number
+  paidAmount: number
+  remainingAmount: number
+  principal?: number
+  interest?: number
+  balanceAfter?: number
+  group: 'paid' | 'next' | 'later'
+  overdue: boolean
+}
+
+/**
+ * Loan detail read (29 Dec 2026): one plain answer first (next
+ * payment), left-to-pay reconciled in one line, schedule grouped
+ * paid/next/later. leftToPay null = contract end not set.
+ */
+export interface LoanDetail {
+  key: string
+  title: string
+  supplier: string
+  car?: { _id: string, name: string, licensePlate?: string, image?: string } | null
+  vendor?: string
+  identity?: string
+  active: boolean
+  source: 'financing' | 'obligation'
+  autoDebit?: boolean
+  monthlyAmount: number
+  frequency: RecurringFrequency
+  firstDueDate: string
+  lastDueDate: string | null
+  paymentsTotal: number | null
+  paymentsDone: number
+  paymentsLeft: number | null
+  percentPaid: number | null
+  totalContract: number | null
+  paidTotal: number
+  leftToPay: number | null
+  nextPayment: {
+    dueDate: string
+    period: string
+    /** What still has to be paid for this instalment. */
+    amount: number
+    instalment: number
+    overdue: boolean
+  } | null
+  split: {
+    capitalTotal: number
+    interestTotal: number
+    capitalPaid: number
+    interestPaid: number
+    capitalLeft: number
+    interestLeft: number
+    splitReconciles: boolean
+  } | null
+  rows: LoanDetailRow[]
+}
+
+/** Confirm payload for the reviewed loan import (never auto-save). */
+export interface LoanImportConfirmPayload {
+  supplier?: string
+  car: string
+  lender?: string
+  reference?: string
+  markPastPaid: boolean
+  rows: LoanScheduleRow[]
 }
 
 export interface UpsertRecurringObligationPayload {

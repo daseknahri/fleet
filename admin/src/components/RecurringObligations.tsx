@@ -27,6 +27,8 @@ import { strings } from '@/lang/recurring-obligations'
 import { strings as maintenanceStrings } from '@/lang/maintenance'
 import { strings as simpleStrings } from '@/lang/expense-simple'
 import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
+import LoanDetailDialog from '@/components/LoanDetailDialog'
+import LoanImportDialog from '@/components/LoanImportDialog'
 import { addMonthsClamped, frequencyMonthsOf as simpleFrequencyMonthsOf } from '@/utils/expenseSimple'
 import { Link } from 'react-router-dom'
 import * as helper from '@/utils/helper'
@@ -288,11 +290,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
   const [wizardInitial, setWizardInitial] = useState<AddExpenseInitial | null>(null)
   // Lender search (28 Dec): car / plate / lender(vendor) / title.
   const [search, setSearch] = useState('')
-  // Loan schedule import preview (parse-only, saves nothing).
+  // Loan import (3 plain steps, reviewed save) + loan detail.
   const [loanOpen, setLoanOpen] = useState(false)
-  const [loanText, setLoanText] = useState('')
-  const [loanPreview, setLoanPreview] = useState<RecurringObligationService.LoanSchedulePreview | null>(null)
-  const [loanBusy, setLoanBusy] = useState(false)
+  const [loanDetailKey, setLoanDetailKey] = useState<string | null>(null)
   const load = useCallback(async () => {
     setLoading(true)
     try {
@@ -445,17 +445,6 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
   }
   const visibleItems = items.filter(matchesSearch)
   const visibleComingLater = comingLater.filter(matchesSearch)
-  const runLoanPreview = async () => {
-    setLoanBusy(true)
-    try {
-      setLoanPreview(await RecurringObligationService.loanImportPreview(loanText))
-    } catch {
-      setLoanPreview(null)
-      setNotice({ severity: 'error', text: strings.SAVE_ERROR })
-    } finally {
-      setLoanBusy(false)
-    }
-  }
 
   return (
     <section className="agency-maintenance__panel" aria-label={strings.TITLE}>
@@ -470,7 +459,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField size="small" label={strings.SEARCH_LENDER} value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 260 }} />
         {canManage && canSeeCredit && (
-          <Button variant="outlined" size="small" onClick={() => { setLoanOpen(true); setLoanPreview(null) }}>{strings.LOAN_IMPORT}</Button>
+          <Button variant="outlined" size="small" onClick={() => setLoanOpen(true)}>{strings.LOAN_IMPORT}</Button>
         )}
       </div>
       <Typography component="h3">{strings.DUE_TITLE}</Typography>
@@ -534,6 +523,12 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
                 })}
               >
                 {strings.ADD_PREMIUM}
+              </Button>
+            )}
+            {canSeeCredit && item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
+              && item.source !== 'expense' && (
+              <Button variant="outlined" className="agency-maintenance__pay-action" onClick={() => setLoanDetailKey(item.key)}>
+                {strings.LOAN_DETAIL}
               </Button>
             )}
             {canManage && !item.needsAmount && item.status !== 'paid' && (
@@ -613,34 +608,25 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
         </AccordionDetails>
       </Accordion>)}
       </div>
-      <Dialog open={loanOpen} onClose={() => setLoanOpen(false)} fullWidth maxWidth="sm">
-        <DialogTitle>{strings.LOAN_IMPORT}</DialogTitle>
-        <DialogContent className="agency-maintenance__form">
-          <p className="agency-maintenance__hint">{strings.LOAN_IMPORT_HELP}</p>
-          <TextField label={strings.LOAN_IMPORT} placeholder={strings.LOAN_IMPORT_PLACEHOLDER} value={loanText} onChange={(e) => setLoanText(e.target.value)} multiline minRows={6} fullWidth slotProps={{ htmlInput: { dir: 'ltr' } }} />
-          {loanPreview && (
-            <div>
-              <Typography sx={{ mt: 1 }}>
-                {strings.LOAN_IMPORT_TOTAL.replace('{count}', String(loanPreview.rows.length)).replace('{total}', formatAmount(loanPreview.totalInstalments)).replace('{from}', loanPreview.firstDueDate || '—').replace('{to}', loanPreview.lastDueDate || '—')}
-              </Typography>
-              {loanPreview.warnings.map((warning) => <Alert key={warning} severity="warning" sx={{ mt: 1 }}>{warning}</Alert>)}
-              {loanPreview.rows.slice(0, 24).map((row) => (
-                <Typography key={`${row.dueDate}-${row.instalment}`} variant="body2">
-                  <bdi dir="ltr">{row.dueDate}</bdi> · {formatAmount(row.instalment)}
-                  {row.principal !== undefined ? ` · ${formatAmount(row.principal)}` : ''}
-                  {row.interest !== undefined ? ` · ${formatAmount(row.interest)}` : ''}
-                  {row.balanceAfter !== undefined ? ` · ${formatAmount(row.balanceAfter)}` : ''}
-                </Typography>
-              ))}
-              <Alert severity="info" sx={{ mt: 1 }}>{strings.LOAN_IMPORT_NOT_SAVED}</Alert>
-            </div>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setLoanOpen(false)}>{strings.CLOSE}</Button>
-          <Button variant="contained" disabled={loanBusy || !loanText.trim()} onClick={() => void runLoanPreview()}>{strings.LOAN_IMPORT_RUN}</Button>
-        </DialogActions>
-      </Dialog>
+      <LoanImportDialog
+        open={loanOpen}
+        cars={cars}
+        onClose={() => setLoanOpen(false)}
+        onSaved={(message) => {
+          setLoanOpen(false)
+          setNotice({ severity: 'success', text: message })
+          void load()
+          onPaid?.()
+        }}
+      />
+      <LoanDetailDialog
+        loanKey={loanDetailKey}
+        onClose={() => setLoanDetailKey(null)}
+        onPay={(item) => {
+          setLoanDetailKey(null)
+          openPay(item)
+        }}
+      />
       <Dialog open={!!payTarget} onClose={() => !saving && setPayTarget(null)} fullWidth maxWidth="sm">
         <DialogTitle>{payTarget ? strings.PAY_TITLE.replace('{title}', payTarget.title) : ''}</DialogTitle>
         <DialogContent className="agency-maintenance__form">
