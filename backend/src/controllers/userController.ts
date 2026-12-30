@@ -50,6 +50,7 @@ import { isSeedSupplier } from '../utils/seedGuard'
 import { newSupplierPubliclyListed } from '../utils/publicSupplier'
 import { supportsTransactions } from '../utils/ledger'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
+import { carImageStoredPaths } from '../utils/carImageDerivatives'
 import { issueAccountToken, peekAccountToken, consumeAccountToken, revokeAccountTokens, hashAccountToken } from '../utils/accountToken'
 import { contactMailGate } from '../utils/commercial'
 import { normalizeWhatsAppNumber, whatsappChangeAllowed } from '../utils/whatsappNumber'
@@ -3644,9 +3645,14 @@ export const deleteUsers = async (req: Request, res: Response) => {
           collectStored(env.CDN_CLIENT_DOCUMENTS, doc.file)
         }
         for (const car of supplierCars) {
-          collectStored(env.CDN_CARS, car.image)
-          for (const image of car.images || []) {
-            collectStored(env.CDN_CARS, image)
+          // R33: private original + public derivatives (+ legacy
+          // public original) for cover and gallery alike.
+          for (const image of [car.image, ...(car.images || [])]) {
+            if (image) {
+              for (const file of carImageStoredPaths(env.CDN_CARS, env.CDN_CARS_PRIVATE, image)) {
+                filesToDelete.push(file)
+              }
+            }
           }
           for (const doc of car.documents || []) {
             collectStored(env.CDN_CAR_DOCUMENTS, doc.file)

@@ -1,5 +1,6 @@
 import * as bookcarsTypes from ':bookcars-types'
 import Const from './const'
+import { resolveAnalyticsConfig } from './analytics'
 
 type Language = { code: string, countryCode: string, label: string }
 
@@ -117,6 +118,10 @@ const resolveCdn = (raw: string | undefined, folder: string): string => {
   return `${resolveApiHost()}/cdn/bookcars/${folder}`
 }
 
+// R33 (gap-hunt #3): resolved once; loaders + legal disclosure
+// read this same object (see config/analytics.ts).
+const ANALYTICS = resolveAnalyticsConfig(import.meta.env)
+
 const env = {
   // B-F-15: live viewport flag — read on every access instead of once at
   // module load, so resize/rotate across the 960px breakpoint is picked
@@ -175,11 +180,18 @@ const env = {
   PAYPAL_CLIENT_ID: String(import.meta.env.VITE_BC_PAYPAL_CLIENT_ID),
   PAYPAL_DEBUG: (import.meta.env.VITE_BC_PAYPAL_DEBUG && import.meta.env.VITE_BC_PAYPAL_DEBUG.toLowerCase()) === 'true',
   SET_LANGUAGE_FROM_IP: (import.meta.env.VITE_BC_SET_LANGUAGE_FROM_IP && import.meta.env.VITE_BC_SET_LANGUAGE_FROM_IP.toLowerCase()) === 'true',
-  GOOGLE_ANALYTICS_ENABLED: (import.meta.env.VITE_BC_GOOGLE_ANALYTICS_ENABLED && import.meta.env.VITE_BC_GOOGLE_ANALYTICS_ENABLED.toLowerCase()) === 'true',
-  GOOGLE_ANALYTICS_ID: String(import.meta.env.VITE_BC_GOOGLE_ANALYTICS_ID),
   // R33 (gap-hunt #5): Sentry DSN for browser error reporting.
   // Empty (the provision default) = dark: no handlers, no network.
   SENTRY_DSN: String(import.meta.env.VITE_BC_SENTRY_DSN_FRONTEND || ''),
+  // R33 (gap-hunt #3): analytics is resolved once from build env
+  // (config/analytics.ts) and the SAME config drives the loaders
+  // and the privacy/cookie disclosure, so what loads is what is
+  // disclosed. GA only counts as enabled with a real measurement
+  // id; Histats defaults reproduce current prod, a client copy
+  // disables/replaces it via the provision pack.
+  ANALYTICS,
+  GOOGLE_ANALYTICS_ENABLED: ANALYTICS.googleAnalyticsEnabled,
+  GOOGLE_ANALYTICS_ID: ANALYTICS.googleAnalyticsId,
   CONTACT_EMAIL: import.meta.env.VITE_BC_CONTACT_EMAIL || import.meta.env.VITE_BC_BRAND_EMAIL || '',
   DEPOSIT_FILTER_VALUE_1: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_1), 10),
   DEPOSIT_FILTER_VALUE_2: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_2), 10),

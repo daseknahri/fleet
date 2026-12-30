@@ -43,6 +43,7 @@ import { normalizePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../ut
 import { isSeedSupplier } from '../utils/seedGuard'
 import { isSupplierPubliclyListed } from '../utils/publicSupplier'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
+import { carImageStoredPaths } from '../utils/carImageDerivatives'
 import CashMovement from '../models/CashMovement'
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
@@ -484,10 +485,14 @@ export const deleteSupplier = async (req: Request, res: Response) => {
       collectStored(env.CDN_CONTRACTS, supplier.stampFile)
       const cars = await Car.find({ supplier: id })
       for (const car of cars) {
-        collectStored(env.CDN_CARS, car.image)
-        // Wave D (auth P3-8) — gallery + private car documents too.
-        for (const image of car.images || []) {
-          collectStored(env.CDN_CARS, image)
+        // R33: private original + public derivatives (+ legacy
+        // public original) for cover and gallery alike.
+        for (const image of [car.image, ...(car.images || [])]) {
+          if (image) {
+            for (const file of carImageStoredPaths(env.CDN_CARS, env.CDN_CARS_PRIVATE, image)) {
+              filesToDelete.push(file)
+            }
+          }
         }
         for (const doc of car.documents || []) {
           collectStored(env.CDN_CAR_DOCUMENTS, doc.file)

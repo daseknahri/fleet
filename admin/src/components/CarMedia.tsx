@@ -16,6 +16,7 @@ import { strings } from '@/lang/create-car'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
+import { carImageUrls } from '@/utils/carImage'
 
 import '@/assets/css/car-media.css'
 
@@ -552,7 +553,7 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
       <div className="car-media-gallery">
         {images.map((image) => (
           <div key={image} className="car-media-thumb">
-            <img src={bookcarsHelper.joinURL(env.CDN_CARS, image)} alt={car.name} />
+            <img src={carImageUrls(env.CDN_CARS, image)?.src} srcSet={carImageUrls(env.CDN_CARS, image)?.srcSet} sizes="320px" alt={car.name} />
             <IconButton size="small" onClick={() => handleGalleryDelete(image)} className="car-media-thumb-delete">
               <DeleteIcon className="icon" />
             </IconButton>

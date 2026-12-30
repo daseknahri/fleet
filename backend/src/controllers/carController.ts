@@ -46,6 +46,7 @@ import Rating from '../models/Rating'
 import Quote from '../models/Quote'
 import RecurringObligation from '../models/RecurringObligation'
 import { resolveStoredFilePath } from '../utils/storedFile'
+import { generateCarImageDerivatives, removeCarImageFiles } from '../utils/carImageDerivatives'
 import { syncCarPaperObligations } from '../utils/carPaperObligations'
 import { publicCarRow, stripPolicyFranchiseGps } from '../utils/carPublicRow'
 
@@ -959,17 +960,32 @@ export const create = async (req: Request, res: Response) => {
       }
 
       const filename = `${car._id}_${Date.now()}${ext}`
-      const newPath = path.resolve(carsDir, filename)
+      // R33 (gap-hunt #2): the original is preserved in the
+      // PRIVATE cars store; only bounded WebP derivatives are
+      // public. A corrupt/oversize image fails derivative
+      // generation and is a 400 like every other unusable image.
+      const privateDir = path.resolve(env.CDN_CARS_PRIVATE)
+      const newPath = path.resolve(privateDir, filename)
 
-      // 4. Ensure destination stays inside cars directory
-      if (!newPath.startsWith(carsDir + path.sep)) {
+      // 4. Ensure destination stays inside the private cars directory
+      if (!newPath.startsWith(privateDir + path.sep)) {
         await deleteCreatedCarAndRows(car._id)
         logger.warn('[car.create] Destination path escape attempt')
         res.status(400).send('Invalid image')
         return
       }
 
+      await asyncFs.mkdir(privateDir, { recursive: true })
       await asyncFs.rename(sourcePath, newPath)
+      try {
+        await generateCarImageDerivatives(newPath, carsDir, filename)
+      } catch (derivativeErr) {
+        logger.warn('[car.create] Car image derivative generation failed', derivativeErr)
+        await removeCarImageFiles(carsDir, privateDir, filename)
+        await deleteCreatedCarAndRows(car._id)
+        res.status(400).send('Invalid image')
+        return
+      }
 
       car.image = filename
       await car.save()
@@ -1999,9 +2015,15 @@ export const deleteCar = async (req: Request, res: Response) => {
 
       // Wave D (auth P3-7) — cover, gallery and private documents
       // all go, containment-checked like every stored filename.
+      // R33: each car photo owns a private original + public
+      // derivatives (+ a legacy public original pre-backfill);
+      // all of them go with the purge.
+      for (const image of [car.image, ...(car.images || [])].filter(Boolean) as string[]) {
+        if (resolveStoredFilePath(env.CDN_CARS, image)) {
+          await removeCarImageFiles(env.CDN_CARS, env.CDN_CARS_PRIVATE, image)
+        }
+      }
       const carFiles = [
-        ...(car.image ? [resolveStoredFilePath(env.CDN_CARS, car.image)] : []),
-        ...(car.images || []).map((image) => resolveStoredFilePath(env.CDN_CARS, image)),
         ...(car.documents || []).map((doc) => resolveStoredFilePath(env.CDN_CAR_DOCUMENTS, doc.file)),
       ].filter(Boolean) as string[]
       for (const file of carFiles) {
@@ -2108,15 +2130,7 @@ export const updateImage = async (req: Request, res: Response) => {
         res.status(409).send(trashedMessage('car'))
         return
       }
-      if (car.image) {
-        const image = path.join(env.CDN_CARS, car.image)
-        if (await helper.pathExists(image)) {
-          await asyncFs.unlink(image)
-        }
-      }
-
       const filename = `${car._id}_${Date.now()}${path.extname(file.originalname)}`
-      const filepath = path.join(env.CDN_CARS, filename)
 
       // security check: restrict allowed extensions
       const ext = path.extname(filename)
@@ -2130,7 +2144,24 @@ export const updateImage = async (req: Request, res: Response) => {
         return
       }
 
+      // R33 (gap-hunt #2): original to the PRIVATE store, bounded
+      // WebP derivatives public. The old cover is only removed
+      // after the new one is stored and derivable, so a rejected
+      // replacement never leaves the car coverless.
+      await asyncFs.mkdir(env.CDN_CARS_PRIVATE, { recursive: true })
+      const filepath = path.join(env.CDN_CARS_PRIVATE, filename)
       await asyncFs.writeFile(filepath, file.buffer)
+      try {
+        await generateCarImageDerivatives(filepath, env.CDN_CARS, filename)
+      } catch (derivativeErr) {
+        logger.warn('[car.updateImage] Car image derivative generation failed', derivativeErr)
+        await removeCarImageFiles(env.CDN_CARS, env.CDN_CARS_PRIVATE, filename)
+        res.status(400).send('Invalid car image file type')
+        return
+      }
+      if (car.image && car.image !== filename) {
+        await removeCarImageFiles(env.CDN_CARS, env.CDN_CARS_PRIVATE, car.image)
+      }
       car.image = filename
       await car.save()
       res.json(filename)
@@ -2187,10 +2218,7 @@ export const deleteImage = async (req: Request, res: Response) => {
         return
       }
       if (car.image) {
-        const image = path.join(env.CDN_CARS, car.image)
-        if (await helper.pathExists(image)) {
-          await asyncFs.unlink(image)
-        }
+        await removeCarImageFiles(env.CDN_CARS, env.CDN_CARS_PRIVATE, car.image)
       }
       await Car.updateOne({ _id: car._id }, { $set: { image: null } })
       res.sendStatus(200)
@@ -2267,9 +2295,10 @@ const canManageCar = async (req: Request, car: env.Car | null): Promise<boolean>
 }
 
 /**
- * Upload one gallery image for a Car (F5b, W2-14). The file is stored
- * straight in the public cars store (the gallery is public imagery,
- * like the cover) and its filename is appended to `car.images`
+ * Upload one gallery image for a Car (F5b, W2-14). R33: the
+ * original is preserved in the private cars store and only its
+ * bounded WebP derivatives are public (like the cover); its
+ * filename is appended to `car.images`
  * (cap CAR_GALLERY_MAX_IMAGES). The cover `image` is untouched.
  *
  * @export
@@ -2330,7 +2359,19 @@ export const uploadCarImage = async (req: Request, res: Response) => {
     }
 
     const filename = `${car._id}_gallery_${Date.now()}_${nanoid(8)}${ext}`
-    await asyncFs.writeFile(path.join(env.CDN_CARS, filename), req.file.buffer)
+    // R33 (gap-hunt #2): private original + public derivatives,
+    // exactly like the cover image.
+    await asyncFs.mkdir(env.CDN_CARS_PRIVATE, { recursive: true })
+    const filepath = path.join(env.CDN_CARS_PRIVATE, filename)
+    await asyncFs.writeFile(filepath, req.file.buffer)
+    try {
+      await generateCarImageDerivatives(filepath, env.CDN_CARS, filename)
+    } catch (derivativeErr) {
+      logger.warn('[car.uploadCarImage] Car image derivative generation failed', derivativeErr)
+      await removeCarImageFiles(env.CDN_CARS, env.CDN_CARS_PRIVATE, filename)
+      res.status(400).send('Invalid car image file type')
+      return
+    }
     car.images = [...images, filename]
     await car.save()
     res.json(filename)
@@ -2390,10 +2431,7 @@ export const deleteCarImage = async (req: Request, res: Response) => {
 
     await Car.updateOne({ _id: car._id }, { $pull: { images: file } })
 
-    const filepath = path.join(env.CDN_CARS, file)
-    if (await helper.pathExists(filepath)) {
-      await asyncFs.unlink(filepath)
-    }
+    await removeCarImageFiles(env.CDN_CARS, env.CDN_CARS_PRIVATE, file)
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[car.deleteCarImage] ${tDefault('ERROR')} ${id}`, err)

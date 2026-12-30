@@ -9,21 +9,36 @@ interface SafeImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
 // Keep optional CDN media from breaking a whole route when an asset is absent.
 // R13-FE-08: images load lazily by default (search car cards,
 // carousels, supplier avatars); pass loading="eager" to opt out.
-const SafeImage = ({ src, fallbackSrc = MEDIA_FALLBACK, onError, loading = 'lazy', ...props }: SafeImageProps) => {
+const SafeImage = ({ src, srcSet, fallbackSrc = MEDIA_FALLBACK, onError, loading = 'lazy', ...props }: SafeImageProps) => {
   const initialSrc = src || fallbackSrc
   const [currentSrc, setCurrentSrc] = useState(initialSrc)
+  const [currentSrcSet, setCurrentSrcSet] = useState(srcSet)
+  const [fallbackStage, setFallbackStage] = useState(0)
 
   useEffect(() => {
     setCurrentSrc(initialSrc)
-  }, [initialSrc])
+    setCurrentSrcSet(srcSet)
+    setFallbackStage(0)
+  }, [initialSrc, srcSet])
 
   const handleError = (event: React.SyntheticEvent<HTMLImageElement, Event>) => {
     if (onError) {
       onError(event)
     }
 
-    if (currentSrc !== fallbackSrc) {
+    // R33: a missing derivative (legacy car photo before the
+    // backfill) must not blank the card: drop the srcset and try
+    // the plain src / original fallback before the placeholder.
+    if (fallbackStage === 0 && currentSrcSet) {
+      setCurrentSrcSet(undefined)
       setCurrentSrc(fallbackSrc)
+      setFallbackStage(1)
+      return
+    }
+    if (currentSrc !== MEDIA_FALLBACK) {
+      setCurrentSrcSet(undefined)
+      setCurrentSrc(MEDIA_FALLBACK)
+      setFallbackStage(2)
     }
   }
 
@@ -32,6 +47,7 @@ const SafeImage = ({ src, fallbackSrc = MEDIA_FALLBACK, onError, loading = 'lazy
       {...props}
       loading={loading}
       src={currentSrc}
+      srcSet={currentSrcSet}
       onError={handleError}
     />
   )

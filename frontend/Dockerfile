@@ -67,6 +67,18 @@ ARG VITE_BC_ROBOTS_INDEXABLE=true
 # (fr; x-default hreflang target). Build-time, per client copy.
 ARG VITE_BC_SENTRY_DSN_FRONTEND=
 ARG VITE_BC_DEFAULT_LANGUAGE=fr
+# R33 (gap-hunt #3): analytics build args. Defaults reproduce
+# current production (Histats counter on the gestionauto
+# hostnames, GA off); a client copy overrides via compose/Coolify
+# env from its provision pack (disabled until it supplies its own
+# counter/id). Before R33 the GA vars were not forwarded at all,
+# so GA could never turn on in a Docker build. The privacy/cookie
+# disclosure is generated from these same values.
+ARG VITE_BC_HISTATS_ENABLED=true
+ARG VITE_BC_HISTATS_COUNTER_ID=5069485
+ARG VITE_BC_HISTATS_HOSTNAMES=gestionauto.ibnbatoutaweb.com,www.gestionauto.ibnbatoutaweb.com
+ARG VITE_BC_GOOGLE_ANALYTICS_ENABLED=false
+ARG VITE_BC_GOOGLE_ANALYTICS_ID=
 ENV VITE_BC_WEBSITE_NAME=$VITE_BC_WEBSITE_NAME
 ENV VITE_BC_API_HOST=$VITE_BC_API_HOST
 ENV VITE_BC_CONTACT_EMAIL=$VITE_BC_CONTACT_EMAIL
@@ -96,6 +108,11 @@ ENV VITE_BC_BRAND_EMPTY_FLEET_ES=$VITE_BC_BRAND_EMPTY_FLEET_ES
 ENV VITE_BC_ROBOTS_INDEXABLE=$VITE_BC_ROBOTS_INDEXABLE
 ENV VITE_BC_SENTRY_DSN_FRONTEND=$VITE_BC_SENTRY_DSN_FRONTEND
 ENV VITE_BC_DEFAULT_LANGUAGE=$VITE_BC_DEFAULT_LANGUAGE
+ENV VITE_BC_HISTATS_ENABLED=$VITE_BC_HISTATS_ENABLED
+ENV VITE_BC_HISTATS_COUNTER_ID=$VITE_BC_HISTATS_COUNTER_ID
+ENV VITE_BC_HISTATS_HOSTNAMES=$VITE_BC_HISTATS_HOSTNAMES
+ENV VITE_BC_GOOGLE_ANALYTICS_ENABLED=$VITE_BC_GOOGLE_ANALYTICS_ENABLED
+ENV VITE_BC_GOOGLE_ANALYTICS_ID=$VITE_BC_GOOGLE_ANALYTICS_ID
 RUN npm run build
 # R29: bake the commit stamp next to the SPA shell. Only a
 # hex SHA is emitted; anything else (empty, TODO placeholder,

@@ -533,6 +533,19 @@ export const CDN_CLIENT_DOCUMENTS = path.join(path.dirname(CDN_LICENSES), 'clien
 export const CDN_CAR_DOCUMENTS = path.join(path.dirname(CDN_LICENSES), 'car-documents')
 
 /**
+ * Private car-photo originals store (R33, gap-hunt #2). Uploaded
+ * cover/gallery originals are preserved byte-identical here and
+ * are NEVER served statically; only the bounded WebP derivatives
+ * in CDN_CARS are public. Derived as a sibling of the public cars
+ * store so no new environment variable is required (same pattern
+ * as CDN_CAR_DOCUMENTS) and the existing CDN volume/backup covers
+ * it.
+ *
+ * @type {string}
+ */
+export const CDN_CARS_PRIVATE = path.join(path.dirname(CDN_CARS), 'cars-private')
+
+/**
  * Allowed maintenance receipt extensions.
  *
  * @type {string[]}

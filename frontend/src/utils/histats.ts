@@ -8,9 +8,15 @@
 //
 // Gate: exact production hostname(s) only. Local dev, preview builds,
 // staging and copy-per-client deployments on other domains never load
-// the counter, so they cannot pollute this site's stats. A future
-// client copy must change HISTATS_COUNTER_ID and HISTATS_HOSTNAMES to
-// its own counter/domain — this file is the one place to change.
+// the counter, so they cannot pollute this site's stats.
+//
+// R33 (gap-hunt #3): counter/hostnames/enabled are build env now
+// (VITE_BC_HISTATS_ENABLED / _COUNTER_ID / _HOSTNAMES, resolved in
+// config/analytics.ts — defaults reproduce this production counter).
+// A client copy sets its OWN counter+hostnames or disables Histats
+// in its provision pack; the privacy/cookie disclosure is generated
+// from the same config, so it can never claim a counter that does
+// not load (or hide one that does).
 //
 // The <noscript> pixel from the stock Histats snippet is intentionally
 // omitted: it cannot be hostname-gated, and this SPA renders nothing
@@ -22,11 +28,10 @@
 // only, no script-src/img-src/connect-src) already allows the Histats
 // script and its beacons; no header change needed.
 
-const HISTATS_COUNTER_ID = '5069485'
-const HISTATS_HOSTNAMES = [
-  'gestionauto.ibnbatoutaweb.com',
-  'www.gestionauto.ibnbatoutaweb.com',
-]
+import env from '@/config/env.config'
+
+const HISTATS_COUNTER_ID = env.ANALYTICS.histatsCounterId
+const HISTATS_HOSTNAMES = env.ANALYTICS.histatsHostnames
 
 declare global {
   interface Window {
@@ -37,7 +42,7 @@ declare global {
 let started = false
 
 export const initHistats = () => {
-  if (started || typeof window === 'undefined') {
+  if (started || typeof window === 'undefined' || !env.ANALYTICS.histatsEnabled) {
     return
   }
   if (!HISTATS_HOSTNAMES.includes(window.location.hostname)) {

@@ -5,6 +5,7 @@ import helmet from 'helmet'
 import nocache from 'nocache'
 import cookieParser from 'cookie-parser'
 import { tForRequest } from './utils/apiError'
+import { publicCdnStatic } from './utils/publicCdn'
 import * as env from './config/env.config'
 import cors from './middlewares/cors'
 import { errorLocalization } from './utils/errorLocalization'
@@ -100,9 +101,14 @@ app.use(allowedMethods)
 
 // Only public media is served statically. Contracts, licenses and temporary files
 // are private and are delivered by authenticated document routes.
-app.use('/cdn/bookcars/users', express.static(env.CDN_USERS))
-app.use('/cdn/bookcars/cars', express.static(env.CDN_CARS))
-app.use('/cdn/bookcars/locations', express.static(env.CDN_LOCATIONS))
+// R33 (gap-hunt #2): public media filenames are unique per upload
+// and never overwritten, so they cache immutably for a year
+// (publicCdnStatic). Car-photo ORIGINALS live in the private
+// CDN_CARS_PRIVATE store and are not mounted at all; only their
+// bounded WebP derivatives are public.
+app.use('/cdn/bookcars/users', publicCdnStatic(env.CDN_USERS))
+app.use('/cdn/bookcars/cars', publicCdnStatic(env.CDN_CARS))
+app.use('/cdn/bookcars/locations', publicCdnStatic(env.CDN_LOCATIONS))
 
 // A CDN miss must not fall through to the HTML error page: with
 // X-Content-Type-Options: nosniff, browsers block HTML responses loaded as
@@ -211,6 +217,7 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
 await helper.mkdir(env.CDN_USERS)
 await helper.mkdir(env.CDN_TEMP_USERS)
 await helper.mkdir(env.CDN_CARS)
+await helper.mkdir(env.CDN_CARS_PRIVATE)
 await helper.mkdir(env.CDN_TEMP_CARS)
 await helper.mkdir(env.CDN_LOCATIONS)
 await helper.mkdir(env.CDN_TEMP_LOCATIONS)

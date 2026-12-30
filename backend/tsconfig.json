@@ -154,6 +154,7 @@
     "__tests__/r32I18n20261229.test.ts",
     "__tests__/gaR32Deploy20261229.test.ts",
     "__tests__/gaR33Deploy20261229.test.ts",
+    "__tests__/gaR33MediaAnalytics20261229.test.ts",
     "dist",
     "node_modules"
   ],

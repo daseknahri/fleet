@@ -30,6 +30,7 @@ import {
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
+import { carImageUrls } from '@/utils/carImage'
 import Const from '@/config/const'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as helpStrings } from '@/lang/help-texts'
@@ -449,7 +450,7 @@ const CarList = ({
               return (
                 <article key={car._id}>
                   <div className="car">
-                    <img src={bookcarsHelper.joinURL(env.CDN_CARS, car.image) || undefined} alt={car.name?.trim() ? car.name : strings.UNNAMED_CAR} className="car-img" />
+                    <img src={carImageUrls(env.CDN_CARS, car.image)?.src} srcSet={carImageUrls(env.CDN_CARS, car.image)?.srcSet} sizes="(max-width: 960px) 100vw, 640px" alt={car.name?.trim() ? car.name : strings.UNNAMED_CAR} className="car-img" />
                     <div className="car-footer">
                       <div className="car-footer-row1">
                         <div className="rating">

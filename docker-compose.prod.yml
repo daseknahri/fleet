@@ -401,6 +401,15 @@ services:
         # default language (fr = x-default hreflang target).
         VITE_BC_SENTRY_DSN_FRONTEND: ${VITE_BC_SENTRY_DSN_FRONTEND:-}
         VITE_BC_DEFAULT_LANGUAGE: ${VITE_BC_DEFAULT_LANGUAGE:-fr}
+        # R33 (gap-hunt #3): analytics build args; defaults are the
+        # current production Histats counter/hostnames with GA off.
+        # A client copy's provision pack sets its own values (or
+        # disabled) — the privacy/cookie disclosure follows env.
+        VITE_BC_HISTATS_ENABLED: ${VITE_BC_HISTATS_ENABLED:-true}
+        VITE_BC_HISTATS_COUNTER_ID: ${VITE_BC_HISTATS_COUNTER_ID:-5069485}
+        VITE_BC_HISTATS_HOSTNAMES: ${VITE_BC_HISTATS_HOSTNAMES:-gestionauto.ibnbatoutaweb.com,www.gestionauto.ibnbatoutaweb.com}
+        VITE_BC_GOOGLE_ANALYTICS_ENABLED: ${VITE_BC_GOOGLE_ANALYTICS_ENABLED:-false}
+        VITE_BC_GOOGLE_ANALYTICS_ID: ${VITE_BC_GOOGLE_ANALYTICS_ID:-}
     # R13-INF-05 — 512m / 0.5 CPU.
     mem_limit: 512m
     cpus: 0.5

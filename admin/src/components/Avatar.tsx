@@ -22,6 +22,7 @@ import {
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
+import { carImageUrls } from '@/utils/carImage'
 import { strings as commonStrings } from '@/lang/common'
 import * as helper from '@/utils/helper'
 import * as UserService from '@/services/UserService'
@@ -503,6 +504,13 @@ const Avatar = ({
 
   const locationImageStyle = { maxWidth: '100%', maxHeight: '100%' }
 
+  // R33: an existing car's cover original is private; preview its
+  // public derivative. Create-mode temp previews keep the temp URL.
+  const carAvatarUrls = type === bookcarsTypes.RecordType.Car && mode !== 'create' && avatar
+    && !avatar.startsWith('https://') && !avatar.startsWith('http://')
+    ? carImageUrls(env.CDN_CARS, avatar)
+    : undefined
+
   const userAvatarUrl = avatar
     ? (((avatar.startsWith('https://') || avatar.startsWith('http://'))) ? avatar : bookcarsHelper.joinURL(cdn(), avatar))
     : ''
@@ -518,7 +526,7 @@ const Avatar = ({
       {avatar ? (
         readonly ? (
           type === bookcarsTypes.RecordType.Car ? (
-            <img style={carImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
+            <img style={carImageStyle} src={carAvatarUrls?.src || bookcarsHelper.joinURL(cdn(), avatar) || undefined} srcSet={carAvatarUrls?.srcSet} sizes="640px" alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
           )
             : type === bookcarsTypes.RecordType.Location ? (
               <img style={locationImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
@@ -617,7 +625,7 @@ const Avatar = ({
             >
               {type === bookcarsTypes.RecordType.Car ? (
                 <div className="car-avatar">
-                  <img src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
+                  <img src={carAvatarUrls?.src || bookcarsHelper.joinURL(cdn(), avatar) || undefined} srcSet={carAvatarUrls?.srcSet} sizes="640px" alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
                 </div>
               )
                 : type === bookcarsTypes.RecordType.Location ? (

@@ -8,6 +8,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 
 import Button from './Button'
 import * as helper from '@/utils/helper'
+import { carImageUrls } from '@/utils/carImage'
 import * as env from '@/config/env.config'
 import i18n from '@/lang/i18n'
 import * as StripeService from '@/services/StripeService'
@@ -297,7 +298,7 @@ const Car = ({
         <Text style={styles.name}>{car.name}</Text>
 
         <View style={styles.imgView}>
-          <Image style={styles.img} source={{ uri: bookcarsHelper.joinURL(env.CDN_CARS, car.image) }} />
+          <Image style={styles.img} source={{ uri: carImageUrls(env.CDN_CARS, car.image)?.src }} />
         </View>
 
         <View style={styles.infos}>

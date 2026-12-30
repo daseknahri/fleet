@@ -19,6 +19,7 @@ import {
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import SafeImage from '@/components/SafeImage'
+import { carImageUrls } from '@/utils/carImage'
 import SupplierLogo from '@/components/SupplierLogo'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
@@ -304,7 +305,21 @@ const Car = ({
       )}
       <article>
         <div className="car">
-          <SafeImage src={bookcarsHelper.joinURL(env.CDN_CARS, car.image)} alt={car.name} className="car-img" />
+          {(() => {
+            // R33: bounded WebP derivatives + srcset; the original
+            // is private (fallback only for pre-backfill legacy rows).
+            const urls = carImageUrls(env.CDN_CARS, car.image)
+            return (
+              <SafeImage
+                src={urls?.src}
+                srcSet={urls?.srcSet}
+                sizes="(max-width: 960px) 100vw, 640px"
+                fallbackSrc={urls?.originalUrl}
+                alt={car.name}
+                className="car-img"
+              />
+            )
+          })()}
           <div className="car-row">
             {!hideSupplier && (
               <div className="car-supplier" style={sizeAuto ? { bottom: 10 } : {}} title={car.supplier.fullName}>

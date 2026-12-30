@@ -52,6 +52,7 @@ fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
 | Error reporting | `VITE_BC_SENTRY_DSN_FRONTEND` + `VITE_BC_SENTRY_DSN_ADMIN` (build args, R33) ship empty = dark (no handlers, no network); fill only with this client's own Sentry DSNs and rebuild |
 | Language routes | `/fr` `/en` `/ar` `/es` prefixed public routes + hreflang sitemap/shell (R33); `VITE_BC_DEFAULT_LANGUAGE=fr` is the x-default target; unprefixed links keep working |
 | Rollback retention | `GA_IMAGE_PREFIX=ga-<slug>` + `GA_IMAGE_TAG` = deploy head (= `GIT_COMMIT`) tags backend/admin/frontend images per head; previous head retained for `scripts/rollback.mjs` (`docs/rollback-runbook.md`) |
+| Analytics (Histats / Google Analytics) | `VITE_BC_HISTATS_ENABLED` + `VITE_BC_HISTATS_COUNTER_ID` + `VITE_BC_HISTATS_HOSTNAMES`, `VITE_BC_GOOGLE_ANALYTICS_ENABLED` + `VITE_BC_GOOGLE_ANALYTICS_ID` (build args, R33). The provision pack ships both DISABLED; enable only with this agency's OWN counter/property. Privacy + cookie disclosure is generated from the same env, so it always names exactly what loads. Compose/Dockerfile defaults reproduce the current production counter for the existing stack only |
 | Deploy pin | `GIT_COMMIT` (build arg only, R29 bake-only stamp in backend `.build-commit` + admin/frontend `/version.json`) = ga-deploy head, set before building, CI green first; no runtime commit env - editing env + restarting an old image restamps nothing |
 
 ## Rules that do not change per client
