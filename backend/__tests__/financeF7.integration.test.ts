@@ -369,7 +369,9 @@ describe('F7 / W3 M-2 — paidAmount is backed by payment records', () => {
 
     const list = await get(ownerToken, `/api/maintenance-expenses/${expenseId}/payments`)
     expect(list.status).toBe(200)
-    expect(list.body).toHaveLength(2)
+    // R32 (gap-hunt #4): one bounded page, total pinned.
+    expect(list.body.rows).toHaveLength(2)
+    expect(list.body.total).toBe(2)
   })
 
   it('refuses a typed-in paidAmount on update, and never lets an update wipe a backed paidAmount', async () => {
@@ -486,8 +488,9 @@ describe('F7 / W3 M-7 — expense changes leave an append-only audit trail', () 
 
     const audit = await get(ownerToken, `/api/maintenance-expenses/${expenseId}/audit`)
     expect(audit.status).toBe(200)
-    expect(audit.body).toHaveLength(2)
-    const updatedRow = (audit.body as Array<{ action: string, reason?: string, changes?: Array<{ field: string, before?: unknown, after?: unknown }> }>)
+    expect(audit.body.rows).toHaveLength(2)
+    expect(audit.body.total).toBe(2)
+    const updatedRow = (audit.body.rows as Array<{ action: string, reason?: string, changes?: Array<{ field: string, before?: unknown, after?: unknown }> }>)
       .find((r) => r.action === types.MaintenanceExpenseAuditAction.Updated)
     expect(updatedRow?.reason).toBe('correct vendor name')
     expect(updatedRow?.changes).toContainEqual({ field: 'vendor', before: 'F7 M7 Vendor', after: 'F7 M7 Vendor Fixed' })
@@ -506,8 +509,9 @@ describe('F7 / W3 M-7 — expense changes leave an append-only audit trail', () 
 
     const audit = await get(ownerToken, `/api/maintenance-expenses/${expenseId}/audit`)
     expect(audit.status).toBe(200)
-    expect(audit.body).toHaveLength(3)
-    const deletedRow = (audit.body as Array<{ action: string, reason?: string }>)
+    expect(audit.body.rows).toHaveLength(3)
+    expect(audit.body.total).toBe(3)
+    const deletedRow = (audit.body.rows as Array<{ action: string, reason?: string }>)
       .find((r) => r.action === types.MaintenanceExpenseAuditAction.Deleted)
     expect(deletedRow?.reason).toBe('duplicate entry')
   })

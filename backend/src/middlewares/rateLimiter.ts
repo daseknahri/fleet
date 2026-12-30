@@ -153,7 +153,8 @@ export const licenseRateLimiter = createRateLimiter('license', 5, 60000)
 // own aggregation) on a 1-CPU backend: an anonymous loop was a cheap
 // CPU-exhaustion / catalogue-scrape lever. One shared 'search' bucket
 // covers frontend-cars, frontend-suppliers, fleet-summary, the public
-// location/country reads and settings. Generous on purpose - burst 60
+// location/country reads, settings and (R32 gap-hunt #7) the public
+// commercial pricing read - the last public GET without a bucket. Generous on purpose - burst 60
 // absorbs a homepage fan-out plus filter fiddling and shared-NAT
 // shoppers, then 1 token per 2 s (30/min sustained per IP) bounds a
 // scrape loop. Fail-OPEN like ipinfo (no failClosed): a Redis outage
@@ -161,5 +162,17 @@ export const licenseRateLimiter = createRateLimiter('license', 5, 60000)
 // never drain the auth/checkout buckets of the same IP (and vice
 // versa) - the established bucket-separation rule.
 export const searchRateLimiter = createRateLimiter('search', 60, 2000)
+
+// R32 (gap-hunt #7) - signout was the last auth-surface write with
+// no bucket: an anonymous loop could pin a slice of the 1-CPU
+// backend on JWT verification + cookie clearing while every
+// sibling door correctly 429'd. Its OWN scope at the auth budget
+// (burst 10, then 1 token per 2 s per IP), deliberately not the
+// auth bucket itself: signout abuse must never drain the sign-in
+// bucket of a shared-NAT IP and lock real operators out. Fail-OPEN
+// (no failClosed), unlike sign-in: a Redis outage must never trap
+// a session by refusing to clear its cookie / revoke it - the
+// revocation still runs, only the metering is lost.
+export const signoutRateLimiter = createRateLimiter('signout', 10, 2000)
 
 export default rateLimiter

@@ -2,6 +2,7 @@ import express from 'express'
 import routeNames from '../config/commercialRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import * as controller from '../controllers/commercialController'
+import { searchRateLimiter } from '../middlewares/rateLimiter'
 
 const routes = express.Router()
 
@@ -9,7 +10,9 @@ const routes = express.Router()
 // status/preflight/SMTP status are agency+admin reads; every write
 // (licence, invoice, cash record, dunning, test mail) is platform
 // admin only. The agency never edits its own licence state.
-routes.get(routeNames.pricing, controller.getPricing)
+// R32 (gap-hunt #7): pricing joins the generous fail-open search
+// bucket - it was the only public GET in the app without a limiter.
+routes.get(routeNames.pricing, searchRateLimiter, controller.getPricing)
 routes.get(routeNames.status, authJwt.verifyToken, controller.requireCommercialReader, controller.getStatus)
 routes.post(routeNames.subscription, authJwt.verifyToken, authJwt.authAdmin, controller.upsertSubscription)
 routes.post(routeNames.transition, authJwt.verifyToken, authJwt.authAdmin, controller.transitionSubscription)

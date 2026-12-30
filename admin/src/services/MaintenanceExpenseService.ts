@@ -68,10 +68,31 @@ export const recordPayment = (id: string, data: bookcarsTypes.CreateMaintenanceE
     .post(`/api/maintenance-expenses/${encodeURIComponent(id)}/payments`, data, { withCredentials: true })
     .then((res) => res.data)
 
-export const listPayments = (id: string): Promise<bookcarsTypes.MaintenanceExpensePayment[]> =>
+// R32 (gap-hunt #4): payments/audit are one bounded server page
+// {rows,total,page,size}; the dialogs need the whole per-expense
+// history (reversal can target any row), so listPayments/listAudit
+// walk the bounded pages sequentially - the listAll pattern above -
+// and return the same rows in the same order as before.
+export const listPaymentsPage = (
+  id: string,
+  page = 1,
+  size = 100,
+): Promise<bookcarsTypes.PagedResult<bookcarsTypes.MaintenanceExpensePayment>> =>
   axiosInstance
-    .get(`/api/maintenance-expenses/${encodeURIComponent(id)}/payments`, { withCredentials: true })
+    .get(`/api/maintenance-expenses/${encodeURIComponent(id)}/payments`, { params: { page, size }, withCredentials: true })
     .then((res) => res.data)
+
+export const listPayments = async (id: string): Promise<bookcarsTypes.MaintenanceExpensePayment[]> => {
+  const size = 100
+  const first = await listPaymentsPage(id, 1, size)
+  const rows = [...first.rows]
+  const pages = Math.ceil(first.total / size)
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await listPaymentsPage(id, page, size)
+    rows.push(...next.rows)
+  }
+  return rows
+}
 
 // GH-24 — repair path for expense payments posted unlinked: link one into
 // a chosen open session, and the unlinked list the repair works from.
@@ -91,10 +112,26 @@ export const linkExpenseCashSession = (expenseId: string, paymentId: string, cas
     .then((res) => res.data)
 
 // F7 / W3 M-7 — append-only audit trail (survives a hard delete).
-export const listAudit = (id: string): Promise<bookcarsTypes.MaintenanceExpenseAudit[]> =>
+export const listAuditPage = (
+  id: string,
+  page = 1,
+  size = 100,
+): Promise<bookcarsTypes.PagedResult<bookcarsTypes.MaintenanceExpenseAudit>> =>
   axiosInstance
-    .get(`/api/maintenance-expenses/${encodeURIComponent(id)}/audit`, { withCredentials: true })
+    .get(`/api/maintenance-expenses/${encodeURIComponent(id)}/audit`, { params: { page, size }, withCredentials: true })
     .then((res) => res.data)
+
+export const listAudit = async (id: string): Promise<bookcarsTypes.MaintenanceExpenseAudit[]> => {
+  const size = 100
+  const first = await listAuditPage(id, 1, size)
+  const rows = [...first.rows]
+  const pages = Math.ceil(first.total / size)
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await listAuditPage(id, page, size)
+    rows.push(...next.rows)
+  }
+  return rows
+}
 
 // 24 Dec 2026 (Track B) — reverse one expense payment: compensating
 // journal movement + audit on the server; the expense comes back with

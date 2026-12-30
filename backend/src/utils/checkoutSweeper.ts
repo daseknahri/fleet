@@ -14,7 +14,7 @@ import { createNonOverlappingTick } from './nonOverlappingTick'
 import * as mailHelper from './mailHelper'
 import { emailParagraphAttrs, escapeHtml } from './emailHtml'
 import { createInAppNotification, deliverNotification, incrementNotificationCounter, resolveReminderRecipients } from './reminderNotify'
-import { sweepExpiredTempLicenses } from './tempLicenseSweep'
+import { sweepExpiredTempUploads } from './tempLicenseSweep'
 import { getContractReceivable } from './contractReceivable'
 import { flagWhatsAppClaimsRefundOwed } from './ledger'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
@@ -92,6 +92,8 @@ export interface CheckoutSweepSummary {
   abandonedDraftsTrashed: number
   /** R13-SEC-04 — expired temp-license files deleted this pass. */
   tempLicensesSwept: number
+  /** R32 (gap-hunt #2) — expired temp uploads deleted across ALL temp stores this pass. */
+  tempUploadsSwept: number
 }
 
 /**
@@ -516,6 +518,7 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     providerErrors: 0,
     abandonedDraftsTrashed: 0,
     tempLicensesSwept: 0,
+    tempUploadsSwept: 0,
   }
   try {
     const bookings = await Booking.find({
@@ -773,16 +776,21 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
       heldAlreadyLogged.delete(key)
     }
   }
-  // R13-SEC-04 — sweep expired temp-license uploads on the same
-  // 15-minute tick. The sweep is best-effort and never fails the
-  // pass: it logs its own errors and returns 0 on failure.
+  // R13-SEC-04 + R32 (gap-hunt #2) — sweep expired temp uploads
+  // from EVERY temp store (licences by capability expiry, the
+  // other five CDN temp dirs + prefixed tmpdir leaks by 72 h age;
+  // referenced files are never deleted) on the same 15-minute
+  // tick. The sweep is best-effort and never fails the pass: it
+  // logs its own errors and returns zero counts on failure.
   try {
-    summary.tempLicensesSwept = await sweepExpiredTempLicenses()
+    const swept = await sweepExpiredTempUploads()
+    summary.tempLicensesSwept = swept.byKind.licenses
+    summary.tempUploadsSwept = swept.total
   } catch (err) {
-    logger.error('[checkoutSweeper] temp-license sweep failed', err)
+    logger.error('[checkoutSweeper] temp-upload sweep failed', err)
     summary.errors += 1
   }
-  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempLicensesSwept > 0 || summary.errors > 0) {
+  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempUploadsSwept > 0 || summary.errors > 0) {
     logger.info(`[checkoutSweeper] sweep finished: ${JSON.stringify(summary)}`)
   }
   return summary

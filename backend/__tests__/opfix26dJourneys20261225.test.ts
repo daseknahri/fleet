@@ -430,7 +430,7 @@ describe('OpFix26 D journey 7 - language persistence and sign-out', () => {
       expect(svc).not.toContain("removeItem('bc-be-language')")
       expect(svc).not.toContain("removeItem('bc-fe-language')")
     }
-    expect(read('src/routes/userRoutes.ts')).toContain('routes.route(routeNames.signout).post(userController.signout)')
+    expect(read('src/routes/userRoutes.ts')).toContain('routes.route(routeNames.signout).post(signoutRateLimiter, userController.signout)')
     const controller = read('src/controllers/userController.ts')
     expect(controller).toContain('RevokedSession.updateOne')
   })

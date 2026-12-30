@@ -1,16 +1,37 @@
 import axiosInstance from './axiosInstance'
 
 // Autopilot 2026-12-25 — client credit ledger API (Track A backend).
+// R32 (gap-hunt #4): entries arrive as one bounded page with the
+// whole-book balance + total pinned; the panel reads the balance,
+// a history view pages through entries/total.
+export interface ClientCreditEntry {
+  _id: string
+  kind: 'grant' | 'apply' | 'refund' | 'expire'
+  amount: number
+  currency?: string
+  reason?: string
+  createdAt?: string
+}
+
 export interface ClientCreditBalance {
   client: string
   currency: string
   balance: number
+  entries: ClientCreditEntry[]
+  total: number
+  page: number
+  size: number
 }
 
-export const getClientCredit = (clientId: string, supplierId?: string) => axiosInstance
+export const getClientCredit = (
+  clientId: string,
+  supplierId?: string,
+  page = 1,
+  size = 50,
+) => axiosInstance
   .get(`/api/client-credits/${clientId}`, {
     withCredentials: true,
-    ...(supplierId ? { params: { supplier: supplierId } } : {}),
+    params: { page, size, ...(supplierId ? { supplier: supplierId } : {}) },
   })
   .then((res) => res.data as ClientCreditBalance)
 

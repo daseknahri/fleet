@@ -1679,13 +1679,28 @@ export const listPayments = async (req: Request, res: Response) => {
       res.status(400).send('Invalid maintenance expense')
       return
     }
+    // R32 (gap-hunt #4): one bounded page {rows,total,page,size}
+    // (the R31 finance shape) - a much-repaired car's payment
+    // history grows for years and used to return whole.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
     const expense = await MaintenanceExpense.findOne({ _id: req.params.id, ...getScope(req) }).select('_id')
     if (!expense) {
       res.sendStatus(404)
       return
     }
-    const payments = await MaintenanceExpensePayment.find({ expense: expense._id }).sort({ date: -1, createdAt: -1 })
-    res.json(payments)
+    const [payments, total] = await Promise.all([
+      MaintenanceExpensePayment.find({ expense: expense._id })
+        .sort({ date: -1, createdAt: -1, _id: -1 })
+        .skip(paginationSkip(pagination))
+        .limit(pagination.size),
+      MaintenanceExpensePayment.countDocuments({ expense: expense._id }),
+    ])
+    res.json(pagedResponse(payments, total, pagination))
   } catch (err) {
     logger.error(`[maintenanceExpense.listPayments] ${tDefault('ERROR')}`, err)
     sendCaughtError(res, err, tForRequest(req, 'ERROR'))
@@ -1703,10 +1718,24 @@ export const listAudit = async (req: Request, res: Response) => {
       res.status(400).send('Invalid maintenance expense')
       return
     }
-    const rows = await MaintenanceExpenseAudit.find({ expense: req.params.id, ...getScope(req) })
-      .sort({ createdAt: -1 })
-      .populate('actor', 'fullName')
-    res.json(rows)
+    // R32 (gap-hunt #4): one bounded page, total pinned (see
+    // listPayments above).
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const filter = { expense: req.params.id, ...getScope(req) }
+    const [rows, total] = await Promise.all([
+      MaintenanceExpenseAudit.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(paginationSkip(pagination))
+        .limit(pagination.size)
+        .populate('actor', 'fullName'),
+      MaintenanceExpenseAudit.countDocuments(filter),
+    ])
+    res.json(pagedResponse(rows, total, pagination))
   } catch (err) {
     logger.error(`[maintenanceExpense.listAudit] ${tDefault('ERROR')}`, err)
     sendCaughtError(res, err, tForRequest(req, 'ERROR'))

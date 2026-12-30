@@ -1,6 +1,7 @@
 import express from 'express'
 import multer from 'multer'
 import os from 'node:os'
+import crypto from 'node:crypto'
 import routeNames from '../config/inspectionUploadRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
@@ -17,7 +18,16 @@ routes.route(routeNames.revoke).post(authJwt.verifyToken, agencyAuth.requireAgen
 routes.route(routeNames.summary).get(inspectGetRateLimiter, controller.getInspectionUploadSummary)
 routes.route(routeNames.upload).post(
   inspectPostRateLimiter,
-  multer({ storage: multer.diskStorage({ destination: os.tmpdir() }), limits: { fileSize: controller.MAX_VIDEO_BYTES } }).single('file'),
+  // R32 (gap-hunt #2): attributable ga-inspect- prefix (the
+  // ga-contract- pattern) so a crash-leaked temp file in tmpdir is
+  // swept by age like every other temp upload store.
+  multer({
+    storage: multer.diskStorage({
+      destination: os.tmpdir(),
+      filename: (_req, _file, cb) => cb(null, `ga-inspect-${crypto.randomUUID()}`),
+    }),
+    limits: { fileSize: controller.MAX_VIDEO_BYTES },
+  }).single('file'),
   controller.uploadInspectionMedia,
 )
 

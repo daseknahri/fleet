@@ -4,7 +4,7 @@ import routeNames from '../config/userRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as userController from '../controllers/userController'
-import rateLimiter, { licenseRateLimiter, mailRateLimiter } from '../middlewares/rateLimiter'
+import rateLimiter, { licenseRateLimiter, mailRateLimiter, signoutRateLimiter } from '../middlewares/rateLimiter'
 const routes = express.Router()
 
 routes.route(routeNames.signup).post(rateLimiter, userController.signup)
@@ -20,7 +20,10 @@ routes.route(routeNames.resend).post(rateLimiter, userController.resend)
 routes.route(routeNames.activate).post(rateLimiter, userController.activate)
 routes.route(routeNames.signin).post(rateLimiter, userController.signin)
 routes.route(routeNames.socialSignin).post(rateLimiter, userController.socialSignin)
-routes.route(routeNames.signout).post(userController.signout)
+// R32 (gap-hunt #7): signout joins its own bucket (see
+// rateLimiter.ts) - an auth-surface write, metered like its
+// siblings without draining the sign-in bucket.
+routes.route(routeNames.signout).post(signoutRateLimiter, userController.signout)
 routes.route(routeNames.getPushToken).get(authJwt.verifyToken, userController.getPushToken)
 routes.route(routeNames.createPushToken).post(authJwt.verifyToken, userController.createPushToken)
 routes.route(routeNames.deletePushToken).post(authJwt.verifyToken, userController.deletePushToken)

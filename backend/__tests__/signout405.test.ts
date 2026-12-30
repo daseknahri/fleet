@@ -20,7 +20,7 @@ describe('sign-out 405 regression (2026-12-23)', () => {
   })
 
   it('backend sign-out route is POST', () => {
-    expect(read('backend/src/routes/userRoutes.ts')).toContain('routes.route(routeNames.signout).post(userController.signout)')
+    expect(read('backend/src/routes/userRoutes.ts')).toContain('routes.route(routeNames.signout).post(signoutRateLimiter, userController.signout)')
     expect(read('backend/src/config/userRoutes.config.ts')).toContain("signout: '/api/sign-out'")
   })
 })

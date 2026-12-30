@@ -8,7 +8,8 @@ import ClientCredit from '../models/ClientCredit'
 import * as logger from '../utils/logger'
 import { tForRequest } from '../utils/apiError'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
-import { clientCreditBalance, creditSpendable } from '../utils/clientCredit'
+import { creditSpendable } from '../utils/clientCredit'
+import { DEFAULT_PAGE_SIZE, parsePagination, paginationSkip } from '../utils/pagination'
 import { getPurposeRemaining, postRentalPayment, LedgerError } from '../utils/ledger'
 import { assertJournalOutPossible, postJournalOut, JournalOutError } from '../utils/journalOut'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
@@ -24,6 +25,55 @@ const supplierFor = (req: Request): string | undefined => (req.user?.type === bo
   ? (typeof req.query.supplier === 'string' && req.query.supplier) || (typeof req.body?.supplier === 'string' && req.body.supplier) || undefined
   : agencySupplierId(req))
 
+/**
+ * R32 (gap-hunt #4) — the balance is summed in Mongo, never by
+ * loading the client's whole credit ledger: a loyal client's
+ * entries grow for years and every read/apply/refund (and the
+ * debit-first race re-check) used to load them all. The aggregate
+ * mirrors utils/clientCredit.clientCreditBalance exactly: grant
+ * adds, every other kind subtracts, amounts are clamped at 0 and
+ * rounded to cents per entry, currency matched case-insensitively
+ * with a missing currency counting as MAD, balance floored at 0.
+ * `raw` keeps the un-floored sum for the debit race guard, which
+ * must see a negative balance to roll its own debit back.
+ */
+const creditBalanceAggregate = async (
+  supplier: string,
+  client: string | mongoose.Types.ObjectId,
+  currency: string,
+): Promise<{ balance: number, raw: number }> => {
+  const rows = await ClientCredit.aggregate([
+    {
+      $match: {
+        supplier: new mongoose.Types.ObjectId(supplier),
+        client: new mongoose.Types.ObjectId(String(client)),
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        raw: {
+          $sum: {
+            $cond: [
+              { $eq: [{ $toUpper: { $cond: [{ $in: ['$currency', [null, '']] }, 'MAD', '$currency'] } }, currency] },
+              {
+                $cond: [
+                  { $eq: ['$kind', 'grant'] },
+                  { $max: [0, { $round: [{ $ifNull: ['$amount', 0] }, 2] }] },
+                  { $multiply: [-1, { $max: [0, { $round: [{ $ifNull: ['$amount', 0] }, 2] }] }] },
+                ],
+              },
+              0,
+            ],
+          },
+        },
+      },
+    },
+  ])
+  const raw = Math.round((Number(rows[0]?.raw) || 0) * 100) / 100
+  return { balance: Math.max(0, raw), raw }
+}
+
 export const getClientCredit = async (req: Request, res: Response) => {
   try {
     const supplier = supplierFor(req)
@@ -37,8 +87,27 @@ export const getClientCredit = async (req: Request, res: Response) => {
       res.status(400).send('Invalid currency')
       return
     }
-    const entries = await ClientCredit.find({ supplier, client }).sort({ createdAt: 1 }).lean()
-    res.json({ client, currency, balance: clientCreditBalance(entries as never, currency), entries })
+    // R32 (gap-hunt #4): one bounded page of entries (the R31
+    // finance shape); the balance and total stay whole-book.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const [entries, total, { balance }] = await Promise.all([
+      ClientCredit.find({ supplier, client })
+        .sort({ createdAt: 1, _id: 1 })
+        .skip(paginationSkip(pagination))
+        .limit(pagination.size)
+        .lean(),
+      ClientCredit.countDocuments({ supplier, client }),
+      creditBalanceAggregate(supplier, client, currency),
+    ])
+    res.json({
+      client, currency, balance, entries,
+      total, page: pagination.page, size: pagination.size,
+    })
   } catch (err) {
     logger.error('[clientCredit.get]', err)
     sendCaughtError(res, err, tForRequest(req, 'ERROR'))
@@ -133,10 +202,9 @@ const debitCredit = async (args: {
     }
     throw err
   }
-  const entries = await ClientCredit.find({ supplier: args.supplier, client: args.client }).lean()
-  const raw = (entries as Array<{ kind: string, amount: number, currency?: string }>)
-    .filter((e) => (e.currency || 'MAD').toUpperCase() === args.currency)
-    .reduce((sum, e) => sum + (e.kind === 'grant' ? Number(e.amount || 0) : -Number(e.amount || 0)), 0)
+  // R32 (gap-hunt #4): the race re-check needs the sum, not the
+  // rows — aggregate it instead of loading the whole ledger.
+  const { raw } = await creditBalanceAggregate(args.supplier, args.client, args.currency)
   if (r2(raw) < 0) {
     await ClientCredit.deleteOne({ _id: entry._id })
     return 'insufficient'
@@ -190,18 +258,17 @@ export const applyClientCredit = async (req: Request, res: Response) => {
         res.status(409).send('CLIENT_CREDIT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different client-credit operation.')
         return
       }
-      const currentEntries = await ClientCredit.find({ supplier, client: booking.driver }).lean()
+      const { balance: currentBalance } = await creditBalanceAggregate(supplier, booking.driver, currency)
       res.json({
         applied: priorDebit.amount,
         currency,
-        balance: clientCreditBalance(currentEntries as never, currency),
+        balance: currentBalance,
         duplicate: true,
         message: 'Already recorded — nothing recorded twice.',
       })
       return
     }
-    const entries = await ClientCredit.find({ supplier, client: booking.driver }).lean()
-    const balance = clientCreditBalance(entries as never, currency)
+    const { balance } = await creditBalanceAggregate(supplier, booking.driver, currency)
     // Cap by the rent still owed: applying more than the remaining rent
     // used to hit the ledger OVERPAYMENT throw and surface as a 500.
     const { remaining } = await getPurposeRemaining(bookingId, bookcarsTypes.RentalPaymentPurpose.Rent)
@@ -305,11 +372,11 @@ export const refundClientCredit = async (req: Request, res: Response) => {
         res.status(409).send('CLIENT_CREDIT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different client-credit operation.')
         return
       }
-      const currentEntries = await ClientCredit.find({ supplier, client }).lean()
+      const { balance: currentBalance } = await creditBalanceAggregate(supplier, client, currency)
       res.json({
         refunded: priorDebit.amount,
         currency,
-        balance: clientCreditBalance(currentEntries as never, currency),
+        balance: currentBalance,
         duplicate: true,
         message: 'Already recorded — nothing recorded twice.',
       })
@@ -321,8 +388,7 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       if (err instanceof JournalOutError) { res.status(409).send(err.message); return }
       throw err
     }
-    const entries = await ClientCredit.find({ supplier, client }).lean()
-    const balance = clientCreditBalance(entries as never, currency)
+    const { balance } = await creditBalanceAggregate(supplier, client, currency)
     const amount = creditSpendable(balance, requested)
     if (amount <= 0) {
       res.status(409).send('CLIENT_CREDIT_EMPTY: This client has no credit balance to refund.')
