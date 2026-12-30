@@ -704,6 +704,11 @@ export interface AgencyMembership {
   suspendedAt?: Date
   createdAt?: Date
   updatedAt?: Date
+  // R35 (gap-hunt #11): last sign-in of the member and the
+  // dormant flag (>90 days without sign-in), computed server-side
+  // for the Team list. Absent on older payloads.
+  lastLoginAt?: Date | string | null
+  dormant?: boolean
 }
 
 export interface CreateAgencyMembershipPayload {
@@ -2109,6 +2114,10 @@ export enum SocialSignInType {
 }
 
 export interface SignInPayload {
+  // R35 (gap-hunt #1): optional TOTP/recovery code riding the
+  // password sign-in for an enrolled account. Without it, an
+  // enrolled sign-in answers { twoFactorRequired, challengeToken }.
+  twoFactorCode?: string
   email?: string
   password?: string
   stayConnected?: boolean
@@ -2240,6 +2249,10 @@ export interface User {
   deletedByName?: string
   deleteReason?: string
   trashHistory?: TrashHistoryRow[]
+  /** R35 (gap-hunt #11): last successful sign-in, when exposed. */
+  lastLoginAt?: Date | string | null
+  /** R35 (gap-hunt #11): no sign-in for >90 days (Team list flag). */
+  dormant?: boolean
 }
 
 export interface Option {

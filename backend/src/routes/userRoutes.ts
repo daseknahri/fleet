@@ -5,6 +5,7 @@ import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as userController from '../controllers/userController'
 import * as sessionController from '../controllers/sessionController'
+import * as twoFactorController from '../controllers/twoFactorController'
 import rateLimiter, { licenseRateLimiter, mailRateLimiter, signoutRateLimiter } from '../middlewares/rateLimiter'
 const routes = express.Router()
 
@@ -31,6 +32,15 @@ routes.route(routeNames.signout).post(signoutRateLimiter, userController.signout
 routes.route(routeNames.listSessions).get(authJwt.verifyToken, sessionController.listSessions)
 routes.route(routeNames.revokeSession).post(authJwt.verifyToken, sessionController.revokeSession)
 routes.route(routeNames.revokeOtherSessions).post(authJwt.verifyToken, sessionController.revokeOtherSessions)
+// R35 (gap-hunt #1): optional TOTP two-factor, self-service only
+// (enforced in the controller). Setup/enable/disable/challenge sit
+// in the auth rate-limit bucket like sign-in; per-account code
+// throttling (5 wrong -> 15 min) is enforced in the controller.
+routes.route(routeNames.twoFactorStatus).get(authJwt.verifyToken, twoFactorController.status)
+routes.route(routeNames.twoFactorSetup).post(authJwt.verifyToken, rateLimiter, twoFactorController.setup)
+routes.route(routeNames.twoFactorEnable).post(authJwt.verifyToken, rateLimiter, twoFactorController.enable)
+routes.route(routeNames.twoFactorDisable).post(authJwt.verifyToken, rateLimiter, twoFactorController.disable)
+routes.route(routeNames.twoFactorChallenge).post(rateLimiter, twoFactorController.challenge)
 routes.route(routeNames.getPushToken).get(authJwt.verifyToken, userController.getPushToken)
 routes.route(routeNames.createPushToken).post(authJwt.verifyToken, userController.createPushToken)
 routes.route(routeNames.deletePushToken).post(authJwt.verifyToken, userController.deletePushToken)

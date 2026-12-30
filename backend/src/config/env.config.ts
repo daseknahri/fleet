@@ -310,6 +310,17 @@ export const X_ACCESS_TOKEN = 'x-access-token'
 export const JWT_SECRET = __env__('BC_JWT_SECRET', true)
 
 /**
+ * R35 (gap-hunt #1) - optional dedicated key material for encrypting
+ * TOTP secrets at rest. Empty (the default) derives the key from the
+ * JWT secret via HKDF, so existing copies enrol with no new env.
+ * Setting/rotating it invalidates enrolled TOTP secrets (recovery
+ * codes still work, then re-enrol).
+ *
+ * @type {string}
+ */
+export const TWO_FACTOR_ENCRYPTION_KEY = __env__('BC_TWO_FACTOR_ENCRYPTION_KEY', false, '')
+
+/**
  * JWT expiration in seconds. Default is 86400 seconds (1 day).
  *
  * @type {number}
@@ -1226,6 +1237,24 @@ export interface User extends Document {
   // only (never in a create/update allowlist). Absent on accounts
   // that have not signed in since the stamp shipped.
   lastLoginAt?: Date
+  // R35 (gap-hunt #1) - optional TOTP two-factor (Admin/Supplier/
+  // Staff, opt-in only). Secrets are AES-256-GCM envelopes, never
+  // plaintext; recovery codes are SHA-256 hashes. All select:false
+  // in the model and stripped on serialise.
+  twoFactorEnabled?: boolean
+  twoFactorSecretEncrypted?: string
+  twoFactorPendingSecretEncrypted?: string
+  twoFactorPendingExpiresAt?: Date
+  twoFactorRecoveryCodeHashes?: string[]
+  twoFactorEnabledAt?: Date
+  twoFactorFailedAttempts?: number
+  twoFactorLockedUntil?: Date
+  twoFactorLastUsedCounter?: number
+  // R35 (gap-hunt #11) - coarse device labels this account has
+  // signed in from (browser + OS family, no fingerprint), so a
+  // sign-in from a new label can notify the holder exactly once
+  // per label even after the session registry row expires.
+  knownDeviceLabels?: { label: string, firstSeenAt?: Date, lastSeenAt?: Date }[]
   // R13-INF-02 — forced password change on first login. Set for the
   // seeded admin (setup.ts); signin refuses the account while it is
   // set and changePassword clears it. Legacy rows read as false.

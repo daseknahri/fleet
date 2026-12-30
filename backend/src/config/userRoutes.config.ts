@@ -40,6 +40,14 @@ const routes = {
   listSessions: '/api/sessions/:userId',
   revokeSession: '/api/sessions/:userId/revoke',
   revokeOtherSessions: '/api/sessions/:userId/revoke-others',
+  // R35 (gap-hunt #1): optional TOTP two-factor. Status/setup/
+  // enable/disable are authenticated self-service; challenge
+  // completes a password-proved sign-in (challenge token + code).
+  twoFactorStatus: '/api/two-factor/status',
+  twoFactorSetup: '/api/two-factor/setup',
+  twoFactorEnable: '/api/two-factor/enable',
+  twoFactorDisable: '/api/two-factor/disable',
+  twoFactorChallenge: '/api/two-factor/challenge',
   verifyRecaptcha: '/api/verify-recaptcha/:token/:ip',
   sendEmail: '/api/send-email',
   hasPassword: '/api/has-password/:id',

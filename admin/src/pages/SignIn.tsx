@@ -13,6 +13,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/sign-in'
+import { strings as twoFactorStrings } from '@/lang/two-factor'
 import * as UserService from '@/services/UserService'
 import Header from '@/components/Header'
 import Error from '@/components/Error'
@@ -28,6 +29,11 @@ const SignIn = () => {
 
   const { setUser, setUserLoaded } = useUserContext() as UserContextType
   const [visible, setVisible] = useState(false)
+  // R35 (gap-hunt #1): second step for an enrolled account.
+  const [challengeToken, setChallengeToken] = useState<string | null>(null)
+  const [challengeCode, setChallengeCode] = useState('')
+  const [challengeBusy, setChallengeBusy] = useState(false)
+  const [stayConnectedValue, setStayConnectedValue] = useState(false)
 
   const {
     register,
@@ -48,6 +54,58 @@ const SignIn = () => {
     setError('root', { message: strings.ERROR_IN_SIGN_IN })
   }
 
+
+  const finishSignIn = async (signedUser: bookcarsTypes.User) => {
+    if (signedUser.blacklisted) {
+      await UserService.signout(false)
+      setError('root', { message: strings.IS_BLACKLISTED })
+      return
+    }
+    const user = await UserService.getUser(signedUser._id)
+    setUser(user)
+    setUserLoaded(true)
+    const params = new URLSearchParams(window.location.search)
+    if (params.has('u')) {
+      navigate(`/user${window.location.search}`)
+    } else if (params.has('c')) {
+      navigate(`/supplier${window.location.search}`)
+    } else if (params.has('cr')) {
+      navigate(`/car${window.location.search}`)
+    } else if (params.has('b')) {
+      navigate(`/update-booking${window.location.search}`)
+    } else {
+      navigate('/')
+    }
+  }
+
+  const onChallengeSubmit = async () => {
+    if (!challengeToken || challengeBusy) {
+      return
+    }
+    setChallengeBusy(true)
+    try {
+      const res = await UserService.twoFactorChallenge(
+        challengeToken,
+        challengeCode.trim(),
+        stayConnectedValue,
+      )
+      if (res.status === 200 && res.data?._id) {
+        await finishSignIn(res.data)
+      } else {
+        setError('root', { message: twoFactorStrings.CHALLENGE_ERROR })
+      }
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status
+      setError('root', {
+        message: status === 429
+          ? twoFactorStrings.CHALLENGE_LOCKED
+          : twoFactorStrings.CHALLENGE_ERROR,
+      })
+    } finally {
+      setChallengeBusy(false)
+    }
+  }
+
   const submittingRef = useRef(false)
   const onSubmit = async ({ email, password, stayConnected }: FormFields) => {
     if (submittingRef.current) return
@@ -61,29 +119,12 @@ const SignIn = () => {
 
       const res = await UserService.signin(data)
 
-      if (res.status === 200) {
-        if (res.data.blacklisted) {
-          await UserService.signout(false)
-          setError('root', { message: strings.IS_BLACKLISTED })
-        } else {
-          const user = await UserService.getUser(res.data._id)
-          setUser(user)
-          setUserLoaded(true)
-
-          const params = new URLSearchParams(window.location.search)
-
-          if (params.has('u')) {
-            navigate(`/user${window.location.search}`)
-          } else if (params.has('c')) {
-            navigate(`/supplier${window.location.search}`)
-          } else if (params.has('cr')) {
-            navigate(`/car${window.location.search}`)
-          } else if (params.has('b')) {
-            navigate(`/update-booking${window.location.search}`)
-          } else {
-            navigate('/')
-          }
-        }
+      if (res.status === 200 && UserService.isTwoFactorChallenge(res.data)) {
+        setStayConnectedValue(!!stayConnected)
+        setChallengeToken(res.data.challengeToken)
+        clearErrors('root')
+      } else if (res.status === 200) {
+        await finishSignIn(res.data as bookcarsTypes.User)
       } else {
         signinError()
       }
@@ -190,11 +231,46 @@ const SignIn = () => {
                 <Button variant="text" onClick={() => navigate('/forgot-password')} className="btn-lnk">{strings.RESET_PASSWORD}</Button>
               </div>
 
-              <div className="signin-buttons">
-                <Button type="submit" variant="contained" size="small" className="btn-primary" disabled={isSubmitting}>
-                  {strings.SIGN_IN}
-                </Button>
-              </div>
+              {challengeToken ? (
+                <div>
+                  <h2>{twoFactorStrings.CHALLENGE_TITLE}</h2>
+                  <p>{twoFactorStrings.CHALLENGE_HINT}</p>
+                  <FormControl fullWidth margin="dense">
+                    <InputLabel htmlFor="two-factor-code">{twoFactorStrings.CODE}</InputLabel>
+                    <Input
+                      id="two-factor-code"
+                      value={challengeCode}
+                      autoComplete="one-time-code"
+                      autoFocus
+                      onChange={(e) => setChallengeCode(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void onChallengeSubmit()
+                        }
+                      }}
+                    />
+                  </FormControl>
+                  <div className="signin-buttons">
+                    <Button
+                      type="button"
+                      variant="contained"
+                      size="small"
+                      className="btn-primary"
+                      disabled={challengeBusy || challengeCode.trim().length < 6}
+                      onClick={() => void onChallengeSubmit()}
+                    >
+                      {twoFactorStrings.CHALLENGE_SUBMIT}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="signin-buttons">
+                  <Button type="submit" variant="contained" size="small" className="btn-primary" disabled={isSubmitting}>
+                    {strings.SIGN_IN}
+                  </Button>
+                </div>
+              )}
               <div className="form-error">
                 {errors.root && <Error message={errors.root.message!} />}
               </div>

@@ -13,6 +13,13 @@ const jwtAlg = 'HS256'
 
 export type SessionData = {
   id: string
+  // R35 (gap-hunt #1): a two-factor challenge token carries
+  // purpose='two-factor' and is NOT a session - verifyToken refuses
+  // any token with a purpose, so a stolen challenge token (5 min,
+  // issued only after the password matched) opens nothing by itself.
+  purpose?: string
+  stayConnected?: boolean
+  appType?: string
   // H-007: per-session id — sign-out revokes exactly this session (sid denylist).
   sid?: string
   // H-007: the user's tokenVersion at issuance — a password change bumps the
@@ -37,12 +44,14 @@ export const STAY_CONNECTED_JWT_EXPIRE_SECONDS = 30 * 24 * 60 * 60
  * @param {?boolean} [stayConnected]
  * @returns {Promise<string>}
  */
-export const encryptJWT = async (payload: SessionData, stayConnected?: boolean) => {
+export const encryptJWT = async (payload: SessionData, stayConnected?: boolean, expiresInSeconds?: number) => {
   const jwt = await new jose.SignJWT(payload)
     .setProtectedHeader({ alg: jwtAlg })
     .setIssuedAt()
 
-  if (stayConnected) {
+  if (expiresInSeconds) {
+    jwt.setExpirationTime(`${expiresInSeconds} seconds`)
+  } else if (stayConnected) {
     jwt.setExpirationTime(`${STAY_CONNECTED_JWT_EXPIRE_SECONDS} seconds`)
   } else {
     jwt.setExpirationTime(`${env.JWT_EXPIRE_AT} seconds`)

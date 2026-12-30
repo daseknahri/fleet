@@ -90,6 +90,62 @@ const userSchema = new Schema<env.User>(
     lastLoginAt: {
       type: Date,
     },
+    // R35 (gap-hunt #1) - optional TOTP two-factor for Admin /
+    // Supplier (Owner) / Staff. Opt-in only: legacy and non-enrolled
+    // rows read enabled=false and sign in exactly as before. The
+    // secret is an AES-256-GCM envelope (utils/twoFactor), recovery
+    // codes are SHA-256 hashes shown once at enrolment. Every
+    // secret-bearing field is select:false and stripped on
+    // serialise below, so no populate/res.json can leak it.
+    twoFactorEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    twoFactorSecretEncrypted: {
+      type: String,
+      select: false,
+    },
+    twoFactorPendingSecretEncrypted: {
+      type: String,
+      select: false,
+    },
+    twoFactorPendingExpiresAt: {
+      type: Date,
+    },
+    twoFactorRecoveryCodeHashes: {
+      type: [String],
+      default: [],
+      select: false,
+    },
+    twoFactorEnabledAt: {
+      type: Date,
+    },
+    // Per-account TOTP throttling, same shape as the password
+    // throttle below: 5 wrong codes lock the second factor 15 min
+    // (the password path and recovery codes stay distinguishable
+    // only to a caller who already proved the password).
+    twoFactorFailedAttempts: {
+      type: Number,
+      default: 0,
+    },
+    twoFactorLockedUntil: {
+      type: Date,
+    },
+    // Last TOTP counter accepted, so the same 30s code cannot be
+    // replayed inside its validity window.
+    twoFactorLastUsedCounter: {
+      type: Number,
+    },
+    // R35 (gap-hunt #11) - coarse device labels (browser + OS
+    // family) already seen for this account. A sign-in from a new
+    // label notifies the holder once; the first-ever sign-in seeds
+    // the list silently. No fingerprinting.
+    knownDeviceLabels: [{
+      label: { type: String, required: true, maxlength: 80 },
+      firstSeenAt: { type: Date },
+      lastSeenAt: { type: Date },
+      _id: false,
+    }],
     // R13-INF-02 — forced password change on first login. Set for the
     // seeded admin (setup.ts); signin refuses the account while it is
     // set and changePassword, activate, or changePasswordForced clears
@@ -496,13 +552,27 @@ const userSchema = new Schema<env.User>(
 // populateBookingForDetail).
 userSchema.set('toJSON', {
   transform: (_doc, ret) => {
-    delete (ret as unknown as Record<string, unknown>).password
+    const record = ret as unknown as Record<string, unknown>
+    delete record.password
+    // R35: two-factor secrets/hashes and the known-device list
+    // never serialise, whatever the query selected.
+    delete record.twoFactorSecretEncrypted
+    delete record.twoFactorPendingSecretEncrypted
+    delete record.twoFactorRecoveryCodeHashes
+    delete record.knownDeviceLabels
     return ret
   },
 })
 userSchema.set('toObject', {
   transform: (_doc, ret) => {
-    delete (ret as unknown as Record<string, unknown>).password
+    const record = ret as unknown as Record<string, unknown>
+    delete record.password
+    // R35: two-factor secrets/hashes and the known-device list
+    // never serialise, whatever the query selected.
+    delete record.twoFactorSecretEncrypted
+    delete record.twoFactorPendingSecretEncrypted
+    delete record.twoFactorRecoveryCodeHashes
+    delete record.knownDeviceLabels
     return ret
   },
 })

@@ -52,7 +52,9 @@ const verifyToken = async (req: Request, res: Response, next: NextFunction) => {
     // 2. Decrypt and verify the token
     const sessionData = await authHelper.decryptJWT(token)
 
-    if (!sessionData || !helper.isValidObjectId(sessionData.id)) {
+    // R35 (gap-hunt #1): a two-factor challenge token is not a
+    // session, even though it is signed with the same key.
+    if (!sessionData || sessionData.purpose || !helper.isValidObjectId(sessionData.id)) {
       res.status(401).send({ message: 'Unauthorized!' })
       return
     }
@@ -148,7 +150,7 @@ const verifyTokenOptional = async (req: Request, res: Response, next: NextFuncti
 
   try {
     const sessionData = await authHelper.decryptJWT(token)
-    if (sessionData && helper.isValidObjectId(sessionData.id)) {
+    if (sessionData && !sessionData.purpose && helper.isValidObjectId(sessionData.id)) {
       const user = await User.findById(sessionData.id)
       if (
         user

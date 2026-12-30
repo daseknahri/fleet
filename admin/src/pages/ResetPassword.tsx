@@ -45,8 +45,12 @@ const ResetPassword = () => {
       if (status === 200) {
         const signInResult = await UserService.signin({ email, password })
 
-        if (signInResult.status === 200) {
-          const user = await UserService.getUser(signInResult.data._id)
+        if (signInResult.status === 200 && UserService.isTwoFactorChallenge(signInResult.data)) {
+          // R35: enrolled account - finish the second factor on
+          // the sign-in page instead of auto-signing-in here.
+          navigate('/sign-in')
+        } else if (signInResult.status === 200) {
+          const user = await UserService.getUser((signInResult.data as bookcarsTypes.User)._id)
           setIsAuthenticated(true)
           setUser(user)
           setUserLoaded(true)

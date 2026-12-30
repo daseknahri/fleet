@@ -2,9 +2,15 @@ import type { Request } from 'express'
 import * as env from '../config/env.config'
 import * as authHelper from './authHelper'
 import * as logger from './logger'
+import { tFor } from '../lang/i18n'
 import User from '../models/User'
 import UserSession from '../models/UserSession'
 import RevokedSession from '../models/RevokedSession'
+import Notification from '../models/Notification'
+import NotificationCounter from '../models/NotificationCounter'
+import * as mailHelper from './mailHelper'
+import { emailParagraphAttrs, escapeHtml } from './emailHtml'
+import { twoFactorEligible } from './twoFactor'
 
 /**
  * R34 (gap-hunt #5) - session visibility + per-device revocation.
@@ -67,10 +73,73 @@ export const sessionExpireAt = (stayConnected?: boolean): Date => new Date(
 )
 
 /**
+ * R35 (gap-hunt #11) - new-device notice. The holder of a
+ * money-moving account (Admin/Supplier/Staff) is told once per
+ * coarse device label they have never signed in from before:
+ * in-app notification + counter (admin header badge) and an email
+ * when email notifications are on and SMTP is configured.
+ * Best-effort: a notice failure never fails the sign-in.
+ */
+const notifyNewDevice = async (
+  user: {
+    _id: unknown
+    email?: string
+    fullName?: string
+    language?: string
+    enableEmailNotifications?: boolean
+  },
+  deviceLabel: string,
+): Promise<void> => {
+  const locale = user.language || env.DEFAULT_LANGUAGE
+  const message = `${tFor(locale, 'NEW_DEVICE_SIGNIN_NOTIFICATION')} ${deviceLabel}. ${tFor(locale, 'NEW_DEVICE_SIGNIN_ADVICE')}`
+  try {
+    await new Notification({
+      user: user._id as never,
+      message,
+      subjectType: 'new-device-signin',
+      subjectId: deviceLabel,
+    }).save()
+    await NotificationCounter.findOneAndUpdate(
+      { user: user._id as never },
+      { $inc: { count: 1 } },
+      { upsert: true, new: true },
+    )
+  } catch (err) {
+    logger.error('[session] New-device in-app notice failed', err)
+  }
+  if (user.enableEmailNotifications !== false && user.email && env.SMTP_FROM) {
+    try {
+      await mailHelper.sendMail({
+        from: env.SMTP_FROM,
+        to: user.email,
+        subject: tFor(locale, 'NEW_DEVICE_SIGNIN_SUBJECT'),
+        html: `<p ${emailParagraphAttrs(locale)}>${tFor(locale, 'HELLO')}${escapeHtml(user.fullName || '')},<br><br>${escapeHtml(message)}<br><br>${escapeHtml(env.ADMIN_HOST)}<br><br>${tFor(locale, 'REGARDS')}<br></p>`,
+      })
+    } catch (err) {
+      logger.error('[session] New-device email notice failed', err)
+    }
+  }
+}
+
+export interface RecordLoginResult {
+  deviceLabel: string
+  /** True when this label was never seen for the account before. */
+  newDevice: boolean
+  /** True when a new-device notice was sent for this sign-in. */
+  notified: boolean
+}
+
+/**
  * Record a fresh sign-in: last-login stamp + registry row.
  * Best-effort by design (same shape as the sign-in throttle reset):
  * a registry write failure is logged and must not fail a legitimate
  * sign-in; the token itself is already valid either way.
+ *
+ * R35 (gap-hunt #11): also tracks the coarse device labels seen for
+ * the account (persisted on the user, seeded from the live session
+ * registry for pre-R35 accounts). A sign-in from a label never seen
+ * before notifies the holder once - except the first-ever sign-in,
+ * which seeds the list silently.
  */
 export const recordLoginSession = async (
   req: Request,
@@ -78,11 +147,30 @@ export const recordLoginSession = async (
   sid: string,
   tokenVersion: number,
   stayConnected?: boolean,
-): Promise<void> => {
+): Promise<RecordLoginResult> => {
   const now = new Date()
   const userAgent = String(req.headers['user-agent'] || '').slice(0, 256)
   const ip = String(req.ip || req.socket?.remoteAddress || '').slice(0, 64)
+  const deviceLabel = deviceLabelFromUserAgent(userAgent)
+  const result: RecordLoginResult = { deviceLabel, newDevice: false, notified: false }
   try {
+    // Decide known-vs-new BEFORE writing this session, from the
+    // persisted label list plus any live registry row with the
+    // same label (pre-R35 accounts have registry rows but no list).
+    const holder = await User.findById(userId)
+      .select('_id email fullName language enableEmailNotifications type lastLoginAt knownDeviceLabels')
+      .lean()
+    const knownLabels = new Set(
+      (holder?.knownDeviceLabels ?? []).map((entry) => entry.label),
+    )
+    let known = knownLabels.has(deviceLabel)
+    if (!known && holder) {
+      known = !!(await UserSession.exists({ user: userId, deviceLabel }))
+    }
+    const firstEverSignIn = !!holder && !holder.lastLoginAt && knownLabels.size === 0
+      && !(await UserSession.exists({ user: userId }))
+    result.newDevice = !!holder && !known && !firstEverSignIn
+
     await UserSession.updateOne(
       { sid },
       {
@@ -90,7 +178,7 @@ export const recordLoginSession = async (
           sid,
           user: userId,
           tokenVersion,
-          deviceLabel: deviceLabelFromUserAgent(userAgent),
+          deviceLabel,
           ...(userAgent ? { userAgent } : {}),
           ...(ip ? { ip } : {}),
           lastSeenAt: now,
@@ -99,11 +187,32 @@ export const recordLoginSession = async (
       },
       { upsert: true },
     )
-    await User.updateOne({ _id: userId }, { $set: { lastLoginAt: now } })
+
+    // Stamp last-login and remember the label (bounded: coarse
+    // labels are a small closed set, the cap only guards abuse).
+    const labels = (holder?.knownDeviceLabels ?? [])
+      .filter((entry) => entry.label !== deviceLabel)
+      .slice(-19)
+    labels.push({
+      label: deviceLabel,
+      firstSeenAt: (holder?.knownDeviceLabels ?? [])
+        .find((entry) => entry.label === deviceLabel)?.firstSeenAt ?? now,
+      lastSeenAt: now,
+    })
+    await User.updateOne(
+      { _id: userId },
+      { $set: { lastLoginAt: now, knownDeviceLabels: labels } },
+    )
     lastTouchBySid.set(sid, now.getTime())
+
+    if (result.newDevice && holder && twoFactorEligible(holder.type)) {
+      await notifyNewDevice(holder, deviceLabel)
+      result.notified = true
+    }
   } catch (err) {
     logger.error('[session] Failed to record login session', err)
   }
+  return result
 }
 
 /**
@@ -176,4 +285,20 @@ export const revokeSessionRows = async (
     lastTouchBySid.delete(row.sid)
   }
   return rows.length
+}
+
+/**
+ * R35 (gap-hunt #1) - revoke every live session of an account
+ * (two-factor enable/disable). Callers also bump tokenVersion, so
+ * even pre-registry tokens die; this drops the registry rows and
+ * denylists their sids so the session list is truthful at once.
+ */
+export const revokeAllSessions = async (userId: string): Promise<number> => {
+  const rows = await UserSession.find({ user: userId })
+    .select('sid expireAt')
+    .lean()
+  return revokeSessionRows(
+    rows.map((row) => ({ sid: row.sid, expireAt: row.expireAt })),
+    userId,
+  )
 }

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  MenuItem, Select, TextField, Typography,
+  Chip, MenuItem, Select, TextField, Typography,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import * as bookcarsTypes from ':bookcars-types'
@@ -322,7 +322,18 @@ const Team = () => {
                 const isOwner = membership.role === bookcarsTypes.AgencyRole.Owner
                 return (
                   <div className="agency-team__row" key={membership._id}>
-                    <span>{member?.fullName || '—'}</span>
+                    <span>
+                      {member?.fullName || '—'}
+                      {membership.dormant && (
+                        <Chip
+                          size="small"
+                          color="warning"
+                          sx={{ ml: 1 }}
+                          label={strings.DORMANT}
+                          title={strings.DORMANT_HINT}
+                        />
+                      )}
+                    </span>
                     <span>{member?.email || '—'}</span>
                     <span>
                       {isOwner ? strings.OWNER : (
