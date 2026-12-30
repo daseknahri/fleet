@@ -4,6 +4,7 @@ import routeNames from '../config/supplierRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as supplierController from '../controllers/supplierController'
+import { searchRateLimiter } from '../middlewares/rateLimiter'
 
 const routes = express.Router()
 
@@ -13,7 +14,7 @@ routes.route(routeNames.delete).delete(authJwt.verifyToken, authJwt.authAdmin, s
 routes.route(routeNames.getSupplier).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadAgencyProfile), supplierController.getSupplier)
 routes.route(routeNames.getSuppliers).get(authJwt.verifyToken, authJwt.authAdmin, supplierController.getSuppliers)
 routes.route(routeNames.getAllSuppliers).get(authJwt.verifyTokenOptional, supplierController.getAllSuppliers)
-routes.route(routeNames.getFrontendSuppliers).post(supplierController.getFrontendSuppliers)
+routes.route(routeNames.getFrontendSuppliers).post(searchRateLimiter, supplierController.getFrontendSuppliers)
 routes.route(routeNames.getAdminSuppliers).post(authJwt.verifyToken, authJwt.authAdmin, supplierController.getAdminSuppliers)
 routes.route(routeNames.createContract).post([authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManagePrivateDocuments, { allowPlatformAdminAll: true }), multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], supplierController.createContract)
 routes.route(routeNames.updateContract).post([authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManagePrivateDocuments), multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], supplierController.updateContract)

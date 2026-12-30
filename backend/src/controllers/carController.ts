@@ -3335,21 +3335,41 @@ export const getBookingCars = async (req: Request, res: Response) => {
  */
 export const getFrontendFleetSummary = async (req: Request, res: Response) => {
   try {
-    const cars = await Car.find({
-      available: true,
-      operationalStatus: { $in: [bookcarsTypes.CarOperationalStatus.InService, null] },
-      deletedAt: null,
-      // R13-CX-06 - same bookability exclusions as getFrontendCars:
-      // a fully-booked or coming-soon car is not bookable, so it must
-      // not count toward the homepage "N cars" trust-strip claim.
-      fullyBooked: { $in: [false, null] },
-      comingSoon: { $in: [false, null] },
-    }).select('mileage').lean()
+    // R30 (gap-hunt #1) - count in the DB, never load the fleet: this
+    // used to fetch every bookable car row to count/filter/min in JS
+    // (with a spread-Math.min stack risk at very large fleets). One
+    // $facet aggregate answers total / unlimited / smallest limited
+    // allowance; semantics are byte-identical (mileage -1 unlimited,
+    // limited = mileage > -1, minMileage null when no limited car,
+    // empty fleet = 0/0/null via the empty facet arrays).
+    const [summary] = await Car.aggregate([
+      {
+        $match: {
+          available: true,
+          operationalStatus: { $in: [bookcarsTypes.CarOperationalStatus.InService, null] },
+          deletedAt: null,
+          // R13-CX-06 - same bookability exclusions as getFrontendCars:
+          // a fully-booked or coming-soon car is not bookable, so it must
+          // not count toward the homepage "N cars" trust-strip claim.
+          fullyBooked: { $in: [false, null] },
+          comingSoon: { $in: [false, null] },
+        },
+      },
+      {
+        $facet: {
+          total: [{ $count: 'n' }],
+          unlimited: [{ $match: { mileage: -1 } }, { $count: 'n' }],
+          minLimited: [
+            { $match: { mileage: { $gt: -1 } } },
+            { $group: { _id: null, minMileage: { $min: '$mileage' } } },
+          ],
+        },
+      },
+    ])
 
-    const totalCars = cars.length
-    const unlimitedCars = cars.filter((car) => car.mileage === -1).length
-    const limited = cars.map((car) => car.mileage).filter((mileage) => mileage !== undefined && mileage !== null && mileage > -1)
-    const minMileage = limited.length > 0 ? Math.min(...limited) : null
+    const totalCars = summary?.total?.[0]?.n ?? 0
+    const unlimitedCars = summary?.unlimited?.[0]?.n ?? 0
+    const minMileage = summary?.minLimited?.[0]?.minMileage ?? null
 
     res.json({
       totalCars,

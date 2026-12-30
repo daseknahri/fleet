@@ -2,6 +2,7 @@ import express from 'express'
 import routeNames from '../config/settingRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import * as settingController from '../controllers/settingController'
+import { searchRateLimiter } from '../middlewares/rateLimiter'
 
 const routes = express.Router()
 
@@ -15,7 +16,7 @@ const routes = express.Router()
 // so the agency owner can update them (the document is a global
 // singleton with no supplier field; in this deployment there is
 // effectively one agency).
-routes.route(routeNames.getSettings).get(settingController.getSettings)
+routes.route(routeNames.getSettings).get(searchRateLimiter, settingController.getSettings)
 routes.route(routeNames.getConnections).get(authJwt.verifyToken, authJwt.authAdmin, settingController.getConnections)
 routes.route(routeNames.updateSettings).put(authJwt.verifyToken, authJwt.authSupplier, settingController.updateSettings)
 

@@ -5,6 +5,7 @@ import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as carController from '../controllers/carController'
 import subscriptionEnforcement from '../middlewares/subscriptionEnforcement'
+import { searchRateLimiter } from '../middlewares/rateLimiter'
 
 const routes = express.Router()
 
@@ -53,9 +54,9 @@ routes.route(routeNames.getCarReservedPeriods).get(authJwt.verifyTokenOptional, 
 routes.route(routeNames.getCar).get(authJwt.verifyTokenOptional, carController.getCar)
 routes.route(routeNames.getCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet, { allowPlatformAdminAll: true }), carController.getCars)
 routes.route(routeNames.getBookingCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet), carController.getBookingCars)
-routes.route(routeNames.getFrontendCars).post(carController.getFrontendCars)
+routes.route(routeNames.getFrontendCars).post(searchRateLimiter, carController.getFrontendCars)
 // UX-02 / UX-04 — public, no auth (aggregate counts only, like the
 // other frontend routes above).
-routes.route(routeNames.getFrontendFleetSummary).get(carController.getFrontendFleetSummary)
+routes.route(routeNames.getFrontendFleetSummary).get(searchRateLimiter, carController.getFrontendFleetSummary)
 
 export default routes

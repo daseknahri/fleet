@@ -3,6 +3,7 @@ import routeNames from '../config/countryRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as countryController from '../controllers/countryController'
+import { searchRateLimiter } from '../middlewares/rateLimiter'
 
 const routes = express.Router()
 
@@ -23,7 +24,7 @@ routes.route(routeNames.update).put(authJwt.verifyToken, pinAgencySelector, agen
 routes.route(routeNames.delete).delete(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageLocations), countryController.deleteCountry)
 routes.route(routeNames.getCountry).get(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadLocations), countryController.getCountry)
 routes.route(routeNames.getCountries).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadLocations, { allowPlatformAdminAll: true }), countryController.getCountries)
-routes.route(routeNames.getCountriesWithLocations).get(countryController.getCountriesWithLocations)
+routes.route(routeNames.getCountriesWithLocations).get(searchRateLimiter, countryController.getCountriesWithLocations)
 routes.route(routeNames.checkCountry).get(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadLocations), countryController.checkCountry)
 routes.route(routeNames.getCountryId).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadLocations, { allowPlatformAdminAll: true }), countryController.getCountryId)
 

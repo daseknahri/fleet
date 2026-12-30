@@ -146,4 +146,20 @@ export const ipinfoRateLimiter = createRateLimiter('ipinfo', 30, 30000)
 // sweep existed — see sweepExpiredTempLicenses in checkoutSweeper.
 export const licenseRateLimiter = createRateLimiter('license', 5, 60000)
 
+// R30 (gap-hunt #1) - the public catalogue/search doors were the only
+// anonymous surface with no limiter, and two of them are the most
+// expensive anonymous queries in the app (frontend-cars runs the full
+// availability aggregation at size up to 1000, frontend-suppliers its
+// own aggregation) on a 1-CPU backend: an anonymous loop was a cheap
+// CPU-exhaustion / catalogue-scrape lever. One shared 'search' bucket
+// covers frontend-cars, frontend-suppliers, fleet-summary, the public
+// location/country reads and settings. Generous on purpose - burst 60
+// absorbs a homepage fan-out plus filter fiddling and shared-NAT
+// shoppers, then 1 token per 2 s (30/min sustained per IP) bounds a
+// scrape loop. Fail-OPEN like ipinfo (no failClosed): a Redis outage
+// must never blank the storefront. Its own scope, so search abuse can
+// never drain the auth/checkout buckets of the same IP (and vice
+// versa) - the established bucket-separation rule.
+export const searchRateLimiter = createRateLimiter('search', 60, 2000)
+
 export default rateLimiter

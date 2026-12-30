@@ -9,7 +9,7 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { sendApiError } from '../utils/apiError'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { casablancaDayBounds, casablancaDayBoundsShifted } from '../utils/casablancaDate'
 import { effectivePaymentDueBy } from '../utils/paymentDue'
 import { getContractReceivables } from '../utils/contractReceivable'
@@ -28,7 +28,8 @@ import { attachActualTimes } from './bookingController'
  * 3,650-booking agency downloaded ~10 MB to render at most 10 rows
  * per queue. This endpoint answers the same queues server-side:
  * exact counts at any scale + the top rows only, in a slim
- * projection (car name/plate, driver name/email/phone, dates,
+ * projection (car name/plate, driver name - email/phone only for
+ * ReadClients callers, R30 - dates,
  * lifecycle/status, delivery legs, and the shared receivable
  * read-model figures the chips already consume).
  *
@@ -182,6 +183,16 @@ export const getDashboardQueue = async (req: Request, res: Response) => {
 
     const mechanic = req.agency?.role === bookcarsTypes.AgencyRole.Mechanic
 
+    // R30 (gap-hunt #4) - mirror the booking picker (R27): driver
+    // email/phone are client-identity data and need ReadClients
+    // (Mechanic holds ReadBookings only). A plain User is pinned to
+    // their own bookings above and keeps their own contact; every
+    // other dashboard role holds ReadClients and is byte-unchanged.
+    // The calendar's deliberate delivery-leg phone ruling is a
+    // planning surface and is not touched here.
+    const clientContactAllowed = sessionUser.type === bookcarsTypes.UserType.User
+      || hasAgencyPermission(req.agency, AgencyPermission.ReadClients)
+
     const [
       upcomingCount, upcomingRows,
       activeCount, activeRows,
@@ -260,6 +271,12 @@ export const getDashboardQueue = async (req: Request, res: Response) => {
       }
       delete out.depositSettlement
       delete out.depositDisposition
+      if (!clientContactAllowed && out.driver && typeof out.driver === 'object') {
+        const driver = { ...out.driver }
+        delete driver.email
+        delete driver.phone
+        out.driver = driver
+      }
       return mechanic
         ? maskMoneyForRole(out, bookcarsTypes.AgencyRole.Mechanic)
         : out
