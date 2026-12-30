@@ -373,7 +373,10 @@ describe('W2-14 gallery', () => {
 
     const stored = await Car.findById(carId).lean()
     expect(stored?.images).toContain(filename)
-    expect(await helper.pathExists(path.join(env.CDN_CARS, filename))).toBe(true)
+    // R33: gallery original private, derivative public.
+    expect(await helper.pathExists(path.join(env.CDN_CARS_PRIVATE, filename))).toBe(true)
+    expect(await helper.pathExists(path.join(env.CDN_CARS, filename.replace(/\.[^.]+$/, '_w640.webp')))).toBe(true)
+    expect(await helper.pathExists(path.join(env.CDN_CARS, filename))).toBe(false)
     // The cover is untouched by the gallery upload.
     expect(stored?.image).toBe(created.body.image)
   })
@@ -435,7 +438,8 @@ describe('W2-14 gallery', () => {
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(deleted.statusCode).toBe(200)
     expect((await Car.findById(carId).lean())?.images || []).not.toContain(filename)
-    expect(await helper.pathExists(path.join(env.CDN_CARS, filename))).toBe(false)
+    expect(await helper.pathExists(path.join(env.CDN_CARS_PRIVATE, filename))).toBe(false)
+    expect(await helper.pathExists(path.join(env.CDN_CARS, filename.replace(/\.[^.]+$/, '_w640.webp')))).toBe(false)
 
     const again = await appRequest(app)
       .post(`/api/delete-car-gallery-image/${carId}/${encodeURIComponent(filename)}`)

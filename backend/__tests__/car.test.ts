@@ -478,15 +478,20 @@ describe('POST /api/delete-car-image/:id', () => {
 
     // test success
     const car = await Car.findById(CAR1_ID)
-    const image = path.join(env.CDN_CARS, car?.image as string)
+    // R33: originals are private, bounded WebP derivatives public.
+    const image = path.join(env.CDN_CARS_PRIVATE, car?.image as string)
+    const derivative = path.join(env.CDN_CARS, (car?.image as string).replace(/\.[^.]+$/, '_w640.webp'))
     let imageExists = await helper.pathExists(image)
     expect(imageExists).toBeTruthy()
+    expect(await helper.pathExists(derivative)).toBeTruthy()
+    expect(await helper.pathExists(path.join(env.CDN_CARS, car?.image as string))).toBeFalsy()
     let res = await appRequest(app)
       .post(`/api/delete-car-image/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     imageExists = await helper.pathExists(image)
     expect(imageExists).toBeFalsy()
+    expect(await helper.pathExists(derivative)).toBeFalsy()
 
     // test success (no image)
     car!.image = ''
@@ -557,8 +562,11 @@ describe('POST /api/update-car-image/:id', () => {
       .attach('image', IMAGE2_PATH)
     expect(res.statusCode).toBe(200)
     const filename = res.body as string
-    const imageExists = await helper.pathExists(path.join(env.CDN_CARS, filename))
+    // R33: updated cover original lands private, derivative public.
+    const imageExists = await helper.pathExists(path.join(env.CDN_CARS_PRIVATE, filename))
     expect(imageExists).toBeTruthy()
+    expect(await helper.pathExists(path.join(env.CDN_CARS, filename.replace(/\.[^.]+$/, '_w640.webp')))).toBeTruthy()
+    expect(await helper.pathExists(path.join(env.CDN_CARS, filename))).toBeFalsy()
     const car = await Car.findById(CAR1_ID)
     expect(car).not.toBeNull()
     expect(car?.image).toBe(filename)

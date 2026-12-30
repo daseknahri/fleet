@@ -177,7 +177,9 @@ describe('development seed command', () => {
     expect(cars.map((car) => car.dailyPrice).sort((a, b) => a - b)).toEqual([35, 55, 65, 85, 95])
     expect(cars.every((car) => !!car.image)).toBe(true)
     for (const car of cars) {
-      expect(await helper.pathExists(path.join(env.CDN_CARS, car.image!))).toBe(true)
+      // R33: seed original private, derivative public.
+      expect(await helper.pathExists(path.join(env.CDN_CARS_PRIVATE, car.image!))).toBe(true)
+      expect(await helper.pathExists(path.join(env.CDN_CARS, car.image!.replace(/\.[^.]+$/, '_w640.webp')))).toBe(true)
     }
     expect(manifest?.supplierId?.toString()).toBe(supplier._id.toString())
     expect(manifest?.locationId?.toString()).toBe(location._id.toString())
@@ -199,7 +201,9 @@ describe('development seed command', () => {
     expect(cars.every((car) => car.supplier.toString() === activeSupplier._id.toString())).toBe(true)
     expect(cars.every((car) => !!car.image)).toBe(true)
     for (const car of cars) {
-      expect(await helper.pathExists(path.join(env.CDN_CARS, car.image!))).toBe(true)
+      // R33: seed original private, derivative public.
+      expect(await helper.pathExists(path.join(env.CDN_CARS_PRIVATE, car.image!))).toBe(true)
+      expect(await helper.pathExists(path.join(env.CDN_CARS, car.image!.replace(/\.[^.]+$/, '_w640.webp')))).toBe(true)
     }
     const location = await Location.findById(cars[0].locations[0])
     expect(location?.supplier?.toString()).toBe(activeSupplier._id.toString())
@@ -286,7 +290,8 @@ describe('development cleanup command', () => {
     const seededCarImages = seededCars.map((car) => car.image).filter(Boolean) as string[]
     expect(seededCarImages).toHaveLength(5)
     for (const img of seededCarImages) {
-      expect(await helper.pathExists(path.join(env.CDN_CARS, img))).toBe(true)
+      expect(await helper.pathExists(path.join(env.CDN_CARS_PRIVATE, img))).toBe(true)
+      expect(await helper.pathExists(path.join(env.CDN_CARS, img.replace(/\.[^.]+$/, '_w640.webp')))).toBe(true)
     }
     await disconnectTestDatabase()
 
@@ -301,7 +306,8 @@ describe('development cleanup command', () => {
     expect(await getManifestCollection().findOne({ _id: SEED_ID })).toBeNull()
 
     for (const img of seededCarImages) {
-      expect(await helper.pathExists(path.join(env.CDN_CARS, img))).toBe(false)
+      expect(await helper.pathExists(path.join(env.CDN_CARS_PRIVATE, img))).toBe(false)
+      expect(await helper.pathExists(path.join(env.CDN_CARS, img.replace(/\.[^.]+$/, '_w640.webp')))).toBe(false)
     }
     await disconnectTestDatabase()
   })

@@ -10,6 +10,7 @@ import * as databaseHelper from '../src/utils/databaseHelper'
 import * as authHelper from '../src/utils/authHelper'
 import * as helper from '../src/utils/helper'
 import * as logger from '../src/utils/logger'
+import { generateCarImageDerivatives } from '../src/utils/carImageDerivatives'
 import Car from '../src/models/Car'
 import Country from '../src/models/Country'
 import User from '../src/models/User'
@@ -70,13 +71,15 @@ const copyCarImage = async (carId: string | mongoose.Types.ObjectId, sourceFilen
     return null
   }
 
-  await helper.mkdir(env.CDN_CARS)
+  // R33: originals are private, bounded WebP derivatives public.
+  await helper.mkdir(env.CDN_CARS_PRIVATE)
 
   const ext = path.extname(sourceFilename) || '.jpg'
   const targetFilename = `${carId.toString()}${ext}`
-  const targetPath = path.join(env.CDN_CARS, targetFilename)
+  const targetPath = path.join(env.CDN_CARS_PRIVATE, targetFilename)
 
   await asyncFs.copyFile(sourcePath, targetPath)
+  await generateCarImageDerivatives(targetPath, env.CDN_CARS, targetFilename)
   return targetFilename
 }
 

@@ -1,11 +1,9 @@
 import 'dotenv/config'
-import asyncFs from 'node:fs/promises'
-import path from 'node:path'
 import mongoose from 'mongoose'
 import * as env from '../src/config/env.config'
 import * as databaseHelper from '../src/utils/databaseHelper'
-import * as helper from '../src/utils/helper'
 import * as logger from '../src/utils/logger'
+import { removeCarImageFiles } from '../src/utils/carImageDerivatives'
 import Booking from '../src/models/Booking'
 import Car from '../src/models/Car'
 import Country from '../src/models/Country'
@@ -96,10 +94,8 @@ async function main(): Promise<void> {
       const cars = await Car.find({ _id: { $in: carIds } })
       for (const car of cars) {
         if (car.image) {
-          const imagePath = path.join(env.CDN_CARS, car.image)
-          if (await helper.pathExists(imagePath)) {
-            await asyncFs.unlink(imagePath)
-          }
+          // R33: private original + legacy public + derivatives.
+          await removeCarImageFiles(env.CDN_CARS, env.CDN_CARS_PRIVATE, car.image)
         }
       }
       const carResult = await Car.deleteMany({ _id: { $in: carIds } })
