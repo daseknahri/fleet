@@ -38,7 +38,7 @@ import * as BookingService from '@/services/BookingService'
 import * as UserService from '@/services/UserService'
 import * as CarService from '@/services/CarService'
 import * as SupplierService from '@/services/SupplierService'
-import { formatDateTime } from '@/utils/format'
+import { AGENCY_TIME_ZONE, formatAmount, formatDateTime } from '@/utils/format'
 
 type TrashTab = 'bookings' | 'clients' | 'cars'
 
@@ -128,7 +128,8 @@ const Trash = () => {
       // Legacy in-progress rows restore as exact reversal too.
       || booking.lifecycle === bookcarsTypes.ContractLifecycle.Active
       || booking.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview) return false
-    const day = (value: Date | string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Casablanca' }).format(new Date(value))
+    // R35: configured agency zone (VITE_BC_TIMEZONE via format).
+    const day = (value: Date | string) => new Intl.DateTimeFormat('en-CA', { timeZone: AGENCY_TIME_ZONE }).format(new Date(value))
     return day(booking.from) < day(new Date())
   })
 
@@ -340,7 +341,7 @@ const Trash = () => {
     const lines: string[] = []
     if (tab === 'bookings') {
       if ((warning.paymentsCount || 0) > 0) {
-        lines.push(`${strings.WARNING_PAYMENTS}: ${warning.paymentsCount} — ${warning.paymentsCollected} MAD. ${strings.MONEY_NOTE}`)
+        lines.push(`${strings.WARNING_PAYMENTS}: ${warning.paymentsCount} — ${formatAmount(warning.paymentsCollected)}. ${strings.MONEY_NOTE}`)
       }
       if ((warning.invoicesCount || 0) > 0) {
         lines.push(`${strings.WARNING_INVOICES}: ${warning.invoicesCount} (${warning.invoicesIssuedCount} ${strings.WARNING_ISSUED})`)
@@ -353,7 +354,7 @@ const Trash = () => {
         lines.push(`${strings.WARNING_BOOKINGS}: ${warning.bookingsCount}`)
       }
       if ((warning.paymentsCount || 0) > 0) {
-        lines.push(`${strings.WARNING_PAYMENTS}: ${warning.paymentsCount} — ${warning.paymentsCollected} MAD`)
+        lines.push(`${strings.WARNING_PAYMENTS}: ${warning.paymentsCount} — ${formatAmount(warning.paymentsCollected)}`)
       }
     } else if ((warning.bookingsCount || 0) > 0) {
       lines.push(`${strings.WARNING_BOOKINGS}: ${warning.liveBookingsCount} ${strings.WARNING_LIVE}, ${warning.trashedBookingsCount} ${strings.WARNING_TRASHED}`)

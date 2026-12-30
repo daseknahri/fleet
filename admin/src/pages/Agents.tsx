@@ -25,7 +25,8 @@ import { isCommissionValueValid } from '@/utils/formValidation'
 
 type Agent = bookcarsTypes.Agent
 
-const formatAmount = (amount: number | undefined) => formatSharedAmount(amount, 'MAD')
+// R35: base currency from env (VITE_BC_CURRENCY), never literal MAD.
+const formatAmount = (amount: number | undefined) => formatSharedAmount(amount)
 const formatDate = (value?: Date | string) => formatAgencyDateTime(value)
 
 const typeLabel = (type: bookcarsTypes.AgentType) => (

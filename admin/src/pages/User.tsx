@@ -32,7 +32,7 @@ import ClientDocuments, { clientStatusLabel, clientTypeLabel } from '@/component
 import Error from './Error'
 import NoMatch from './NoMatch'
 import * as SupplierService from '@/services/SupplierService'
-import { formatAgencyDate, formatCalendarDate } from '@/utils/format'
+import { formatAgencyDate, formatAmount, formatCalendarDate } from '@/utils/format'
 
 import '@/assets/css/user.css'
 
@@ -380,7 +380,7 @@ const User = () => {
             <Typography>{`${trashStrings.WARNING_BOOKINGS}: ${trashWarning.bookingsCount}`}</Typography>
           )}
           {isClient && trashWarning && (trashWarning.paymentsCount || 0) > 0 && (
-            <Typography>{`${trashStrings.WARNING_PAYMENTS}: ${trashWarning.paymentsCount} — ${trashWarning.paymentsCollected} MAD`}</Typography>
+            <Typography>{`${trashStrings.WARNING_PAYMENTS}: ${trashWarning.paymentsCount} — ${formatAmount(trashWarning.paymentsCollected)}`}</Typography>
           )}
           {isClient && (
             <TextField

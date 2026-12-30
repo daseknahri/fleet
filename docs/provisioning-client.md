@@ -27,6 +27,27 @@ client's values filled in). The script refuses to overwrite an
 existing folder, rejects unknown/duplicate flags and line-break
 (env-injection) values, and never prints secrets.
 
+Mail authentication DNS (R35) is checklist step 1, with the SMTP
+decision in step 2: publish SPF (`v=spf1 include:<provider> -all`,
+one record only), DKIM (`<selector>._domainkey` TXT from the
+provider console) and DMARC (`_dmarc` TXT, start `p=none` with a
+read `rua=` mailbox, tighten after reports) for the sending
+domain, or reset/activation mail from a fresh client domain lands
+in spam. `deploy-verify --mail-domain <domain> --dkim-selector
+<selector>` asserts the three records (WARN while missing or
+monitor-only; `--require-mail-dns` fails the gate once mail is
+promised).
+
+Schema migrations (R35) run through the ledger runner, never by
+hand-editing a copy: `node backend/migrations/run.mjs` (dry-run
+default) then `--apply --confirm <db>` records each migration in
+the `SchemaMigration` collection (name/hash/appliedAt), in order,
+idempotently; a hash mismatch refuses. The two 2026-12-04 one-off
+scripts are baseline entries (recorded, not re-executed). Run
+dry-run + apply after first deploy and on every update batch that
+ships a migration, on every client copy
+(`backend/migrations/README.md`).
+
 Mail ships bootable as written: empty `BC_SMTP_*` +
 `BC_SMTP_MODE=catcher` + `MAIL_CATCHER_ACK=true` engages compose's
 internal mailpit fallback, so production boots with
@@ -47,7 +68,7 @@ fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
 | Secrets | `SERVICE_PASSWORD_MONGO` + `SERVICE_PASSWORD_REDIS` generated per client in the pack (Redis requires auth in prod compose, R28); JWT/cookie come from Coolify magic vars `SERVICE_BASE64_64_JWT` / `SERVICE_BASE64_64_COOKIE` wired in compose - never set `BC_JWT_SECRET`/`BC_COOKIE_SECRET` in Coolify env (compose ignores them, rotating them rotates nothing) |
 | Admin / contact inbox | `BC_ADMIN_EMAIL` (required, forwarded by compose), `BC_CONTACT_EMAIL` + `VITE_BC_CONTACT_EMAIL` (`--email`, defaulting to the admin inbox) |
 | Subscription / entity / legal | `BC_SUBSCRIPTION_*` (founding 149/0/ruled), `BC_PLATFORM_ENTITY_*`, `BC_PLATFORM_RIB`, `BC_LEGAL_REVIEWED` - all forwarded by compose, empty entity = non-fiscal invoices |
-| Locale defaults | `BC_BASE_CURRENCY`, `BC_DEFAULT_LANGUAGE`, `BC_TIMEZONE`, `BC_WHATSAPP_CLAIM_EXPIRY_DAYS` |
+| Locale defaults | `--currency` (default `MAD`) writes `BC_BASE_CURRENCY` + `VITE_BC_CURRENCY` (admin) + `VITE_BC_BASE_CURRENCY` (storefront) from one value; `--timezone` (default `Africa/Casablanca`) writes `BC_TIMEZONE` + `VITE_BC_TIMEZONE` (both SPAs) from one value (R35). Changing either after first deploy needs a rebuild (VITE_* are build-time); deploy-verify fails on a mismatched pair/trio. Plus `BC_DEFAULT_LANGUAGE`, `BC_WHATSAPP_CLAIM_EXPIRY_DAYS` |
 | Backup truth | `BC_BACKUP_STAMP_FILE` (drill-verified stamp on the backend_logs volume) + `BC_BACKUP_LAST_AT` / `BC_BACKUP_MAX_AGE_HOURS` |
 | Error reporting | `VITE_BC_SENTRY_DSN_FRONTEND` + `VITE_BC_SENTRY_DSN_ADMIN` (build args, R33) ship empty = dark (no handlers, no network); fill only with this client's own Sentry DSNs and rebuild |
 | Language routes | `/fr` `/en` `/ar` `/es` prefixed public routes + hreflang sitemap/shell (R33); `VITE_BC_DEFAULT_LANGUAGE=fr` is the x-default target; unprefixed links keep working |

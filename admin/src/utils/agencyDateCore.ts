@@ -7,7 +7,8 @@
  * wrapper's env/UserService imports cannot load under Jest).
  *
  * House rule: every operator date renders on the agency wall clock
- * (Africa/Casablanca), never the browser's timezone. An owner
+ * (configured VITE_BC_TIMEZONE, default Africa/Casablanca - R35),
+ * never the browser's timezone. An owner
  * travelling abroad, or a phone left on another zone, must still
  * read the day the agency means - a midnight pickup rendered in
  * America/New_York is the previous day, which is exactly how a
@@ -15,7 +16,54 @@
  * (UTC+1, dropping to UTC+0) is honoured by Intl, never hardcoded.
  */
 
-export const AGENCY_TIME_ZONE = 'Africa/Casablanca'
+export const DEFAULT_AGENCY_TIME_ZONE = 'Africa/Casablanca'
+
+/**
+ * R35 (gap-hunt #5c) - the agency timezone is configuration, not a
+ * constant: the backend reads BC_TIMEZONE and each SPA build carries
+ * the same value as VITE_BC_TIMEZONE (provision writes both from one
+ * --timezone flag; deploy-verify asserts the pair match). Before
+ * this, both SPAs hardcoded Africa/Casablanca, so a copy provisioned
+ * outside Morocco split money days differently on each side of the
+ * API. The configured zone lives here (pure, no imports, Jest-pinned)
+ * and admin/src/config/env.config.ts sets it once at module init
+ * from the build env; every helper below reads it at call time.
+ * Unset/invalid keeps the historical Africa/Casablanca default, so
+ * the current production build is byte-identical.
+ */
+export const resolveAgencyTimeZone = (value?: string | null): string => {
+  const candidate = typeof value === 'string' ? value.trim() : ''
+  if (!candidate) {
+    return DEFAULT_AGENCY_TIME_ZONE
+  }
+  try {
+    // Throws RangeError on a non-IANA name; a typo'd build arg must
+    // fall back loud-and-safe to the default, never crash Intl at
+    // render time on every operator screen.
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate })
+    return candidate
+  } catch {
+    return DEFAULT_AGENCY_TIME_ZONE
+  }
+}
+
+let configuredTimeZone = DEFAULT_AGENCY_TIME_ZONE
+
+/** Called once by env.config.ts with VITE_BC_TIMEZONE. */
+export const setAgencyTimeZone = (value?: string | null): string => {
+  configuredTimeZone = resolveAgencyTimeZone(value)
+  return configuredTimeZone
+}
+
+/** The configured agency timezone (default Africa/Casablanca). */
+export const agencyTimeZone = (): string => configuredTimeZone
+
+/**
+ * Historical name, kept as the DEFAULT zone for direct core imports
+ * (tests pin the boundary behaviour against it). UI code imports
+ * AGENCY_TIME_ZONE from utils/format, which is the configured zone.
+ */
+export const AGENCY_TIME_ZONE = DEFAULT_AGENCY_TIME_ZONE
 
 /** UI locale for an admin language code (Arabic = ar-MA, not bare ar). */
 export const agencyLocaleForLanguage = (language?: string): string => (
@@ -48,7 +96,7 @@ export const formatAgencyDateValue = (
   const date = toValidDate(value)
   return date
     ? new Intl.DateTimeFormat(locale, {
-      timeZone: AGENCY_TIME_ZONE,
+      timeZone: agencyTimeZone(),
       year: 'numeric', month: 'short', day: 'numeric',
     }).format(date)
     : '—'
@@ -62,7 +110,7 @@ export const formatAgencyDateTimeValue = (
   const date = toValidDate(value)
   return date
     ? new Intl.DateTimeFormat(locale, {
-      timeZone: AGENCY_TIME_ZONE,
+      timeZone: agencyTimeZone(),
       year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
     }).format(date)
     : '—'
@@ -72,7 +120,7 @@ export const formatAgencyDateTimeValue = (
 // from Intl so a future Morocco clock change is honoured.
 const agencyOffsetMs = (date: Date): number => {
   const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: AGENCY_TIME_ZONE,
+    timeZone: agencyTimeZone(),
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   }).formatToParts(date)

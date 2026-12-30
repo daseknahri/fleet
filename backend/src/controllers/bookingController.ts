@@ -528,7 +528,7 @@ export const create = async (req: Request, res: Response) => {
           && sessionUser.type !== bookcarsTypes.UserType.Admin
           && req.agency?.supplierId === supplierId
         if (!ownerSelfDiscount) {
-          res.status(409).send(`DISCOUNT_APPROVAL_REQUIRED: A discount of ${discountAmount} MAD needs owner approval first. Create the booking at full price, then apply the discount via update so the owner can approve it.`)
+          res.status(409).send(`DISCOUNT_APPROVAL_REQUIRED: A discount of ${discountAmount} ${env.BASE_CURRENCY} needs owner approval first. Create the booking at full price, then apply the discount via update so the owner can approve it.`)
           return
         }
       }
@@ -3548,7 +3548,7 @@ export const update = async (req: Request, res: Response) => {
         if (Number.isFinite(cumulativeReduction) && approvalRequiredFor(cumulativeReduction, 'MAD')) {
           const gate = await findLatestApproval(booking.supplier, 'booking', booking._id.toString())
           if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < cumulativeReduction) {
-            res.status(409).send('Cumulative price reduction of ' + cumulativeReduction + ' MAD (from the original price of ' + baselinePrice + ' MAD) needs approval by the agency manager/owner first'); return
+            res.status(409).send('Cumulative price reduction of ' + cumulativeReduction + ' ' + env.BASE_CURRENCY + ' (from the original price of ' + baselinePrice + ' ' + env.BASE_CURRENCY + ') needs approval by the agency manager/owner first'); return
           }
         }
         // Persist the baseline on the first reduction so later edits

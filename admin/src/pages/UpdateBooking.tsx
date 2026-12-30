@@ -1578,7 +1578,8 @@ const UpdateBooking = () => {
                     {booking.agent.value}
                     {' → '}
                     {booking.agent.amount}
-                    {' MAD'}
+                    {' '}
+                    {env.CURRENCY}
                   </FormHelperText>
                 )}
               </FormControl>

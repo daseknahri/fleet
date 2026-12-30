@@ -949,7 +949,7 @@ const BookingList = ({
         <DialogContent className="dialog-content">
           {selectedIds.length === 0 ? trashStrings.TRASH_BOOKING : trashStrings.TRASH_BOOKINGS}
           {trashWarning && (trashWarning.paymentsCount || 0) > 0 && (
-            <Typography>{`${trashStrings.WARNING_PAYMENTS}: ${trashWarning.paymentsCount} — ${formatAmount(trashWarning.paymentsCollected, 'MAD')}. ${trashStrings.MONEY_NOTE}`}</Typography>
+            <Typography>{`${trashStrings.WARNING_PAYMENTS}: ${trashWarning.paymentsCount} — ${formatAmount(trashWarning.paymentsCollected)}. ${trashStrings.MONEY_NOTE}`}</Typography>
           )}
           {trashWarning && (trashWarning.invoicesCount || 0) > 0 && (
             <Typography>{`${trashStrings.WARNING_INVOICES}: ${trashWarning.invoicesCount} (${trashWarning.invoicesIssuedCount} ${trashStrings.WARNING_ISSUED})`}</Typography>

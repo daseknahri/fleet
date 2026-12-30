@@ -338,6 +338,10 @@ services:
         # R33: admin error-reporting DSN (empty = dark) + default language.
         VITE_BC_SENTRY_DSN_ADMIN: ${VITE_BC_SENTRY_DSN_ADMIN:-}
         VITE_BC_DEFAULT_LANGUAGE: ${VITE_BC_DEFAULT_LANGUAGE:-fr}
+        # R35: currency/timezone build args, same values as backend
+        # BC_BASE_CURRENCY/BC_TIMEZONE (provision writes all four).
+        VITE_BC_CURRENCY: ${VITE_BC_CURRENCY:-MAD}
+        VITE_BC_TIMEZONE: ${VITE_BC_TIMEZONE:-Africa/Casablanca}
     # R13-INF-05 — 512m / 0.5 CPU.
     mem_limit: 512m
     cpus: 0.5
@@ -406,6 +410,10 @@ services:
         # default language (fr = x-default hreflang target).
         VITE_BC_SENTRY_DSN_FRONTEND: ${VITE_BC_SENTRY_DSN_FRONTEND:-}
         VITE_BC_DEFAULT_LANGUAGE: ${VITE_BC_DEFAULT_LANGUAGE:-fr}
+        # R35: currency/timezone build args, same values as backend
+        # BC_BASE_CURRENCY/BC_TIMEZONE (provision writes all four).
+        VITE_BC_BASE_CURRENCY: ${VITE_BC_BASE_CURRENCY:-MAD}
+        VITE_BC_TIMEZONE: ${VITE_BC_TIMEZONE:-Africa/Casablanca}
         # R33 (gap-hunt #3): analytics build args; defaults are the
         # current production Histats counter/hostnames with GA off.
         # A client copy's provision pack sets its own values (or

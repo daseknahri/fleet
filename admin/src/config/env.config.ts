@@ -1,5 +1,6 @@
 import * as bookcarsTypes from ':bookcars-types'
 import Const from './const'
+import { setAgencyTimeZone } from '../utils/agencyDateCore'
 
 //
 // ISO 639-1 language codes and their labels
@@ -100,7 +101,14 @@ const env = {
     (import.meta.env.VITE_BC_PAGINATION_MODE && import.meta.env.VITE_BC_PAGINATION_MODE.toUpperCase()) === Const.PAGINATION_MODE.INFINITE_SCROLL
       ? Const.PAGINATION_MODE.INFINITE_SCROLL
       : Const.PAGINATION_MODE.CLASSIC,
+  // R35 (gap-hunt #5b/#5c): base currency + agency timezone are
+  // build-time values provision writes from the same --currency /
+  // --timezone as the backend BC_BASE_CURRENCY / BC_TIMEZONE, so
+  // operator money labels and day bounds can never diverge from the
+  // API on a non-MAD / non-Casablanca copy. Defaults reproduce the
+  // current production build exactly.
   CURRENCY: import.meta.env.VITE_BC_CURRENCY || 'MAD',
+  TIMEZONE: setAgencyTimeZone(import.meta.env.VITE_BC_TIMEZONE),
   DEPOSIT_FILTER_VALUE_1: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_1), 10),
   DEPOSIT_FILTER_VALUE_2: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_2), 10),
   DEPOSIT_FILTER_VALUE_3: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_3), 10),

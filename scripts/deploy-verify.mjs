@@ -70,6 +70,17 @@
 //                             assertions (brand23/commit/backup
 //                             paths/SMTP), NO fetch, no --base-url
 //                             needed. Cannot combine with --deploy.
+//   --mail-domain <domain>    R35: also resolve SPF/DKIM/DMARC TXT
+//                             records for the sending domain.
+//                             Missing/monitor-only records WARN
+//                             (never fail) until --require-mail-dns
+//                             is passed, so a fresh copy can deploy
+//                             before DNS propagates but the gap is
+//                             never silent.
+//   --dkim-selector <name>    DKIM selector for --mail-domain
+//                             (default: default).
+//   --require-mail-dns        missing SPF/DKIM/DMARC FAILS the gate
+//                             (use once real mail is promised).
 //
 // EXIT: 0 = all assertions pass (WARNs allowed, printed) |
 //       1 = assertion failure | 2 = usage / transport / non-JSON error.
@@ -78,6 +89,7 @@
 // no secret values printed.
 
 import { readFileSync } from 'node:fs'
+import { Resolver } from 'node:dns/promises'
 import {
   commitShapeMatches,
   isAbsolutePathValue,
@@ -135,6 +147,9 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--backup-env-file') opt.backupEnvFiles.push(next())
   else if (a === '--deploy') opt.deploy = true
   else if (a === '--env-only') opt.envOnly = true
+  else if (a === '--mail-domain') opt.mailDomain = next()
+  else if (a === '--dkim-selector') opt.dkimSelector = next()
+  else if (a === '--require-mail-dns') opt.requireMailDns = true
   else if (a === '--timeout-ms') opt.timeoutMs = Number(next())
   else { console.error(`unknown argument: ${a}`); process.exit(2) }
 }
@@ -269,6 +284,38 @@ const runEnvAssertions = () => {
     if (present('BC_GIT_COMMIT')) {
       warn('env.commit.runtimeIgnored', 'BC_GIT_COMMIT is set but ignored since R29 (bake-only stamp); remove it so nobody trusts a runtime claim')
     }
+    // R35 (gap-hunt #5b/#5c): currency + timezone must agree across
+    // backend and both SPA builds. A mismatch (or a non-default
+    // backend value with the SPA side missing, which silently bakes
+    // the MAD/Casablanca default) splits money labels / day bounds
+    // across the API and FAILS. All-default with SPA keys absent is
+    // the pre-R35 env shape: WARN, never silent. Values not printed.
+    const backendTz = (env.get('BC_TIMEZONE') || '').trim()
+    const viteTz = (env.get('VITE_BC_TIMEZONE') || '').trim()
+    if (backendTz && viteTz && backendTz === viteTz) {
+      pass('env.timezone', 'BC_TIMEZONE and VITE_BC_TIMEZONE match (backend and SPA day bounds agree)')
+    } else if (backendTz && viteTz) {
+      fail('env.timezone', 'BC_TIMEZONE and VITE_BC_TIMEZONE differ - backend reports and SPA screens split days differently; set both from one value and rebuild (values not printed)')
+    } else if (backendTz && backendTz !== 'Africa/Casablanca') {
+      fail('env.timezone', 'BC_TIMEZONE is non-default but VITE_BC_TIMEZONE is missing/empty - SPAs would bake Africa/Casablanca; add VITE_BC_TIMEZONE with the same value and rebuild')
+    } else {
+      warn('env.timezone', 'BC_TIMEZONE/VITE_BC_TIMEZONE pair not fully set in env file; defaults (Africa/Casablanca) assumed - provision packs emit both')
+    }
+    const backendCurrency = (env.get('BC_BASE_CURRENCY') || '').trim().toUpperCase()
+    const viteCurrencies = ['VITE_BC_CURRENCY', 'VITE_BC_BASE_CURRENCY']
+      .map((k) => (env.get(k) || '').trim().toUpperCase())
+    const viteCurrencySet = viteCurrencies.filter(Boolean)
+    if (backendCurrency && viteCurrencySet.length === 2
+      && viteCurrencySet.every((c) => c === backendCurrency)) {
+      pass('env.currency', 'BC_BASE_CURRENCY, VITE_BC_CURRENCY and VITE_BC_BASE_CURRENCY match (money labels agree)')
+    } else if (viteCurrencySet.some((c) => backendCurrency && c !== backendCurrency)
+      || (viteCurrencySet.length === 2 && viteCurrencySet[0] !== viteCurrencySet[1])) {
+      fail('env.currency', 'base currency differs across BC_BASE_CURRENCY / VITE_BC_CURRENCY / VITE_BC_BASE_CURRENCY - operator screens would mislabel money; set all three from one value and rebuild (values not printed)')
+    } else if (backendCurrency && backendCurrency !== 'MAD' && viteCurrencySet.length < 2) {
+      fail('env.currency', 'BC_BASE_CURRENCY is non-MAD but a SPA currency key (VITE_BC_CURRENCY/VITE_BC_BASE_CURRENCY) is missing/empty - that SPA would bake MAD labels; add both with the same value and rebuild')
+    } else {
+      warn('env.currency', 'base-currency trio not fully set in env file; MAD default assumed - provision packs emit all three')
+    }
   }
 
   // Backup-job env (R27 CDN fail-loud + R28 #3): the job env lives on
@@ -299,7 +346,59 @@ const runEnvAssertions = () => {
     }
   }
 }
+// R35 (gap-hunt #5a): optional SPF/DKIM/DMARC DNS assertion. Mail
+// from a fresh client domain without these records lands in spam,
+// but DNS is the domain owner's tap and propagation lags deploy -
+// so missing records WARN by default and only FAIL under
+// --require-mail-dns (once real mail is promised). Read-only TXT
+// lookups; record contents are not printed beyond the verdict.
+const runMailDnsAssertions = async () => {
+  const domain = (opt.mailDomain || '').trim().toLowerCase().replace(/\.$/, '')
+  if (!domain) {
+    warn('mail.dns', 'SPF/DKIM/DMARC unverified - pass --mail-domain <sending-domain> --dkim-selector <selector> to assert mail-authentication DNS (records + templates: provision checklist step 1)')
+    return
+  }
+  const selector = (opt.dkimSelector || 'default').trim()
+  const resolver = new Resolver()
+  const txtRecords = async (name) => {
+    try {
+      const rows = await Promise.race([
+        resolver.resolveTxt(name),
+        new Promise((_, reject) => { setTimeout(() => reject(new Error('dns timeout')), opt.timeoutMs) }),
+      ])
+      return rows.map((chunks) => chunks.join(''))
+    } catch {
+      return []
+    }
+  }
+  const missing = (name, detail) => (opt.requireMailDns ? fail(name, detail) : warn(name, `${detail} (WARN until --require-mail-dns)`))
+  const spf = (await txtRecords(domain)).find((r) => /^v=spf1(\s|$)/i.test(r.trim()))
+  if (!spf) {
+    missing('mail.dns.spf', `no SPF TXT record (v=spf1 ...) at ${domain} - reset/activation mail will land in spam; publish one SPF record listing the SMTP provider include, ending -all`)
+  } else if (/\+all(\s|$)/.test(spf)) {
+    warn('mail.dns.spf', `SPF at ${domain} ends +all (any host may send as this domain) - tighten to -all once every sender is listed`)
+  } else {
+    pass('mail.dns.spf', `SPF TXT record present at ${domain}`)
+  }
+  const dkimName = `${selector}._domainkey.${domain}`
+  const dkim = (await txtRecords(dkimName)).find((r) => /v=DKIM1/i.test(r) || /(^|;)\s*p=/.test(r))
+  if (!dkim) {
+    missing('mail.dns.dkim', `no DKIM TXT record at ${dkimName} - enable signing in the SMTP provider and publish its selector record (v=DKIM1; k=rsa; p=<public-key>)`)
+  } else {
+    pass('mail.dns.dkim', `DKIM TXT record present at ${dkimName}`)
+  }
+  const dmarc = (await txtRecords(`_dmarc.${domain}`)).find((r) => /^v=DMARC1(\s|;|$)/i.test(r.trim()))
+  if (!dmarc) {
+    missing('mail.dns.dmarc', `no DMARC TXT record at _dmarc.${domain} - publish v=DMARC1; p=none; rua=mailto:dmarc@${domain}; adkim=s; aspf=s, then tighten p= after reports`)
+  } else if (/p=none(\s|;|$)/i.test(dmarc)) {
+    warn('mail.dns.dmarc', `DMARC at _dmarc.${domain} is monitor-only (p=none) - tighten to p=quarantine/reject once aggregate reports show only legitimate senders`)
+  } else {
+    pass('mail.dns.dmarc', `DMARC TXT record present at _dmarc.${domain} with an enforcing policy`)
+  }
+}
+
 runEnvAssertions()
+await runMailDnsAssertions()
 if (opt.envOnly) printSummaryAndExit()
 
 // ---- fetch /health (GET only) ----

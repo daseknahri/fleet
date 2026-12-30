@@ -22,6 +22,7 @@ import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
 import { useSearchParams } from 'react-router-dom'
 import { formatAmount as formatSharedAmount, formatAmountValueForLanguage, formatDate as formatAgencyDate, uiLocale, AGENCY_TIME_ZONE, MAX_MONEY_AMOUNT } from '@/utils/format'
+import env from '@/config/env.config'
 import { quoteNumbersValid, isPlausiblePhone } from '@/utils/formValidation'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
@@ -736,7 +737,7 @@ const Invoices = () => {
                   agencyName: agencyNameOf(invoice, currentUser?.fullName || ''),
                   invoiceNumber: invoice.number || '',
                   amountText: formatAmountValue(invoice.total, clientLanguage(invoice)),
-                  currency: invoice.currency || 'MAD',
+                  currency: invoice.currency || env.CURRENCY,
                 })
                 return (
                   <div key={invoice._id} className="agency-invoices__row agency-invoices__grid">
