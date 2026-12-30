@@ -2,6 +2,8 @@ import { jest } from '@jest/globals'
 import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
+import fsSync from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import * as bookcarsTypes from ':bookcars-types'
@@ -57,7 +59,9 @@ const at = (days: number, hour = 10) => {
   d.setHours(hour, 0, 0, 0)
   return d
 }
-const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9])
+// R33: car create generates WebP derivatives, so the fixture
+// must be a decodable JPEG, not just magic bytes.
+const jpeg = fsSync.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'img', 'bmw-x1.jpg'))
 const S: Record<string, any> = {}
 const auth = (token: string) => ({ [env.X_ACCESS_TOKEN]: token })
 const key = (label: string) => `lanea-${label}-${suffix}-${rand()}`
