@@ -92,6 +92,7 @@ import CarExpensesSection from '@/components/CarExpensesSection'
 import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
 import { strings as simpleStrings } from '@/lang/expense-simple'
 import { strings as dashboardStrings } from '@/lang/dashboard'
+import { strings as commonStrings } from '@/lang/common'
 import { fetchAllPages } from '@/utils/fetchAllPages'
 import {
   isExpenseKind,
@@ -539,6 +540,11 @@ const Maintenance = () => {
   const [expenses, setExpenses] = useState<bookcarsTypes.MaintenanceExpense[]>([])
 
   const [schedules, setSchedules] = useState<bookcarsTypes.MaintenanceSchedule[]>([])
+  // R29 (gap-hunt #5): lists arrive as bounded server pages walked
+  // by listAll (due-now/counts/pickers need the complete set);
+  // the two history accordions render one 50-row page at a time.
+  const [schedulePage, setSchedulePage] = useState(1)
+  const [workOrderPage, setWorkOrderPage] = useState(1)
 
   const [report, setReport] = useState<Awaited<ReturnType<typeof MaintenanceExpenseService.report>> | null>(null)
 
@@ -821,9 +827,9 @@ dueParts.push(`${new Intl.NumberFormat(uiLocale()).format(dueKm)} km`)
 
         expensesAllowed ? MaintenanceExpenseService.list() : deniedCall(),
 
-        MaintenanceScheduleService.list(),
+        MaintenanceScheduleService.listAll(),
 
-        expensesAllowed ? MaintenanceWorkOrderService.list() : deniedCall(),
+        expensesAllowed ? MaintenanceWorkOrderService.listAll() : deniedCall(),
 
         expensesAllowed ? MaintenanceExpenseService.report() : deniedCall(),
 
@@ -1351,7 +1357,7 @@ return
 
       // Re-list: ticking Completed rolls the next schedule forward
       // server-side, and the new alarm must show without a reload.
-      setSchedules(await MaintenanceScheduleService.list())
+      setSchedules(await MaintenanceScheduleService.listAll())
 
       setScheduleDialogOpen(false)
     } catch (error) {
@@ -1982,8 +1988,8 @@ return
       // server-side on list, so the row is refreshed from the server.
       // Schedules too: completing the job closes its schedule and
       // rolls the next alarm forward server-side.
-      setWorkOrders(await MaintenanceWorkOrderService.list())
-      const refreshedSchedules = await MaintenanceScheduleService.list()
+      setWorkOrders(await MaintenanceWorkOrderService.listAll())
+      const refreshedSchedules = await MaintenanceScheduleService.listAll()
       setSchedules(refreshedSchedules)
 
       setWorkOrderDialogOpen(false)
@@ -2301,6 +2307,19 @@ return
   // GAP-MAINT-P0-2 — open work orders for the car of the schedule
   // being completed, offered as the optional linked work order.
   const completeCarId = completeTarget ? (typeof completeTarget.car === 'string' ? completeTarget.car : completeTarget.car?._id || '') : ''
+  // R29 #5: accordion pagers (50 rendered rows at a time; the
+  // complete set stays in state for due-now/counts/pickers).
+  const activeScheduleCount = schedules.filter((schedule) => schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed).length
+  const safeSchedulePage = Math.min(schedulePage, Math.max(1, Math.ceil(activeScheduleCount / 50)))
+  const safeWorkOrderPage = Math.min(workOrderPage, Math.max(1, Math.ceil(workOrders.length / 50)))
+  const renderListPager = (page: number, total: number, setPage: (next: number) => void) => (total > 50 ? (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 16, justifyContent: 'flex-end', marginTop: 16 }}>
+      <Typography variant="body2">{`${(page - 1) * 50 + 1}-${Math.min(page * 50, total)} / ${total}`}</Typography>
+      <Button variant="outlined" size="small" disabled={page <= 1} onClick={() => setPage(page - 1)}>{commonStrings.PREVIOUS_PAGE}</Button>
+      <Button variant="outlined" size="small" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>{commonStrings.NEXT_PAGE}</Button>
+    </div>
+  ) : null)
+
   const completeWorkOrders = completeTarget ? workOrders.filter((workOrder) => {
     const carId = typeof workOrder.car === 'string' ? workOrder.car : workOrder.car?._id || ''
     return carId === completeCarId && workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled
@@ -2578,12 +2597,12 @@ return rank(a) - rank(b)
             if (activeSchedules.length === 0) {
               return <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_SCHEDULES}</div>
             }
-            return activeSchedules.map((schedule) => {
+            return (<>{activeSchedules.slice((safeSchedulePage - 1) * 50, safeSchedulePage * 50).map((schedule) => {
               const dueKm = schedule.effectiveNextDueMileage ?? schedule.nextDueMileage
               return <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span><bdi dir="ltr">{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</bdi></span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{dueKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` : ''}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button>{canDeleteSchedule && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => {
  setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false)
 }}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>
-            })
+            })}{renderListPager(safeSchedulePage, activeSchedules.length, setSchedulePage)}</>)
           })()}
           </AccordionDetails>
         </Accordion>
@@ -2601,9 +2620,10 @@ return rank(a) - rank(b)
             <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openWorkOrderNew} disabled={cars.length === 0}>{strings.ADD_WORK_ORDER}</Button>
           </div>}
 
-          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span><bdi dir="ltr">{workOrderCarName(workOrder)}</bdi></span></div><span><bdi dir="ltr">{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</bdi></span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0}{workOrder.expenseTotal !== undefined && <> · {formatAmount(workOrder.expenseTotal)}</>}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETE_JOB}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => {
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.slice((safeWorkOrderPage - 1) * 50, safeWorkOrderPage * 50).map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span><bdi dir="ltr">{workOrderCarName(workOrder)}</bdi></span></div><span><bdi dir="ltr">{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</bdi></span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0}{workOrder.expenseTotal !== undefined && <> · {formatAmount(workOrder.expenseTotal)}</>}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETE_JOB}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => {
  setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false)
 }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
+          {renderListPager(safeWorkOrderPage, workOrders.length, setWorkOrderPage)}
 
           </AccordionDetails>
         </Accordion>

@@ -12,6 +12,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { resolveWorkClassification, SCHEDULE_MONEY_TYPES } from '../utils/maintenanceCategories'
+import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 
 export { SCHEDULE_MONEY_TYPES }
 
@@ -146,9 +147,34 @@ export const list = async (req: Request, res: Response) => {
     const validStatus = Object.values(bookcarsTypes.MaintenanceScheduleStatus).includes(requestedStatus as bookcarsTypes.MaintenanceScheduleStatus)
       ? requestedStatus as bookcarsTypes.MaintenanceScheduleStatus
       : undefined
-    const rows = await MaintenanceSchedule.find(scope(req)).sort({ nextDueDate: 1, createdAt: -1 }).populate('car', 'name licensePlate odometerKm').populate('supplier', 'fullName').populate('category', 'name color systemKey active')
-    const presented = rows.map(present)
-    res.json(validStatus ? presented.filter((row) => row.status === validStatus) : presented)
+    // R29 (gap-hunt #5) - one bounded server page (house paged
+    // shape): completed schedules accumulate forever. Without a
+    // status filter the page is cut in Mongo (countDocuments
+    // total, _id tie-break). With one, GH-18 still rules: the
+    // filter is the PRESENTED live-merged status, which the stored
+    // date-only status cannot answer, so scoped rows are presented
+    // and filtered first, then the page is sliced with a truthful
+    // total. Either way the response is one bounded page.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error); return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const sort = { nextDueDate: 1, createdAt: -1, _id: -1 } as const
+    if (!validStatus) {
+      const [total, rows] = await Promise.all([
+        MaintenanceSchedule.countDocuments(scope(req)),
+        MaintenanceSchedule.find(scope(req)).sort(sort)
+          .skip(paginationSkip(pagination)).limit(pagination.size)
+          .populate('car', 'name licensePlate odometerKm').populate('supplier', 'fullName').populate('category', 'name color systemKey active'),
+      ])
+      res.json(pagedResponse(rows.map(present), total, pagination))
+      return
+    }
+    const rows = await MaintenanceSchedule.find(scope(req)).sort(sort).populate('car', 'name licensePlate odometerKm').populate('supplier', 'fullName').populate('category', 'name color systemKey active')
+    const filtered = rows.map(present).filter((row) => row.status === validStatus)
+    const start = paginationSkip(pagination)
+    res.json(pagedResponse(filtered.slice(start, start + pagination.size), filtered.length, pagination))
   } catch (err) {
  logger.error('[maintenanceSchedule.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }

@@ -4,8 +4,17 @@ import axiosInstance from './axiosInstance'
 // GA-PAR-05 — quotes (devis) API client. Quotes live on their own backend
 // resource (/api/quotes) gated by the invoices permissions; this service
 // mirrors InvoiceService conventions.
-export const list = (): Promise<bookcarsTypes.Quote[]> =>
-  axiosInstance.get('/api/quotes', { withCredentials: true }).then((res) => res.data)
+// R29 (gap-hunt #5): one bounded server page {rows,total,page,size};
+// status/keyword filters run server-side across every page.
+export interface ListQuotesParams {
+  page?: number
+  size?: number
+  status?: bookcarsTypes.QuoteStatus
+  keyword?: string
+}
+
+export const list = (params: ListQuotesParams = {}): Promise<bookcarsTypes.PagedResult<bookcarsTypes.Quote>> =>
+  axiosInstance.get('/api/quotes', { withCredentials: true, params }).then((res) => res.data)
 
 export const get = (id: string): Promise<bookcarsTypes.Quote> =>
   axiosInstance.get(`/api/quotes/${encodeURIComponent(id)}`, { withCredentials: true }).then((res) => res.data)

@@ -123,12 +123,13 @@ describe('GH-21 stale work order list', () => {
     .get(`/api/maintenance-work-orders${qs}`)
     .set(env.X_ACCESS_TOKEN, adminToken)
 
-  const rowById = (body: any[], id: string) => (body as any[]).find((r) => String(r._id) === id)
+  const rowById = (body: any, id: string) => (body.rows as any[]).find((r) => String(r._id) === id)
 
   it('flags only the 8-day Scheduled row stale, with its whole days', async () => {
     const res = await list()
     expect(res.status).toBe(200)
-    expect((res.body as any[]).length).toBe(5)
+    expect(res.body.total).toBe(5)
+    expect((res.body.rows as any[]).length).toBe(5)
     const r8 = rowById(res.body, wo8)
     expect(r8.stale).toBe(true)
     expect(r8.daysStale).toBe(8)
@@ -143,7 +144,7 @@ describe('GH-21 stale work order list', () => {
   it('?stale=true returns only the stale row', async () => {
     const res = await list('?stale=true')
     expect(res.status).toBe(200)
-    expect((res.body as any[]).map((r) => String(r._id))).toEqual([wo8])
+    expect((res.body.rows as any[]).map((r) => String(r._id))).toEqual([wo8])
   })
 
   it('R3-02: the plain list still shows the trashed car\'s job (history), the aging view does not', async () => {
@@ -155,13 +156,13 @@ describe('GH-21 stale work order list', () => {
     expect(trashedRow.daysStale).toBe(8)
     const stale = await list('?stale=true')
     expect(stale.status).toBe(200)
-    expect((stale.body as any[]).map((r) => String(r._id))).toEqual([wo8])
+    expect((stale.body.rows as any[]).map((r) => String(r._id))).toEqual([wo8])
   })
 
   it('?status=completed returns only Completed rows', async () => {
     const res = await list('?status=completed')
     expect(res.status).toBe(200)
-    expect((res.body as any[]).map((r) => String(r._id))).toEqual([woDone])
+    expect((res.body.rows as any[]).map((r) => String(r._id))).toEqual([woDone])
   })
 
   it('?status=bogus is refused 400 (E2E-B strict filter, never ignored)', async () => {

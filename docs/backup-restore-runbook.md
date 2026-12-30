@@ -156,20 +156,47 @@ the repo checked out, `npm run backup` with the same env is enough.)
 
 ### Real restore (disaster)
 
+`scripts/restore.mjs` (R29 gap-hunt #4) is the guarded restore path —
+never improvise `mongorestore --drop` by hand on the prod host.
+
 1. Stop the backend (no writes during restore).
-2. Pick the newest `status: "verified"` backup; check its manifest
-   counts and `archiveSha256` (`sha256sum db.archive.gz`).
-3. Restore the database (this replaces current data — `--drop`):
+2. Pick the newest `status: "verified"` backup and preflight it
+   (read-only: manifest + archive sha256 + every files entry
+   re-hashed + target identity printed; writes nothing):
    ```sh
-   mongorestore --uri="$BC_DB_URI" --archive=db.archive.gz --gzip --drop
-   # add --oplogReplay if manifest db.oplog is true
+   node scripts/restore.mjs <BC_BACKUP_DIR>/ga-backup-<timestamp> --preflight
    ```
-4. Restore files: copy `files/cdn/…` back into the `cdn` volume.
-5. Recreate env from the manifest `envNames` (values from your secret
+   (`--dry-run` is the same read-only check. Config is the backup
+   job's env: `BC_BACKUP_DB_URI`/`BC_DB_URI`, `BC_BACKUP_DB_NAME`,
+   `BC_BACKUP_DIR`, `BC_BACKUP_CDN_DIR`, mongo tools/network vars.)
+3. Execute with the explicit confirmation naming that exact backup:
+   ```sh
+   node scripts/restore.mjs <BC_BACKUP_DIR>/ga-backup-<timestamp> \
+     --confirm ga-backup-<timestamp>
+   ```
+   Without `--confirm <backup-dir-name>` (or with a wrong name) the
+   script refuses before writing or dropping anything. It then, in
+   order: re-runs the preflight; snapshots the **current** database
+   + CDN/files into `<BC_BACKUP_DIR>/pre-restore-<timestamp>/`
+   (archive + manifest + hash-verified files copy — if the snapshot
+   cannot be taken, the restore does not start); `mongorestore
+   --drop`s the backup archive (`--oplogReplay` when the manifest
+   says so); mirrors `files/cdn/` (and any extra filesets) back
+   over the target dirs; and verifies the result — collection
+   counts exactly against the manifest and every restored file
+   re-hashed in place. Any mismatch exits non-zero and names the
+   pre-restore snapshot, which is itself restorable the same way
+   (`--allow-unverified`, since a snapshot has no drill).
+   `--allow-missing-files` / `--allow-unverified` exist only as
+   deliberate disaster acks for a backup whose files half is absent
+   or whose drill never verified it — never defaults.
+4. Recreate env from the manifest `envNames` (values from your secret
    store — they are intentionally not in the backup).
-6. Start the backend, check `/health` (`db: ok`, indexes `ok`), log in,
+5. Start the backend, check `/health` (`db: ok`, indexes `ok`), log in,
    spot-check cars/bookings counts against the manifest.
-7. Run a fresh backup + drill; the stamp updates itself.
+6. Run a fresh backup + drill; the stamp updates itself. Delete the
+   `pre-restore-<timestamp>` snapshot by hand once the restore is
+   trusted (retention never prunes it).
 
 ---
 
@@ -248,10 +275,23 @@ le réseau compose, volumes `cdn` + backup montés (exemple EN ci-dessus ;
 le test a besoin de Docker pour son Mongo jetable). Sur un hôte simple :
 `npm run backup` avec les mêmes variables.
 
-Restauration réelle : arrêter le backend, choisir la sauvegarde
-`verified` la plus récente, vérifier `archiveSha256`,
-`mongorestore --uri="$BC_DB_URI" --archive=db.archive.gz --gzip --drop`
-(+ `--oplogReplay` si `db.oplog` est vrai), recopier `files/cdn/…` dans
-le volume `cdn`, recréer l'env depuis `envNames` (valeurs depuis votre
-coffre de secrets), redémarrer, vérifier `/health` et les comptages,
-puis lancer une sauvegarde fraîche.
+Restauration réelle : `scripts/restore.mjs` (R29) est le chemin gardé -
+jamais de `mongorestore --drop` improvisé à la main. Arrêter le backend,
+choisir la sauvegarde `verified` la plus récente, la vérifier en
+lecture seule (`node scripts/restore.mjs <dossier> --preflight` :
+manifeste + sha256 de l'archive + chaque fichier re-hashé + cible
+affichée, rien n'est écrit), puis exécuter avec la confirmation
+explicite nommant cette sauvegarde exacte
+(`--confirm ga-backup-<timestamp>` ; sans elle, ou avec un mauvais
+nom, refus avant toute écriture). Le script photographie d'abord la
+base + les fichiers **actuels** dans
+`<BC_BACKUP_DIR>/pre-restore-<timestamp>/` (si l'instantané échoue,
+rien ne démarre), restaure (`mongorestore --drop`, `--oplogReplay`
+si le manifeste le dit, fichiers recopiés en miroir), puis vérifie :
+comptages exacts contre le manifeste et chaque fichier re-hashé sur
+place ; tout écart sort en erreur en nommant l'instantané
+pré-restauration, lui-même restaurable (`--allow-unverified`).
+Recréer l'env depuis `envNames` (valeurs depuis votre coffre de
+secrets), redémarrer, vérifier `/health` et les comptages, lancer une
+sauvegarde fraîche, puis supprimer l'instantané à la main une fois la
+restauration de confiance.

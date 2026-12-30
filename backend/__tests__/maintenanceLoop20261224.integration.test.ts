@@ -304,7 +304,7 @@ describe('maintenance loop 2026-12-24', () => {
       .get('/api/maintenance-schedules?status=due')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(list.status).toBe(200)
-    const row = (list.body as any[]).find((item) => item._id === scheduleId)
+    const row = (list.body.rows as any[]).find((item) => item._id === scheduleId)
     expect(row).toBeTruthy()
     expect(row.status).toBe(bookcarsTypes.MaintenanceScheduleStatus.Due)
     expect(row.dueSoonByMileage).toBe(true)

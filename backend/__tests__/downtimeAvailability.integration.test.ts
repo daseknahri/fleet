@@ -316,7 +316,7 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
     const removed = await appRequest(app).delete(`/api/maintenance-work-orders/${wo1._id}`).set(env.X_ACCESS_TOKEN, token).send({ reason: 'P0 evidence cleanup' })
     expect(removed.status).toBe(200)
     const list = await appRequest(app).get('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, token)
-    const forCar = (list.body as any[]).filter((row) => (row.car?._id || row.car) === car._id.toString())
+    const forCar = (list.body.rows as any[]).filter((row) => (row.car?._id || row.car) === car._id.toString())
     record('delete-wo1-and-list-readback', { deleteStatus: removed.status, listStatus: list.status, workOrdersForFixtureCar: forCar.length })
     expect(list.status).toBe(200)
     expect(forCar.length).toBe(0)

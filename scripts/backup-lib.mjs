@@ -205,6 +205,75 @@ export const evaluateBackupLock = ({
 export const DEFAULT_MIN_FREE_BYTES = 1024 * 1024 * 1024
 export const DEFAULT_FREE_SPACE_FACTOR = 2
 
+/** Pre-restore snapshot directory name (UTC, sortable, never pruned
+ * by retention: it does not match isBackupDirName on purpose). */
+export const preRestoreDirName = (date = new Date()) => `pre-restore-${date.toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', 'Z')}`
+
+/**
+ * R29 (gap-hunt #4) - restore confirmation decision (pure).
+ * Executing a restore requires --confirm naming the exact backup
+ * directory being restored; a dry-run/preflight never needs it.
+ * Anything else refuses before a single byte is written or dropped.
+ */
+export const evaluateRestoreConfirm = ({ backupName = '', confirm = undefined, dryRun = false } = {}) => {
+  if (dryRun) return { ok: true, reason: 'dry-run/preflight: read-only, no confirmation needed' }
+  if (!backupName) return { ok: false, reason: 'a backup directory is required' }
+  if (!confirm) {
+    return { ok: false, reason: `refusing to restore without confirmation: re-run with --confirm ${backupName} (backend stopped), or --preflight to verify read-only first` }
+  }
+  if (confirm !== backupName) {
+    return { ok: false, reason: `--confirm ${confirm} does not name the backup being restored (${backupName}) - refusing, nothing written or dropped` }
+  }
+  return { ok: true, reason: `confirmed restore of ${backupName}` }
+}
+
+/**
+ * R29 (gap-hunt #4) - restore manifest gate (pure). A backup is
+ * restorable only when its manifest identifies it, its drill
+ * verified it (unless the operator acks --allow-unverified in a
+ * disaster), the archive is named safely with a sha256, the
+ * collection counts are present and self-consistent, and the
+ * target database is the database the backup was taken from.
+ * Returns failure strings; the script additionally re-hashes the
+ * archive and every files-manifest entry.
+ */
+export const restoreManifestFailures = (manifest, { allowUnverified = false, allowMissingFiles = false, targetDbName = '' } = {}) => {
+  const failures = []
+  if (!manifest || typeof manifest !== 'object') return ['manifest is missing or not an object']
+  if (manifest.status !== 'verified' && !allowUnverified) {
+    failures.push(`manifest status is ${manifest.status || 'unknown'}, not verified - refusing to restore an unverified backup (pass --allow-unverified only as a deliberate disaster ack)`)
+  }
+  const createdAt = new Date(manifest.createdAt || '')
+  if (Number.isNaN(createdAt.getTime())) failures.push('manifest createdAt is missing or unparsable')
+  const db = manifest.db || {}
+  if (!db.name || typeof db.name !== 'string') failures.push('manifest db.name is missing')
+  if (targetDbName && db.name && db.name !== targetDbName) {
+    failures.push(`target database ${targetDbName} does not match the backup database ${db.name} - refusing to restore into a differently-named database`)
+  }
+  const archive = typeof db.archive === 'string' ? db.archive : ''
+  if (!archive || archive.includes('/') || archive.includes('\\') || archive === '.' || archive === '..') {
+    failures.push(`manifest db.archive ${archive || '(missing)'} is not a plain file name inside the backup dir`)
+  }
+  if (!/^[0-9a-f]{64}$/i.test(String(db.archiveSha256 || ''))) {
+    failures.push('manifest db.archiveSha256 is missing or not a sha256 - the archive cannot be verified before --drop')
+  }
+  const collections = db.collections
+  if (!collections || typeof collections !== 'object' || Array.isArray(collections)) {
+    failures.push('manifest db.collections counts are missing - post-restore verification would have nothing to prove against')
+  } else {
+    let sum = 0
+    for (const [name, count] of Object.entries(collections)) {
+      if (!Number.isInteger(count) || count < 0) failures.push(`manifest count for ${name} is not a non-negative integer`)
+      else sum += count
+    }
+    if (db.totalDocs !== undefined && db.totalDocs !== sum) {
+      failures.push(`manifest db.totalDocs ${db.totalDocs} does not equal the collection counts sum ${sum}`)
+    }
+  }
+  failures.push(...backupFilesGateFailures(manifest.files, { allowMissingFiles }))
+  return failures
+}
+
 export const evaluateFreeSpace = ({
   freeBytes = null,
   estimateBytes = 0,

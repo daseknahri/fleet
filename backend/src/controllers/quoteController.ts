@@ -22,6 +22,7 @@ import { exceedsMoneyCeiling, MAX_MONEY_AMOUNT_MAD } from '../utils/moneyCeiling
 import { resolvePrintSettings } from '../utils/printSettings'
 import { normalizeCompanyIce } from '../utils/clientIdentity'
 import { normalizePhone } from '../utils/clientAttention'
+import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 
 /**
  * GA-PAR-05 — Quotes (devis) controller (Option B: separate Quote model).
@@ -250,7 +251,58 @@ const invalidQuoteText = (body: Record<string, unknown>): boolean => {
 
 export const list = async (req: Request, res: Response) => {
   try {
-    res.json(await Quote.find(scope(req)).sort({ createdAt: -1 }).populate(populate))
+    // R29 (gap-hunt #5) - one bounded server page (house paged
+    // shape, fines sibling): quotes grow with every devis ever
+    // issued and never archive, so the whole history must never
+    // ship in one response. Status/keyword filters run in the
+    // query across every page; _id breaks createdAt ties so pages
+    // cannot overlap or skip a row.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error); return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const query: Record<string, unknown> = { ...scope(req) }
+    if (req.query.status !== undefined && req.query.status !== '') {
+      if (!Object.values(bookcarsTypes.QuoteStatus).includes(req.query.status as bookcarsTypes.QuoteStatus)) {
+        res.status(400).send('Invalid quote status filter'); return
+      }
+      query.status = req.query.status
+    }
+    if (req.query.keyword !== undefined && req.query.keyword !== '') {
+      if (typeof req.query.keyword !== 'string' || req.query.keyword.trim().length > 100) {
+        res.status(400).send('Invalid quote keyword filter'); return
+      }
+      const keyword = req.query.keyword.trim()
+      if (keyword) {
+        const regex = { $regex: keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' }
+        // The admin search matched number / client / car / contract
+        // label client-side; server-side the populated names resolve
+        // to id sets first so the search still spans every page.
+        const supplierScope = query.supplier ? { supplier: query.supplier } : {}
+        const [clients, cars, bookings] = await Promise.all([
+          User.find({ $or: [{ fullName: regex }, { companyName: regex }, { email: regex }] }).select('_id').lean(),
+          Car.find({ ...supplierScope, $or: [{ name: regex }, { licensePlate: regex }] }).select('_id').lean(),
+          Booking.find({ ...supplierScope, reference: regex }).select('_id').lean(),
+        ])
+        query.$or = [
+          { number: regex },
+          { 'clientSnapshot.name': regex },
+          { 'clientSnapshot.companyName': regex },
+          { carLabel: regex },
+          { client: { $in: clients.map((row) => row._id) } },
+          { car: { $in: cars.map((row) => row._id) } },
+          { booking: { $in: bookings.map((row) => row._id) } },
+        ]
+      }
+    }
+    const [total, quotes] = await Promise.all([
+      Quote.countDocuments(query),
+      Quote.find(query).sort({ createdAt: -1, _id: -1 })
+        .skip(paginationSkip(pagination)).limit(pagination.size)
+        .populate(populate).lean(),
+    ])
+    res.json(pagedResponse(quotes, total, pagination))
   } catch (err) {
     logger.error('[quote.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }

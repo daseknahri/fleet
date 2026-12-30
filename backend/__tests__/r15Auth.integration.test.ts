@@ -557,7 +557,7 @@ describe('R15 admin selector + shared location', () => {
     const list = await appRequest(app).get(`/api/quotes?supplier=${a.supplier._id}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(list.status).toBe(200)
-    const ids = list.body.map((q: any) => q._id)
+    const ids = list.body.rows.map((q: any) => q._id)
     expect(ids).toContain(qa._id.toString())
     expect(ids).not.toContain(qb._id.toString())
 

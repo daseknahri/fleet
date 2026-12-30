@@ -4,6 +4,7 @@ import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack
 import * as BookingService from '@/services/BookingService'
 import { strings } from '@/lang/return-alerts'
 import { formatAmount, formatDateTime as formatAgencyDateTime } from '@/utils/format'
+import { normalizeWhatsAppPhone } from '@/utils/whatsapp'
 
 /**
  * P0 2026-12-18 — aggregated return-alert popup (ManageBookings).
@@ -69,12 +70,23 @@ const ReturnAlertsPopup = () => {
                     globalThis.location.href = `tel:${alert.clientPhone?.replace(/[^+\d]/g, '')}`
                   }}>{strings.CALL}</Button>
                 )}
-                {alert.clientPhone && (
-                  <Button size="small" variant="outlined" onClick={() => {
-                    void act(() => BookingService.contactLogReturnAlert(alert.bookingId, 'whatsapp', 'WhatsApp from return alert'))
-                    globalThis.open(`https://wa.me/${alert.clientPhone?.replace(/\D/g, '')}`, '_blank')
-                  }}>{strings.WHATSAPP}</Button>
-                )}
+                {alert.clientPhone && (() => {
+                  // R29 (gap-hunt #6): route through the house
+                  // normaliser like every other wa.me action - a
+                  // local-format 06... number must open
+                  // wa.me/2126..., and an implausible number
+                  // disables the button instead of a dead tab.
+                  const waPhone = normalizeWhatsAppPhone(alert.clientPhone)
+                  return (
+                    <Button size="small" variant="outlined" disabled={!waPhone} title={waPhone ? undefined : strings.WA_NO_PHONE} onClick={() => {
+                      if (!waPhone) {
+                        return
+                      }
+                      void act(() => BookingService.contactLogReturnAlert(alert.bookingId, 'whatsapp', 'WhatsApp from return alert'))
+                      globalThis.open(`https://wa.me/${waPhone}`, '_blank')
+                    }}>{strings.WHATSAPP}</Button>
+                  )
+                })()}
                 <Button size="small" variant="outlined" onClick={() => navigate(`/update-booking?b=${alert.bookingId}`)}>{strings.EXTEND}</Button>
                 <Button size="small" variant="outlined" onClick={() => navigate(`/update-booking?b=${alert.bookingId}`)}>{strings.RETURN}</Button>
                 <Button size="small" variant="contained" onClick={() => {

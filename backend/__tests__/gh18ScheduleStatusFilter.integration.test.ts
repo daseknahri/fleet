@@ -96,7 +96,7 @@ describe('GH-18 schedule status filter', () => {
   it('shows the live-merged status (overdue, mileage trigger) on the unfiltered list', async () => {
     const res = await list()
     expect(res.status).toBe(200)
-    const row = (res.body as any[]).find((r) => String(r._id) === scheduleId)
+    const row = (res.body.rows as any[]).find((r) => String(r._id) === scheduleId)
     expect(row).toBeDefined()
     expect(row.status).toBe('overdue')
     expect(row.dueByMileage).toBe(true)
@@ -108,13 +108,13 @@ describe('GH-18 schedule status filter', () => {
   it('?status=overdue finds the row the stored status would have hidden', async () => {
     const res = await list('?status=overdue')
     expect(res.status).toBe(200)
-    expect((res.body as any[]).some((r) => String(r._id) === scheduleId)).toBe(true)
+    expect((res.body.rows as any[]).some((r) => String(r._id) === scheduleId)).toBe(true)
   })
 
   it('?status=upcoming excludes the row the stored status would have included', async () => {
     const res = await list('?status=upcoming')
     expect(res.status).toBe(200)
-    expect((res.body as any[]).some((r) => String(r._id) === scheduleId)).toBe(false)
+    expect((res.body.rows as any[]).some((r) => String(r._id) === scheduleId)).toBe(false)
   })
 
   it('?status=bogus is refused 400 (E2E-B strict filter, never ignored)', async () => {

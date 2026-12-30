@@ -640,7 +640,7 @@ describe('E2E C7 - maintenance complete-next', () => {
     const list = await appRequest(app).get(`/api/maintenance-schedules?car=${S.carId}`)
       .set(auth(S.ownerToken))
     expect(list.status).toBe(200)
-    const rows = Array.isArray(list.body) ? list.body : list.body.resultData || []
+    const rows = list.body.rows || []
     const next = rows.find((r: any) => r._id !== scheduleId)
     expect(next).toBeTruthy()
     expect(next.nextDueMileage).toBe(60320)

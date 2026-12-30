@@ -229,6 +229,16 @@ const Invoices = () => {
   const [drivers, setDrivers] = useState<bookcarsTypes.User[]>([])
   const [quoteKeyword, setQuoteKeyword] = useState('')
   const [quoteStatusFilter, setQuoteStatusFilter] = useState('')
+  // R29 (gap-hunt #5): quotes are one bounded server page; the
+  // keyword/status filters run server-side across every page.
+  // Refs mirror page/filter so the main load() (after quote
+  // actions) reloads the page the operator is looking at.
+  const [quotePage, setQuotePage] = useState(1)
+  const [quoteTotal, setQuoteTotal] = useState(0)
+  const [quoteLoading, setQuoteLoading] = useState(false)
+  const quotePageRef = React.useRef(1)
+  const quoteKeywordRef = React.useRef('')
+  const quoteStatusRef = React.useRef('')
   const [quoteDialogOpen, setQuoteDialogOpen] = useState(false)
   const [quoteEditId, setQuoteEditId] = useState<string | null>(null)
   const [qClientMode, setQClientMode] = useState<'registered' | 'free'>('free')
@@ -290,7 +300,7 @@ const Invoices = () => {
         ApprovalService.list({ subjectType: 'invoice', page: 1, size: 100 })
           .then((page) => page.rows)
           .catch(() => [] as ApprovalService.Approval[]),
-        QuoteService.list().catch(() => [] as Quote[]),
+        QuoteService.list({ page: quotePageRef.current, size: 50, keyword: quoteKeywordRef.current || undefined, status: (quoteStatusRef.current || undefined) as bookcarsTypes.QuoteStatus | undefined }).catch(() => null),
         // R19: walk every page - a car/driver past row 1,000 used
         // to vanish from the quote pickers silently.
         fetchAllPages((page, size) => CarService.getCars('', { suppliers: supplierIds }, page, size)).catch(() => null),
@@ -302,7 +312,12 @@ const Invoices = () => {
       setPickerPartial(Boolean(bookingResult?.fallback || carResult?.partial || driverResult?.partial))
       setPayments(Array.isArray(paymentRows) ? paymentRows : paymentRows?.rows || [])
       setApprovals(approvalRows || [])
-      setQuotes(quoteRows || [])
+      setQuotes(quoteRows?.rows || [])
+      setQuoteTotal(quoteRows?.total || 0)
+      if (quoteRows) {
+        quotePageRef.current = quoteRows.page
+        setQuotePage(quoteRows.page)
+      }
       setCars(carResult?.rows || [])
       setDrivers(driverResult?.rows || [])
     } catch (error) {
@@ -496,15 +511,45 @@ const Invoices = () => {
     await load(currentUser || undefined)
   }, '')
 
-  const filteredQuotes = useMemo(() => {
-    const needle = quoteKeyword.trim().toLowerCase()
-    return quotes.filter((quote) => {
-      if (quoteStatusFilter && quote.status !== quoteStatusFilter) return false
-      if (!needle) return true
-      return [quote.number || '', quoteClientName(quote), quoteCarLabel(quote), quoteContractLabel(quote)]
-        .some((value) => value.toLowerCase().includes(needle))
-    })
-  }, [quotes, quoteKeyword, quoteStatusFilter])
+  // R29 #5: rows already arrive filtered + bounded from the
+  // server; searching/filtering refetches page 1, the pager walks
+  // the truthful total. A page emptied by an action steps back.
+  const loadQuotes = useCallback(async (targetPage: number): Promise<void> => {
+    setQuoteLoading(true)
+    try {
+      const result = await QuoteService.list({
+        page: targetPage,
+        size: 50,
+        keyword: quoteKeywordRef.current || undefined,
+        status: (quoteStatusRef.current || undefined) as bookcarsTypes.QuoteStatus | undefined,
+      })
+      if (result.rows.length === 0 && result.total > 0 && targetPage > 1) {
+        await loadQuotes(Math.ceil(result.total / 50))
+        return
+      }
+      quotePageRef.current = result.page
+      setQuotePage(result.page)
+      setQuoteTotal(result.total)
+      setQuotes(result.rows)
+    } catch (error) {
+      helper.error(error)
+    } finally {
+      setQuoteLoading(false)
+    }
+  }, [])
+  const quoteFilterMountedRef = React.useRef(false)
+  React.useEffect(() => {
+    if (!quoteFilterMountedRef.current) {
+      quoteFilterMountedRef.current = true
+      return
+    }
+    quoteKeywordRef.current = quoteKeyword.trim()
+    quoteStatusRef.current = quoteStatusFilter
+    const timer = globalThis.setTimeout(() => {
+      void loadQuotes(1)
+    }, 300)
+    return () => globalThis.clearTimeout(timer)
+  }, [quoteKeyword, quoteStatusFilter, loadQuotes])
 
   const openQuoteCreate = () => {
     setQuoteEditId(null)
@@ -824,9 +869,9 @@ const Invoices = () => {
               </FormControl>
             </Box>
 
-            {loading ? (
+            {loading || quoteLoading ? (
               <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /><Typography>{strings.Q_LOADING}</Typography></Box>
-            ) : filteredQuotes.length === 0 ? (
+            ) : quotes.length === 0 ? (
               <Typography sx={{ p: 3 }}>{strings.Q_EMPTY}</Typography>
             ) : (
               <div className="agency-invoices__panel">
@@ -834,7 +879,7 @@ const Invoices = () => {
                   <span>{strings.Q_NUMBER}</span><span>{strings.CLIENT}</span><span>{strings.CAR}</span>
                   <span>{strings.STATUS}</span><span>{strings.TOTAL}</span><span />
                 </div>
-                {filteredQuotes.map((quote) => (
+                {quotes.map((quote) => (
                   <div key={quote._id} className="agency-invoices__row agency-invoices__grid agency-invoices__grid--quotes">
                     <span data-label={strings.Q_NUMBER}><strong>{quote.number || '—'}</strong><br /><small>{quoteContractLabel(quote)}</small></span>
                     <span data-label={strings.CLIENT}>{quoteClientName(quote)}</span>
@@ -869,6 +914,13 @@ const Invoices = () => {
                   </div>
                 ))}
               </div>
+            )}
+            {quoteTotal > 0 && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, justifyContent: 'flex-end', mt: 2 }}>
+                <Typography variant="body2">{`${(quotePage - 1) * 50 + 1}-${Math.min(quotePage * 50, quoteTotal)} / ${quoteTotal}`}</Typography>
+                <Button variant="outlined" size="small" disabled={loading || quoteLoading || busy || quotePage <= 1} onClick={() => void loadQuotes(quotePage - 1)}>{commonStrings.PREVIOUS_PAGE}</Button>
+                <Button variant="outlined" size="small" disabled={loading || quoteLoading || busy || quotePage * 50 >= quoteTotal} onClick={() => void loadQuotes(quotePage + 1)}>{commonStrings.NEXT_PAGE}</Button>
+              </Box>
             )}
           </>)}
 

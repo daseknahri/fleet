@@ -416,7 +416,7 @@ describe('F7 / W3 M-5 — work orders have an admin surface and link expenses', 
 
     const list = await get(ownerToken, '/api/maintenance-work-orders')
     expect(list.status).toBe(200)
-    const row = (list.body as Array<{ _id: string, expenseTotal: number, expenseCount: number }>)
+    const row = (list.body.rows as Array<{ _id: string, expenseTotal: number, expenseCount: number }>)
       .find((r) => r._id === workOrderId)
     expect(row?.expenseTotal).toBe(0)
     expect(row?.expenseCount).toBe(0)
@@ -432,7 +432,7 @@ describe('F7 / W3 M-5 — work orders have an admin surface and link expenses', 
     expenseId = created.body._id
 
     const list = await get(ownerToken, '/api/maintenance-work-orders')
-    const row = (list.body as Array<{ _id: string, expenseTotal: number, expenseCount: number }>)
+    const row = (list.body.rows as Array<{ _id: string, expenseTotal: number, expenseCount: number }>)
       .find((r) => r._id === workOrderId)
     expect(row?.expenseTotal).toBe(80)
     expect(row?.expenseCount).toBe(1)
@@ -460,7 +460,7 @@ describe('F7 / W3 M-5 — work orders have an admin surface and link expenses', 
     expect(updated.body.workOrder).toBeNull()
 
     const list = await get(ownerToken, '/api/maintenance-work-orders')
-    const row = (list.body as Array<{ _id: string, expenseTotal: number, expenseCount: number }>)
+    const row = (list.body.rows as Array<{ _id: string, expenseTotal: number, expenseCount: number }>)
       .find((r) => r._id === workOrderId)
     expect(row?.expenseTotal).toBe(0)
     expect(row?.expenseCount).toBe(0)
@@ -781,7 +781,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
     expect(created.body.effectiveNextDueMileage).toBe(50000)
 
     const listed = await get(ownerToken, '/api/maintenance-schedules')
-    const row = (listed.body as Array<{ _id: string, status: string, dueByMileage?: boolean, effectiveNextDueMileage?: number }>)
+    const row = (listed.body.rows as Array<{ _id: string, status: string, dueByMileage?: boolean, effectiveNextDueMileage?: number }>)
       .find((r) => r._id === scheduleId)
     expect(row?.status).toBe(types.MaintenanceScheduleStatus.Overdue)
     expect(row?.dueByMileage).toBe(true)
@@ -824,7 +824,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
     await MaintenanceSchedule.deleteMany({ car: m4car._id, _id: { $ne: scheduleId } })
     await MaintenanceSchedule.updateOne({ _id: scheduleId }, { status: types.MaintenanceScheduleStatus.Upcoming, lastServiceMileage: 40000 })
     const listed = await get(ownerToken, '/api/maintenance-schedules')
-    const row = (listed.body as Array<{ _id: string, status: string }>)
+    const row = (listed.body.rows as Array<{ _id: string, status: string }>)
       .find((r) => r._id === scheduleId)
     expect(row?.status).toBe(types.MaintenanceScheduleStatus.Overdue)
 
@@ -869,7 +869,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
     // Reopen the schedule so it is overdue by mileage again.
     await MaintenanceSchedule.updateOne({ _id: scheduleId }, { status: types.MaintenanceScheduleStatus.Upcoming, lastServiceMileage: 40000 })
     const listed = await get(ownerToken, '/api/maintenance-schedules')
-    const row = (listed.body as Array<{ _id: string, status: string }>)
+    const row = (listed.body.rows as Array<{ _id: string, status: string }>)
       .find((r) => r._id === scheduleId)
     expect(row?.status).toBe(types.MaintenanceScheduleStatus.Overdue)
 

@@ -13,6 +13,7 @@ import i18n from '../lang/i18n'
 import { agencySupplierId, isMechanicContext, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { isWorkOrderStale, staleWorkOrderCutoff, workOrderStaleDays } from '../utils/workOrderStale'
 import { resolveWorkClassification, SCHEDULE_MONEY_TYPES } from '../utils/maintenanceCategories'
+import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -163,7 +164,22 @@ export const list = async (req: Request, res: Response) => {
       const liveCarIds = (await Car.find({ ...scope(req), deletedAt: null }).select('_id').lean()).map((c) => c._id)
       query.car = { $in: liveCarIds }
     }
-    const rows = await MaintenanceWorkOrder.find(query).sort({ scheduledStart: 1, createdAt: -1 }).populate('car', 'name licensePlate').populate('supplier', 'fullName').populate('category', 'name systemKey active')
+    // R29 (gap-hunt #5) - one bounded server page (house paged
+    // shape): work orders grow monotonically and never archive.
+    // Status/stale filters above run in the query across every
+    // page; _id breaks scheduledStart ties. The expense totals
+    // aggregate only this page's ids, never the whole history.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error); return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const [totalRows, rows] = await Promise.all([
+      MaintenanceWorkOrder.countDocuments(query),
+      MaintenanceWorkOrder.find(query).sort({ scheduledStart: 1, createdAt: -1, _id: -1 })
+        .skip(paginationSkip(pagination)).limit(pagination.size)
+        .populate('car', 'name licensePlate').populate('supplier', 'fullName').populate('category', 'name systemKey active'),
+    ])
     // F7 / W3 M-5 — each work order carries the total amount and count
     // of the expenses linked to it, so the UI can show the cost of a
     // job without a second round-trip.
@@ -181,12 +197,12 @@ export const list = async (req: Request, res: Response) => {
     // the row label need it, and a count is not money). Owner /
     // Manager / Accountant / ReadOnly / Admin rows are unchanged.
     const mechanic = isMechanicContext(req.agency)
-    res.json(rows.map((row) => {
+    res.json(pagedResponse(rows.map((row) => {
       const obj = row.toObject() as unknown as Record<string, unknown>
       const total = byId.get(row._id.toString())
       const stale = isWorkOrderStale(row.status, row.scheduledStart)
       return { ...obj, ...(mechanic ? {} : { expenseTotal: total ? Number(total.total.toFixed(2)) : 0 }), expenseCount: total ? total.count : 0, stale, daysStale: stale ? workOrderStaleDays(row.scheduledStart) : 0 }
-    }))
+    }), totalRows, pagination))
   } catch (err) {
  logger.error(`[workOrder.list] ${i18n.t('ERROR')}`, err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
