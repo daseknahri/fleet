@@ -25,24 +25,36 @@
  * BC_BACKUP_RETENTION_DAYS (14), BC_BACKUP_RETENTION_MIN_KEEP (3),
  * BC_BACKUP_MAX_AGE_HOURS (36, health threshold), BC_BACKUP_OPLOG,
  * BC_BACKUP_MONGO_TOOLS (auto|local|docker), BC_BACKUP_MONGO_IMAGE
- * (mongo:7.0.12), BC_BACKUP_DOCKER_NETWORK.
+ * (mongo:7.0.12), BC_BACKUP_DOCKER_NETWORK,
+ * BC_BACKUP_LOCK_MAX_AGE_HOURS (6, stale-lock takeover threshold),
+ * BC_BACKUP_MIN_FREE_BYTES (1 GiB floor) and
+ * BC_BACKUP_FREE_SPACE_FACTOR (2, estimate multiplier) for the
+ * free-space precheck (R28 gap-hunt #4/#5).
  *
  * Flags: --dry-run, --allow-empty, --no-drill (never stamps),
- * --drill-only <backupDir>, --prune-only, --out-dir, --cdn-dir,
- * --stamp-file, --env-file, --allow-missing-files (explicit ack:
- * stamp without the CDN/files half - R27 gap-hunt #5; without it a
- * missing/unset BC_BACKUP_CDN_DIR fails and never stamps).
+ * --drill-only <backupDir>, --prune-only, --preflight (config +
+ * lock + free-space checks only: no dump, no drill, no stamp),
+ * --out-dir, --cdn-dir, --stamp-file, --env-file,
+ * --allow-missing-files (explicit ack: stamp without the CDN/files
+ * half - R27 gap-hunt #5; without it a missing/unset
+ * BC_BACKUP_CDN_DIR fails and never stamps).
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   backupDirName,
   backupFilesGateFailures,
   compareCounts,
+  DEFAULT_FREE_SPACE_FACTOR,
+  DEFAULT_LOCK_MAX_AGE_HOURS,
+  DEFAULT_MIN_FREE_BYTES,
+  evaluateBackupLock,
+  evaluateFreeSpace,
   dbNameFromUri,
   envNamesFromDotenvText,
   envNamesOnly,
@@ -64,7 +76,7 @@ const opt = (name) => {
 }
 
 if (flag('--help') || flag('-h')) {
-  console.log('Usage: node scripts/backup.mjs [--dry-run] [--allow-empty] [--no-drill] [--drill-only <dir>] [--prune-only] [--allow-missing-files]')
+  console.log('Usage: node scripts/backup.mjs [--dry-run] [--allow-empty] [--no-drill] [--drill-only <dir>] [--prune-only] [--preflight] [--allow-missing-files]')
   console.log('See docs/backup-restore-runbook.md (FR/EN) for config and scheduling.')
   process.exit(0)
 }
@@ -88,6 +100,12 @@ const dockerNetwork = (env.BC_BACKUP_DOCKER_NETWORK || '').trim()
 const toolsMode = (env.BC_BACKUP_MONGO_TOOLS || 'auto').trim().toLowerCase()
 const dryRun = flag('--dry-run')
 const allowMissingFiles = flag('--allow-missing-files')
+const lockMaxAgeHours = parsePositiveInt(env.BC_BACKUP_LOCK_MAX_AGE_HOURS, DEFAULT_LOCK_MAX_AGE_HOURS, 1, 168)
+const minFreeBytes = parsePositiveInt(env.BC_BACKUP_MIN_FREE_BYTES, DEFAULT_MIN_FREE_BYTES, 1, Number.MAX_SAFE_INTEGER)
+const freeSpaceFactor = (() => {
+  const n = Number(env.BC_BACKUP_FREE_SPACE_FACTOR)
+  return Number.isFinite(n) && n >= 1 && n <= 20 ? n : DEFAULT_FREE_SPACE_FACTOR
+})()
 
 const redact = (text) => {
   let out = String(text ?? '')
@@ -422,17 +440,124 @@ const pruneRetention = async () => {
 
 // --- main flows ---
 
+const pidAlive = (pid) => {
+  if (!pid || pid === process.pid) return pid === process.pid
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    // ESRCH: no such process. EPERM: exists, owned by someone else.
+    return err?.code === 'EPERM'
+  }
+}
+
+/**
+ * R28 (gap-hunt #4): a backup killed by reboot/OOM/docker-kill used
+ * to leave .backup.lock behind and brick every future nightly run
+ * until a human deleted it. Now a stale lock (age beyond
+ * BC_BACKUP_LOCK_MAX_AGE_HOURS, or same-host dead pid - decision in
+ * backup-lib evaluateBackupLock) is taken over LOUDLY: the old lock
+ * is renamed aside (atomic: only one taker wins the rename) and a
+ * fresh lock is created. A fresh/live lock still refuses hard.
+ * Release only removes the lock if it still carries our token, so
+ * a takeover by a later run is never undone by our exit.
+ */
 const acquireLock = async () => {
   await fsp.mkdir(backupRoot, { recursive: true })
   const lock = path.join(backupRoot, '.backup.lock')
-  try {
-    const handle = await fsp.open(lock, 'wx')
-    await handle.writeFile(`${process.pid} ${new Date().toISOString()}\n`)
-    await handle.close()
-  } catch {
-    fail(`another backup holds ${lock} — if no backup is running, delete the lock file and retry`)
+  const token = `${process.pid} ${new Date().toISOString()} ${os.hostname()}\n`
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const handle = await fsp.open(lock, 'wx')
+      await handle.writeFile(token)
+      await handle.close()
+      return async () => {
+        const current = await fsp.readFile(lock, 'utf8').catch(() => null)
+        if (current === token) await fsp.rm(lock, { force: true })
+      }
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err
+    }
+    const [content, stat] = await Promise.all([
+      fsp.readFile(lock, 'utf8').catch(() => ''),
+      fsp.stat(lock).catch(() => null),
+    ])
+    if (!stat) continue // holder released between create and read: retry
+    const parsedPid = Number.parseInt(String(content).trim().split(/\s+/)[0], 10)
+    const verdict = evaluateBackupLock({
+      content,
+      mtimeMs: stat.mtimeMs,
+      now: new Date(),
+      hostname: os.hostname(),
+      pidAlive: Number.isInteger(parsedPid) ? pidAlive(parsedPid) : null,
+      maxAgeMs: lockMaxAgeHours * 3600000,
+    })
+    if (verdict.state !== 'stale') {
+      fail(`another backup holds ${lock} (${verdict.reason}) - refusing to run concurrently; if that backup is truly dead, wait for the ${lockMaxAgeHours}h stale threshold or delete the lock file by hand`)
+    }
+    const aside = `${lock}.stale-${Date.now()}-${process.pid}`
+    try {
+      await fsp.rename(lock, aside)
+    } catch {
+      continue // another taker won the rename: re-evaluate their lock
+    }
+    log(`WARNING stale backup lock takeover: ${verdict.reason}; old lock moved to ${aside}, proceeding`)
   }
-  return async () => { await fsp.rm(lock, { force: true }) }
+  fail(`could not acquire ${lock} after repeated attempts - another backup is racing this one`)
+}
+
+/** Light size walk (stat only, no hashing) for the space estimate. */
+const dirSizeBytes = async (root) => {
+  let total = 0
+  const walk = async (dir) => {
+    let items
+    try {
+      items = await fsp.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const item of items) {
+      const full = path.join(dir, item.name)
+      if (item.isDirectory()) await walk(full)
+      else if (item.isFile()) total += (await fsp.stat(full).catch(() => ({ size: 0 }))).size
+    }
+  }
+  await walk(root)
+  return total
+}
+
+/**
+ * R28 (gap-hunt #5): free-space precheck before any dump/copy.
+ * Estimate = newest previous archive bytes + current files-dirs
+ * bytes; required = max(BC_BACKUP_MIN_FREE_BYTES floor, estimate x
+ * BC_BACKUP_FREE_SPACE_FACTOR). Unknown free space (statfs failed)
+ * refuses too - fail loud, no partial backup dir, no stamp.
+ */
+const freeSpacePrecheck = async () => {
+  await fsp.mkdir(backupRoot, { recursive: true })
+  let previousArchiveBytes = 0
+  for (const entry of await readBackupEntries()) {
+    try {
+      const manifest = JSON.parse(await fsp.readFile(path.join(backupRoot, entry.name, 'manifest.json'), 'utf8'))
+      previousArchiveBytes = Math.max(previousArchiveBytes, Number(manifest?.db?.archiveBytes) || 0)
+    } catch { /* unreadable manifest: estimate from files + floor */ }
+  }
+  let filesBytes = 0
+  if (!allowMissingFiles) filesBytes += await dirSizeBytes(cdnDir)
+  for (const dir of extraDirs) filesBytes += await dirSizeBytes(dir)
+  const estimateBytes = previousArchiveBytes + filesBytes
+  const stats = await fsp.statfs(backupRoot).catch(() => null)
+  const verdict = evaluateFreeSpace({
+    freeBytes: stats ? stats.bavail * stats.bsize : null,
+    estimateBytes,
+    minFreeBytes,
+    safetyFactor: freeSpaceFactor,
+  })
+  if (!verdict.ok) {
+    fail(`free-space precheck failed for ${backupRoot}: ${verdict.reason} - refusing to start a backup that could fill the disk (free space, prune verified backups, or lower BC_BACKUP_MIN_FREE_BYTES/BC_BACKUP_FREE_SPACE_FACTOR deliberately); stamp NOT updated`)
+  }
+  log(`free-space precheck ok: ${verdict.reason}`)
+  return verdict
 }
 
 const runBackup = async () => {
@@ -451,11 +576,13 @@ const runBackup = async () => {
   log(`target ${backupDir} retention=${retentionDays}d minKeep=${retentionMinKeep} healthMaxAge=${maxAgeHours}h`)
   if (dryRun) {
     log('dry-run: no dump, no drill, no stamp')
+    await freeSpacePrecheck()
     await pruneRetention()
     return
   }
   const release = await acquireLock()
   try {
+    await freeSpacePrecheck()
     await fsp.mkdir(backupDir, { recursive: true })
     const counts = await sourceCounts()
     const totalDocs = Object.values(counts).reduce((a, b) => a + b, 0)
@@ -557,9 +684,33 @@ const runDrillOnly = async (dir) => {
   }
 }
 
+/**
+ * R28: --preflight proves the scheduled job CAN run (config present,
+ * lock acquirable incl. stale takeover, disk has room) without
+ * dumping, drilling or stamping. Exit non-zero = tonight's backup
+ * would fail; wire it into monitoring next to the nightly job.
+ */
+const runPreflight = async () => {
+  if (!sourceUri) fail('BC_BACKUP_DB_URI (or BC_DB_URI) is required')
+  if (!cdnExplicit && !allowMissingFiles) {
+    fail('BC_BACKUP_CDN_DIR is not set (and no --cdn-dir): the nightly backup would refuse to stamp a files-less backup - set BC_BACKUP_CDN_DIR explicitly, or pass --allow-missing-files as a deliberate ack')
+  }
+  if (cdnExplicit && !(fs.existsSync(cdnDir) && fs.statSync(cdnDir).isDirectory())) {
+    fail(`BC_BACKUP_CDN_DIR configured but missing: ${cdnDir} (the nightly backup would fail and never stamp)`)
+  }
+  const release = await acquireLock()
+  try {
+    await freeSpacePrecheck()
+  } finally {
+    await release()
+  }
+  log('preflight ok: config present, lock acquirable, free space sufficient (no dump, no stamp)')
+}
+
 try {
   if (opt('--drill-only')) await runDrillOnly(opt('--drill-only'))
   else if (flag('--prune-only')) await pruneRetention()
+  else if (flag('--preflight')) await runPreflight()
   else await runBackup()
 } catch (err) {
   console.error(`[backup] FAILED: ${redact(err?.message || err)}`)

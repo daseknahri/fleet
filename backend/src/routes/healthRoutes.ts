@@ -5,6 +5,7 @@ import path from 'node:path'
 import * as databaseHelper from '../utils/databaseHelper'
 import * as env from '../config/env.config'
 import { evaluateBackupHealth } from '../utils/backupHealth'
+import { collectDiskHealth } from '../utils/diskHealth'
 import { redis } from '../config/redis'
 
 const routes = express.Router()
@@ -154,6 +155,25 @@ routes.get('/health', async (_req, res) => {
       }
       return evaluateBackupHealth(raw, new Date(), env.BACKUP_MAX_AGE_HOURS)
     })(),
+    // R28 (gap-hunt #5): free disk per volume (CDN uploads, logs /
+    // backup-stamp volume, backup dir when BC_BACKUP_DIR is set in
+    // the backend env). state 'low' under 10% free or 1 GiB,
+    // 'unknown' when statfs fails. Like backup/mail, disk state
+    // does NOT flip the HTTP status - a first deploy must still
+    // start; alert / deploy-verify on disk.state !== 'ok'. Labels
+    // and numbers only, never host paths (unauthenticated route).
+    disk: await collectDiskHealth([
+      { label: 'cdn', path: env.CDN_ROOT },
+      {
+        label: 'logs',
+        path: env.BACKUP_STAMP_FILE
+          ? path.dirname(env.BACKUP_STAMP_FILE)
+          : path.join(process.cwd(), 'logs'),
+      },
+      ...((process.env.BC_BACKUP_DIR || '').trim()
+        ? [{ label: 'backup', path: (process.env.BC_BACKUP_DIR || '').trim() }]
+        : []),
+    ]),
   }
   res.status(ok ? 200 : 503).send(body)
 })

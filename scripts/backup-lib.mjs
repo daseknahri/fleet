@@ -134,3 +134,98 @@ export const backupFilesGateFailures = (files, { allowMissingFiles = false } = {
     .filter((f) => !f || f.state !== 'copied')
     .map((f) => `files ${f?.label || '?'}: state ${f?.state || 'unknown'} (source ${f?.source || '?'}) - refusing to stamp a backup without its files`)
 }
+
+/**
+ * R28 (gap-hunt #4) - stale backup lock takeover decision (pure).
+ *
+ * Lock content written by scripts/backup.mjs: "<pid> <ISO> <hostname>"
+ * (hostname added R28; legacy locks are "<pid> <ISO>"). A lock is
+ * stale - safe to take over, loudly - when:
+ *  - its age (lock timestamp, else file mtime) exceeds maxAgeMs
+ *    (default 6h, far beyond any plausible dump+drill), OR
+ *  - it names THIS host and its pid is no longer alive.
+ * A fresh lock from another host, a fresh lock with a live pid, and
+ * a fresh unparsable lock are all LIVE: refuse, never steal. Pid
+ * liveness is only trusted for same-host locks - on a shared volume
+ * another host's pid means nothing locally, so those locks are
+ * judged by age alone.
+ */
+export const DEFAULT_LOCK_MAX_AGE_HOURS = 6
+
+export const parseBackupLock = (text) => {
+  const parts = String(text ?? '').trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return null
+  const pid = Number.parseInt(parts[0], 10)
+  const at = parts[1] ? new Date(parts[1]) : null
+  return {
+    pid: Number.isInteger(pid) && pid > 0 ? pid : null,
+    at: at && !Number.isNaN(at.getTime()) ? at : null,
+    hostname: parts[2] || null,
+  }
+}
+
+export const evaluateBackupLock = ({
+  content = '',
+  mtimeMs = null,
+  now = new Date(),
+  hostname = '',
+  pidAlive = null,
+  maxAgeMs = DEFAULT_LOCK_MAX_AGE_HOURS * 3600000,
+} = {}) => {
+  const lock = parseBackupLock(content)
+  const lockTimeMs = lock?.at ? lock.at.getTime() : (typeof mtimeMs === 'number' ? mtimeMs : null)
+  const ageMs = lockTimeMs === null ? null : now.getTime() - lockTimeMs
+  const base = { pid: lock?.pid ?? null, hostname: lock?.hostname ?? null, ageMs }
+  if (ageMs !== null && ageMs > maxAgeMs) {
+    return { ...base, state: 'stale', reason: `lock age ${Math.round(ageMs / 36000) / 100}h exceeds max ${Math.round(maxAgeMs / 36000) / 100}h` }
+  }
+  const sameHost = Boolean(lock?.hostname && hostname && lock.hostname === hostname)
+  if (sameHost && lock.pid && pidAlive === false) {
+    return { ...base, state: 'stale', reason: `lock pid ${lock.pid} on this host is not alive` }
+  }
+  if (!lock || (!lock.pid && !lock.at)) {
+    return { ...base, state: 'live', reason: 'lock content unparsable and not old enough to take over' }
+  }
+  return {
+    ...base,
+    state: 'live',
+    reason: sameHost
+      ? `lock pid ${lock.pid} on this host is alive or unverifiable`
+      : 'lock is fresh (other/unknown host: judged by age only)',
+  }
+}
+
+/**
+ * R28 (gap-hunt #5) - backup free-space precheck decision (pure).
+ * Required free space is the larger of an absolute floor and the
+ * estimated archive+files size times a safety factor, so a backup
+ * cannot be the thing that fills the disk it protects. Unknown
+ * free space (statfs failed) fails closed: refuse, never guess.
+ */
+export const DEFAULT_MIN_FREE_BYTES = 1024 * 1024 * 1024
+export const DEFAULT_FREE_SPACE_FACTOR = 2
+
+export const evaluateFreeSpace = ({
+  freeBytes = null,
+  estimateBytes = 0,
+  minFreeBytes = DEFAULT_MIN_FREE_BYTES,
+  safetyFactor = DEFAULT_FREE_SPACE_FACTOR,
+} = {}) => {
+  const floor = Number.isFinite(minFreeBytes) && minFreeBytes > 0 ? Math.floor(minFreeBytes) : DEFAULT_MIN_FREE_BYTES
+  const factor = Number.isFinite(safetyFactor) && safetyFactor >= 1 ? safetyFactor : DEFAULT_FREE_SPACE_FACTOR
+  const estimate = Number.isFinite(estimateBytes) && estimateBytes > 0 ? Math.floor(estimateBytes) : 0
+  const requiredBytes = Math.max(floor, Math.ceil(estimate * factor))
+  if (typeof freeBytes !== 'number' || !Number.isFinite(freeBytes) || freeBytes < 0) {
+    return { ok: false, requiredBytes, freeBytes: null, estimateBytes: estimate, reason: 'free space unknown (statfs failed) - refusing to start' }
+  }
+  const free = Math.floor(freeBytes)
+  return {
+    ok: free >= requiredBytes,
+    requiredBytes,
+    freeBytes: free,
+    estimateBytes: estimate,
+    reason: free >= requiredBytes
+      ? `free ${free} bytes >= required ${requiredBytes} bytes (estimate ${estimate} x${factor}, floor ${floor})`
+      : `free ${free} bytes < required ${requiredBytes} bytes (estimate ${estimate} x${factor}, floor ${floor})`,
+  }
+}

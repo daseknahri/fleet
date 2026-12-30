@@ -56,6 +56,12 @@ fill every `BC_SMTP_*`, set `BC_SMTP_MODE=real`, delete the
 - Deploy only from `ga-deploy`, only after hosted CI is green on
   that commit and the host gate is green-green; one redeploy, then
   verify `/health` reports the commit.
+  The gate is in the repo: `node scripts/deploy-verify.mjs
+  --base-url https://api.<domain> --deploy --expect-commit <head>
+  --env-file <coolify-env.txt> --backup-env-file <backup-job env>`
+  (health mail/backup/disk/indexes/commit + env brand23/price/
+  BC_SMTP-or-ack/backup stamp + backup-job `BC_BACKUP_CDN_DIR`);
+  exit 0 required before calling the deploy done.
 - No TEST data, no seed supplier name, on a paying client's stack.
   A new agency is created hidden (`publiclyListed=false` by default;
   legacy rows without the flag stay listed) and each new car starts

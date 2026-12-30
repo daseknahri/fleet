@@ -81,6 +81,29 @@ redeploy needed; preferred for scheduled jobs). Backup state does not
 flip `/health` to 503 — a first deploy must still start — so **alert on
 `state !== "ok"`**. The go-live pre-flight uses the same definition.
 
+### Disk signal, lock takeover, free-space precheck (R28)
+
+`/health` also reports `disk: { state, minFreePct, minFreeBytes,
+volumes: [{ label, state, freeBytes, totalBytes, freePct }] }` for the
+CDN, logs/backup-stamp and (when `BC_BACKUP_DIR` is set in the backend
+env) backup volumes, via `statfs`. `low` = under 10% free or 1 GiB;
+`unknown` = statfs failed. Like backup state it never flips HTTP to
+503 — alert on `disk.state !== "ok"`, and `scripts/deploy-verify.mjs`
+fails the deploy gate on `low` (and on `unknown` under `--deploy`).
+
+A backup killed by reboot/OOM/`docker kill` no longer bricks the
+schedule: `.backup.lock` carries pid + timestamp + hostname, and a
+stale lock (older than `BC_BACKUP_LOCK_MAX_AGE_HOURS`, default 6h, or
+same-host dead pid) is renamed aside and taken over with a loud log
+line. A fresh/live lock still refuses. Before any dump/copy the job
+runs a free-space precheck on `BC_BACKUP_DIR`: required free space is
+the larger of `BC_BACKUP_MIN_FREE_BYTES` and (previous archive +
+files-dirs bytes) x `BC_BACKUP_FREE_SPACE_FACTOR`; unknown free space
+refuses too. Any refusal exits non-zero and leaves the stamp
+untouched. `node scripts/backup.mjs --preflight` runs config + lock +
+free-space checks only (no dump, no stamp) — wire it into monitoring
+so a would-fail night is known before it happens.
+
 ### Configuration
 
 | env | default | notes |
@@ -98,6 +121,9 @@ flip `/health` to 503 — a first deploy must still start — so **alert on
 | `BC_BACKUP_OPLOG` | `false` | `true` on replica set for point-in-time |
 | `BC_BACKUP_DOCKER_NETWORK` | — | compose network so the tools container can reach `mongo` |
 | `BC_BACKUP_MONGO_IMAGE` | `mongo:7.0.12` | match the server major version |
+| `BC_BACKUP_LOCK_MAX_AGE_HOURS` | `6` | stale `.backup.lock` takeover threshold (R28) |
+| `BC_BACKUP_MIN_FREE_BYTES` | `1073741824` (1 GiB) | free-space precheck floor (R28) |
+| `BC_BACKUP_FREE_SPACE_FACTOR` | `2` | required free = max(floor, estimate x factor) (R28) |
 
 Retention only ever deletes **verified** backups past both limits.
 Unverified/partial dirs are kept and reported for manual review.
