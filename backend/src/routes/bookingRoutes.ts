@@ -2,7 +2,7 @@ import express from 'express'
 import routeNames from '../config/bookingRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
-import { checkoutRateLimiter } from '../middlewares/rateLimiter'
+import { checkoutRateLimiter, searchRateLimiter } from '../middlewares/rateLimiter'
 import * as bookingController from '../controllers/bookingController'
 import * as calendarController from '../controllers/calendarController'
 import * as bookingAmendmentController from '../controllers/bookingAmendmentController'
@@ -35,7 +35,16 @@ routes.route(routeNames.restore).post(authJwt.verifyToken, agencyAuth.requireAge
 routes.route(routeNames.getTrashed).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getTrashedBookings)
 routes.route(routeNames.trashWarning).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getBookingTrashWarning)
 routes.route(routeNames.deleteTempBooking).delete(checkoutRateLimiter, bookingController.deleteTempBooking)
-routes.route(routeNames.getBooking).get(authJwt.verifyTokenOptional, bookingController.getBooking)
+// R31 (gap-hunt #3): getBooking is a capability-check oracle
+// (sessionId/guest token) and was the only unbucketed guest
+// booking door. Search bucket, deliberately NOT checkout: staff
+// open booking detail all day (checkout burst 10 would 429 them)
+// and an anonymous getBooking loop must not drain the checkout
+// bucket of a shared-NAT IP and block real checkouts. Fail-open
+// like the other public reads; 30/min sustained still bounds
+// capability guessing, and reference+email lookup stays on the
+// checkout bucket (guestBookingLookup below).
+routes.route(routeNames.getBooking).get(authJwt.verifyTokenOptional, searchRateLimiter, bookingController.getBooking)
 routes.route(routeNames.getBookingId).get(checkoutRateLimiter, bookingController.getBookingId)
 routes.route(routeNames.guestBookingLookup).post(checkoutRateLimiter, bookingController.lookupGuestBooking)
 

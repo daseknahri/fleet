@@ -97,7 +97,13 @@ const withHealthServer = async (body: unknown, fn: (baseUrl: string) => Promise<
 const withVersionServers = async (fn: (adminUrl: string, frontendUrl: string) => Promise<void>) => {
   const servers: http.Server[] = []
   const start = async (component: string) => {
-    const server = http.createServer((_req, res) => {
+    const server = http.createServer((req, res) => {
+      // R31: fixed frontend nginx 404s /cdn (private CDN probe).
+      if (req.url?.startsWith('/cdn/')) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+        res.end('not found')
+        return
+      }
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ commit: 'abc1234deadbeef', component }))
     })

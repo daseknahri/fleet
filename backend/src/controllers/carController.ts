@@ -2830,7 +2830,14 @@ export const getCar = async (req: Request, res: Response) => {
  * conflict set as the create-time check (reservation predicate +
  * live Pending drafts), so what the picker shows as reserved is
  * exactly what a new booking would 409 on. Public read (same as
- * getCar): only from/to/status/reference, no customer data.
+ * getCar): from/to/status only, no customer data. R31 (gap-hunt
+ * #2): the booking reference is half of the guest credential
+ * pair (reference + driver email), so it is returned ONLY to
+ * the owning agency / platform admin - never to anonymous,
+ * customer or foreign-agency callers. A fully-hidden supplier's
+ * calendar is not public either (same rule as getCar: silent
+ * 204); a seed-name supplier's cars stay bookable, so their
+ * periods stay public without references.
  * `?exclude=<bookingId>` drops one booking (the row being edited).
  *
  * @export
@@ -2846,11 +2853,31 @@ export const getCarReservedPeriods = async (req: Request, res: Response) => {
       res.status(400).send('Invalid car')
       return
     }
-    const car = await Car.findOne({ _id: id, deletedAt: null }).select('_id').lean()
+    const car = await Car.findOne({ _id: id, deletedAt: null })
+      .select('_id supplier')
+      .populate<{ supplier: env.UserInfo }>('supplier', 'publiclyListed')
+      .lean()
     if (!car) {
       res.status(404).send('Car not found')
       return
     }
+    // R31 (gap-hunt #2): mirror getCar's caller split exactly -
+    // owning agency (supplier/staff of this car's agency) and
+    // platform admin see the calendar in full; everyone else
+    // gets no references, and a fully-hidden (or orphan) car's
+    // calendar is a silent 204, never a public booking list.
+    const sessionUser = req.user
+    const supplierDoc = (car.supplier || null) as typeof car.supplier | null
+    const isAgencyCaller = !!sessionUser
+      && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
+      && !!supplierDoc?._id
+      && supplierDoc._id.toString() === agencySupplierId(req)
+    const isAdminCaller = sessionUser?.type === bookcarsTypes.UserType.Admin
+    if ((!supplierDoc || isSupplierFullyHidden(supplierDoc)) && !isAgencyCaller && !isAdminCaller) {
+      res.sendStatus(204)
+      return
+    }
+    const includeReference = isAgencyCaller || isAdminCaller
     const now = new Date()
     const exclude = typeof req.query.exclude === 'string' && mongoose.isValidObjectId(req.query.exclude)
       ? new mongoose.Types.ObjectId(req.query.exclude)
@@ -2868,7 +2895,7 @@ export const getCarReservedPeriods = async (req: Request, res: Response) => {
         from: period.from,
         to: period.to,
         status: period.status,
-        reference: period.reference,
+        ...(includeReference ? { reference: period.reference } : {}),
       })),
     })
   } catch (err) {

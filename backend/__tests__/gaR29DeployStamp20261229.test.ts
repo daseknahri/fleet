@@ -147,7 +147,13 @@ const withServers = async (
 ) => {
   const servers: http.Server[] = []
   const start = async (reply: MockReply) => {
-    const server = http.createServer((_req, res) => {
+    const server = http.createServer((req, res) => {
+      // R31: fixed frontend nginx 404s /cdn (private CDN probe).
+      if (req.url?.startsWith('/cdn/')) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+        res.end('not found')
+        return
+      }
       res.writeHead(reply.status, { 'content-type': 'application/json' })
       res.end(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body))
     })

@@ -443,4 +443,39 @@ const assertVersionStamp = async (component, origin) => {
 await assertVersionStamp('admin', opt.adminUrl)
 await assertVersionStamp('frontend', opt.frontendUrl)
 
+// R31 (gap-hunt #1): the storefront must NOT serve the CDN volume.
+// The old frontend nginx `location /cdn { alias /var/www/cdn; }`
+// made contracts/licences/client+car documents/temp uploads
+// unauthenticated static files for anyone who ever saw a filename.
+// Probe the private DIRECTORY paths (a nonexistent filename 404s
+// on the leaky alias too, so it proves nothing): the fixed nginx
+// answers an explicit 404, the alias answers 403/301 for a
+// directory, and an SPA-fallback-only image answers 200 shell.
+// redirect:'manual' so a 301 directory redirect is seen, not
+// followed into a misleading final status.
+const assertPrivateCdnClosed = async (origin) => {
+  const name = 'frontend.privateCdn'
+  if (!origin) {
+    skip(name, 'no --frontend-url given; storefront private-CDN exposure unchecked')
+    return
+  }
+  const base = origin.replace(/\/+$/, '')
+  const dirs = ['licenses', 'contracts', 'temp', 'client-documents', 'car-documents']
+  const bad = []
+  for (const dir of dirs) {
+    const probeUrl = `${base}/cdn/bookcars/${dir}/`
+    try {
+      const res = await fetch(probeUrl, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(opt.timeoutMs) })
+      await res.text().catch(() => '')
+      if (res.status !== 404) bad.push(`${dir}/ HTTP ${res.status}`)
+    } catch (e) {
+      bad.push(`${dir}/ ${e.cause?.message || e.message}`)
+    }
+  }
+  bad.length
+    ? fail(name, `private CDN paths on the storefront do not 404 (${bad.join('; ')}) - the frontend nginx /cdn alias or SPA fallback is exposing the CDN volume (contracts/licences/documents); public media belongs on the API host only`)
+    : pass(name, 'private CDN directories 404 on the storefront (licenses/contracts/temp/client-documents/car-documents)')
+}
+await assertPrivateCdnClosed(opt.frontendUrl)
+
 printSummaryAndExit({ url, httpStatus, body, versionCommits })

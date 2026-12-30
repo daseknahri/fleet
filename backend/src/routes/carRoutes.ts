@@ -50,8 +50,11 @@ routes.route(routeNames.deleteCarDocument).delete(authJwt.verifyToken, pinAgency
 // registration order and /api/car/:id/:language would otherwise
 // swallow 'reserved-periods' as a language (the endpoint answered
 // 400 in the targeted gate).
-routes.route(routeNames.getCarReservedPeriods).get(authJwt.verifyTokenOptional, carController.getCarReservedPeriods)
-routes.route(routeNames.getCar).get(authJwt.verifyTokenOptional, carController.getCar)
+// R31 (gap-hunt #2/#3): the last optional-auth public reads join
+// the R30 search bucket (generous, fail-open) - reserved-periods
+// and getCar were unbucketed anonymous CPU/scrape levers.
+routes.route(routeNames.getCarReservedPeriods).get(authJwt.verifyTokenOptional, searchRateLimiter, carController.getCarReservedPeriods)
+routes.route(routeNames.getCar).get(authJwt.verifyTokenOptional, searchRateLimiter, carController.getCar)
 routes.route(routeNames.getCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet, { allowPlatformAdminAll: true }), carController.getCars)
 routes.route(routeNames.getBookingCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet), carController.getBookingCars)
 routes.route(routeNames.getFrontendCars).post(searchRateLimiter, carController.getFrontendCars)

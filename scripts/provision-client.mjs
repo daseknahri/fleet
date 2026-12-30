@@ -427,7 +427,8 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     '',
     '## 4. Seed the agency (no TEST data on a paying client)',
     '- [ ] Create the supplier/agency account with the real agency name (never the seed name); a new agency is created HIDDEN from the public storefront by default',
-    '- [ ] Publish only when setup + go-live checklist pass: admin supplier form, "Published on the public website" toggle ON (same toggle hides it again, reversible)',
+    `- [ ] Spot-check the private CDN is closed on THIS storefront (R31): \`curl -s -o /dev/null -w '%{http_code}' ${frontendHost}/cdn/bookcars/licenses/\` and the same for contracts/, temp/, client-documents/, car-documents/ must all print 404 (403/301/200 means the frontend is serving the CDN volume - contracts/licences/documents unauthenticated; deploy-verify frontend.privateCdn asserts the same). Public car/avatar images must still load from the API host`,
+  '- [ ] Publish only when setup + go-live checklist pass: admin supplier form, "Published on the public website" toggle ON (same toggle hides it again, reversible)',
     '- [ ] Each car starts unlisted too: turn on "Listed in search results" per car when its photos/price/papers are ready',
     '- [ ] Real WhatsApp number + RIB, fiscal identity (ICE/RC/IF/patente), insurance list the agency actually sells',
     ...(whatsappFromPhone

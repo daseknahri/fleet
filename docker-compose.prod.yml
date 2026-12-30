@@ -339,8 +339,11 @@ services:
     depends_on:
       bc-backend:
         condition: service_healthy
-    volumes:
-      - cdn:/var/www/cdn/bookcars
+    # R31 (gap-hunt #1): NO cdn volume on the frontend. It used to
+    # mount the whole CDN volume (private contracts/licences/
+    # documents included) for the nginx /cdn alias that is now a
+    # 404; public media is served by the backend API host. The
+    # volume itself and the backend mount above are unchanged.
 
 volumes:
   cdn:
