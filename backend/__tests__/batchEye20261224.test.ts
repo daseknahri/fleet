@@ -134,7 +134,11 @@ describe('wiring pins', () => {
 
   it('maintenance feedback + fail-closed gates + reverse ManageCash', () => {
     const maint = read('../admin/src/pages/Maintenance.tsx')
-    expect(maint).toContain('completionFeedbackForWorkOrder(saved, refreshedSchedules)')
+    // Work-order surface removed 29 Dec (exact shell): no job dialog,
+    // select or service call may come back on the Maintenance page.
+    expect(maint).not.toContain('MaintenanceWorkOrderService')
+    expect(maint).not.toContain('workOrderDialogOpen')
+    expect(maint).not.toContain('strings.WORK_ORDER}')
     expect(maint).toContain('completionFeedbackForService(result.nextSchedule)')
     expect(maint).toContain('const canManageExpenses = !!agencyPermissions?.loaded')
     expect(maint).toContain('AgencyPermission.ManageCash')

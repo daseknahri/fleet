@@ -20,36 +20,45 @@ const between = (s: string, a: string, b: string) => {
   return s.slice(i, j)
 }
 
-describe('app shape: nav is daily operator jobs, depth folded', () => {
+describe('exact shell: Home / Management / Schedule / Settings / Logout', () => {
+  // Exact-copy lane D (29 Dec 2026) supersedes the app-shape
+  // daily/finance drawer: top level is Home, Management, Schedule,
+  // Settings, Logout; GA depth folds into More tools. Integrator
+  // added the Cheques door (lane C surface) between Deposits and
+  // Reports. Clients is a floating button, never a drawer row.
   const header = read('admin/src/components/Header.tsx')
   const nav = between(header, 'const navSections', 'const normalizedFilter')
-  const daily = between(nav, "key: 'daily'", "key: 'finance'")
-  const finance = between(nav, "key: 'finance'", "key: 'fleet-people'")
+  const management = between(nav, "key: 'management'", "key: 'more-tools'")
+  const moreTools = nav.slice(nav.indexOf("key: 'more-tools'"))
 
-  test('daily section holds the everyday screens in job order', () => {
-    const order = ['/', '/bookings', '/cars', '/clients', '/calendar', '/maintenance', '/payments', '/reports', '/settings']
+  test('management holds the operator screens in exact order', () => {
+    const order = ['/cars', '/agents', '/bookings', '/maintenance?tab=to-pay', '/expenses', '/caisse', '/payments?tab=cautions', '/payments?tab=cheques', '/reports', '/expenses?tab=to-pay', '/payments']
     let at = -1
     for (const p of order) {
-      const i = daily.indexOf(`path: '${p}'`)
+      const i = management.indexOf(`path: '${p}'`)
       expect(i).toBeGreaterThan(at)
       at = i
     }
   })
 
-  test('money queues live in the collapsed finance section, not daily', () => {
-    for (const p of ['/approbations', '/whatsapp-payments', '/caisse', '/invoices']) {
-      expect(daily).not.toContain(`path: '${p}'`)
-      expect(finance).toContain(`path: '${p}'`)
+  test('GA depth lives in collapsed More tools, not Management', () => {
+    for (const p of ['/approbations', '/whatsapp-payments', '/invoices', '/trash', '/help']) {
+      expect(management).not.toContain(`path: '${p}'`)
+      expect(moreTools).toContain(`path: '${p}'`)
     }
-  })
-
-  test('drawer trimmed to 29 rows; about/tos/contact left the drawer', () => {
-    expect(nav.match(/\{ path:/g)).toHaveLength(29)
+    expect(nav).not.toContain("path: '/clients'")
     for (const p of ['/about', '/tos', '/contact']) {
       expect(nav).not.toContain(`path: '${p}'`)
     }
-    expect(nav).toContain("path: '/help'")
-    expect(nav).toContain("path: '/trash'")
+  })
+
+  test('drawer sections hold 11 management + 18 more-tools rows', () => {
+    expect(management.match(/\{ path:/g)).toHaveLength(11)
+    expect(moreTools.match(/\{ path:/g)).toHaveLength(18)
+    expect(header).toContain("path: '/'")
+    expect(header).toContain("path: '/calendar'")
+    expect(header).toContain("path: '/settings'")
+    expect(header).toContain("path: '/sign-out'")
   })
 })
 

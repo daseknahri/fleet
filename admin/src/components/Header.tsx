@@ -60,6 +60,7 @@ import {
   ReceiptLong as ExpensesIcon,
   TrendingUp as RevenuesIcon,
   Shield as DepositsIcon,
+  AccountBalanceWallet as ChequesIcon,
   CarRental as VehiclePaymentsIcon,
   RequestQuote as RecoveryIcon,
 } from '@mui/icons-material'
@@ -421,9 +422,10 @@ globalThis.clearTimeout(timer)
   // collapsed "More tools" section - routes and permission gates are
   // unchanged, nothing is deleted, the operator just never meets the
   // taxonomy first. Clients left the drawer: it is a floating button
-  // (with Search), like the reference shell. Cheques has no GA
-  // surface yet, so no fake door is shown; vehicle loan instalments
-  // live in Expenses (to-pay), which is where Vehicle payments lands.
+  // (with Search), like the reference shell. Cheques lands on the
+  // payments Cheques tab (bank-scope cheque payments; a deposit is
+  // still cash/wire only). Vehicle loan instalments live in
+  // Expenses (to-pay), which is where Vehicle payments lands.
   const primaryNavBefore: DrawerNavItem[] = [
     { path: '/', label: strings.HOME, icon: <HomeIcon />, visible: true },
   ]
@@ -452,6 +454,7 @@ globalThis.clearTimeout(timer)
         { path: '/expenses', label: strings.EXPENSES, icon: <ExpensesIcon />, visible: showMaintenance },
         { path: '/caisse', label: strings.MY_REVENUES, icon: <RevenuesIcon />, visible: showCash },
         { path: '/payments?tab=cautions', label: strings.DEPOSITS, icon: <DepositsIcon />, visible: showPayments, badge: moneyBadge },
+        { path: '/payments?tab=cheques', label: strings.CHEQUES, icon: <ChequesIcon />, visible: showPayments },
         { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
         { path: '/expenses?tab=to-pay', label: strings.VEHICLE_PAYMENTS, icon: <VehiclePaymentsIcon />, visible: showMaintenance },
         { path: '/payments', label: strings.RECOVERY, icon: <RecoveryIcon />, visible: showPayments },
@@ -649,7 +652,11 @@ globalThis.clearTimeout(timer)
                             {visibleItems.map((item) => (
                               <ListItem disablePadding key={item.path}>
                                 <ListItemButton
-                                  selected={location.pathname === item.path.split('?')[0] && (item.path === '/payments' ? !location.search.includes('tab=cautions') : item.path !== '/expenses' || !location.search.includes('tab=to-pay'))}
+                                  selected={location.pathname === item.path.split('?')[0] && (item.path.includes('?tab=')
+                                    ? location.search.includes(item.path.split('?')[1])
+                                    : item.path === '/payments'
+                                      ? !location.search.includes('tab=cautions') && !location.search.includes('tab=cheques')
+                                      : item.path !== '/expenses' || !location.search.includes('tab=to-pay'))}
                                   onClick={() => {
                                     navigate(item.path)
                                     handleSideMenuClose()
