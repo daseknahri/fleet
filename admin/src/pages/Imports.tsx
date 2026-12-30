@@ -51,6 +51,7 @@ const Imports = () => {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [actionError, setActionError] = useState('')
+  const [retention, setRetention] = useState<ImportService.RetentionReport | null>(null)
 
   const entity = visible[Math.min(tab, Math.max(visible.length - 1, 0))]
 
@@ -121,6 +122,16 @@ const Imports = () => {
                 }}
               >
                 {strings.TEMPLATE}
+              </Button>
+              <Button
+                variant="outlined"
+                startIcon={<DownloadRoundedIcon />}
+                disabled={isAdmin && !pickedSupplier}
+                onClick={() => {
+                  ImportService.downloadExportCsv(entity.key, effectiveSupplier).catch((err) => setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR)))
+                }}
+              >
+                {strings.EXPORT_CSV}
               </Button>
               <Button variant="outlined" component="label" startIcon={<UploadFileRoundedIcon />}>
                 {strings.FILE}
@@ -195,6 +206,33 @@ const Imports = () => {
                       ))}
                     </TableBody>
                   </Table>
+                )}
+              </Box>
+            )}
+            {(!agencyPermissions?.loaded || agencyPermissions.can(AgencyPermission.ManagePrivateDocuments) || isAdmin) && (
+              <Box className="imports-retention">
+                <Typography variant="h6">{strings.RETENTION_TITLE}</Typography>
+                <Typography variant="body2" className="imports-hint">{strings.RETENTION_HINT}</Typography>
+                <Button
+                  variant="outlined"
+                  disabled={isAdmin && !pickedSupplier}
+                  onClick={() => {
+                    ImportService.getRetentionReport(effectiveSupplier)
+                      .then((data) => setRetention(data))
+                      .catch((err) => setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR)))
+                  }}
+                >
+                  {strings.RETENTION_LOAD}
+                </Button>
+                {retention && retention.agencies[0] && (
+                  <Box className="imports-chips">
+                    <Chip label={`${strings.RETENTION_TOTAL}: ${retention.total}`} />
+                    <Chip color={retention.wouldBeEligible > 0 ? 'warning' : 'success'} label={`${strings.RETENTION_ELIGIBLE}: ${retention.wouldBeEligible}`} />
+                    <Chip label={`${strings.RETENTION_IDENTITY}: ${retention.agencies[0].kinds.identity?.wouldBeEligible ?? 0}/${retention.agencies[0].kinds.identity?.total ?? 0}`} />
+                    <Chip label={`${strings.RETENTION_LICENCE}: ${retention.agencies[0].kinds.licence?.wouldBeEligible ?? 0}/${retention.agencies[0].kinds.licence?.total ?? 0}`} />
+                    <Chip label={`${strings.RETENTION_INSPECTION}: ${retention.agencies[0].kinds.inspection?.wouldBeEligible ?? 0}/${retention.agencies[0].kinds.inspection?.total ?? 0}`} />
+                    <Chip label={`${strings.RETENTION_OTHER}: ${retention.agencies[0].kinds.other?.wouldBeEligible ?? 0}/${retention.agencies[0].kinds.other?.total ?? 0}`} />
+                  </Box>
                 )}
               </Box>
             )}

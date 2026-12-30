@@ -49,6 +49,7 @@ import signingRoutes from './routes/signingRoutes'
 import inspectionUploadRoutes from './routes/inspectionUploadRoutes'
 import reportRoutes from './routes/reportRoutes'
 import importRoutes from './routes/importRoutes'
+import dataRightsRoutes from './routes/dataRightsRoutes'
 import globalSearchRoutes from './routes/globalSearchRoutes'
 import clientCreditRoutes from './routes/clientCreditRoutes'
 import healthRoutes from './routes/healthRoutes'
@@ -166,6 +167,7 @@ app.use('/', approvalRoutes)
 app.use('/', contractOperationRoutes)
 app.use('/', reportRoutes)
 app.use('/', importRoutes)
+app.use('/', dataRightsRoutes)
 app.use('/', globalSearchRoutes)
 app.use('/', clientCreditRoutes)
 app.use('/', commercialRoutes)

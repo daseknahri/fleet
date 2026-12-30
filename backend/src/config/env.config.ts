@@ -572,6 +572,30 @@ export const CDN_USERS_PRIVATE = path.join(path.dirname(CDN_USERS), 'users-priva
  * @type {string}
  */
 export const CDN_LOCATIONS_PRIVATE = path.join(path.dirname(CDN_LOCATIONS), 'locations-private')
+/**
+ * R34 gap-hunt #2 - retention REPORT thresholds in days, per
+ * document kind (identity = CIN/passport scans, licence, inspection
+ * media, other client documents). Report-only: these numbers only
+ * decide what the retention report names as "would be eligible";
+ * nothing is deleted by them. The actual retention periods are an
+ * owner/legal ruling - the defaults are deliberately conservative
+ * (long): identity/licence/other 1825d (5 years, the Moroccan
+ * accounting horizon), inspection 1095d (3 years). Invalid or
+ * non-positive values fall back to the default; clamped 30d-20y.
+ *
+ * @type {number}
+ */
+const retentionDays = (name: string, fallback: number): number => {
+  const parsed = Number.parseInt(__env__(name, false, String(fallback)), 10)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback
+  }
+  return Math.min(Math.max(parsed, 30), 7300)
+}
+export const RETENTION_IDENTITY_DAYS = retentionDays('BC_RETENTION_IDENTITY_DAYS', 1825)
+export const RETENTION_LICENCE_DAYS = retentionDays('BC_RETENTION_LICENCE_DAYS', 1825)
+export const RETENTION_INSPECTION_DAYS = retentionDays('BC_RETENTION_INSPECTION_DAYS', 1095)
+export const RETENTION_OTHER_DAYS = retentionDays('BC_RETENTION_OTHER_DAYS', 1825)
 
 /**
  * Allowed maintenance receipt extensions.

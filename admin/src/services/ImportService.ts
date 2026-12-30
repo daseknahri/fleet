@@ -43,3 +43,57 @@ export const importFile = (
     .post(`/api/imports/${entity}`, form, { withCredentials: true, params: supplier ? { supplier } : undefined })
     .then((res) => res.data)
 }
+
+// R34 gap-hunt #3 - entity CSV export (same columns as the import
+// template). Gated server-side by the entity's READ permission;
+// field masking mirrors the read surfaces.
+export const downloadExportCsv = async (entity: ImportEntityName, supplier?: string): Promise<number> => {
+  const res = await axiosInstance.get(`/api/exports/${entity}`, {
+    withCredentials: true,
+    responseType: 'blob',
+    params: supplier ? { supplier } : undefined,
+  })
+  const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `gestion-auto-export-${entity}.csv`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.URL.revokeObjectURL(url)
+  return res.status
+}
+
+// R34 gap-hunt #2 - retention report (report-only counts).
+export interface RetentionKindStats {
+  total: number
+  totalBytes: number
+  wouldBeEligible: number
+  wouldBeEligibleBytes: number
+  oldestAt: string | null
+  missingFiles: number
+  unknownAge: number
+}
+
+export interface RetentionReport {
+  mode: 'report-only'
+  generatedAt: string
+  thresholdsDays: Record<string, number>
+  agencies: {
+    supplierId: string
+    kinds: Record<string, RetentionKindStats>
+    total: number
+    wouldBeEligible: number
+    wouldBeEligibleBytes: number
+  }[]
+  total: number
+  wouldBeEligible: number
+  wouldBeEligibleBytes: number
+}
+
+export const getRetentionReport = (supplier?: string): Promise<RetentionReport> => axiosInstance
+  .get('/api/retention-report', {
+    withCredentials: true,
+    params: supplier ? { supplier } : undefined,
+  })
+  .then((res) => res.data)
