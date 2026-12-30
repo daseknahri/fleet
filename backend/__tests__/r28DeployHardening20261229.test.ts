@@ -21,7 +21,7 @@ import { describe, expect, test } from '@jest/globals'
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
-const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8')
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n')
 
 const BASE_ARGS = {
   slug: 'agency2',
