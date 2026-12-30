@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express'
-import { resolveRequestLanguage, tForRequest } from './apiError'
+import { resolveRequestLanguage } from './apiError'
 
 // R23 — backend error i18n sweep. Inventory (2026-12-14): 625 distinct
 // literal error strings at 963 `res.status(4xx/5xx).send(...)` sites,
