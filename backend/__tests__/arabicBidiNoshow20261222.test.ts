@@ -114,8 +114,13 @@ describe('admin bidi + queue heading source contract', () => {
 
   test('shared admin dates carry a first-strong isolate in Arabic', () => {
     expect(format).toContain('export const isolateBidi')
-    expect(format).toContain('\\u2068')
-    expect(format).toContain('isolateBidi(new Intl.DateTimeFormat(uiLocale()')
+    // R31: the isolate itself moved to the pure agencyDateCore
+    // (format.ts binds it to the signed-in language); pin both halves.
+    const core = readRepo('admin/src/utils/agencyDateCore.ts')
+    expect(core).toContain('\\u2068')
+    expect(format).toContain('isolateBidiForLanguage(text, UserService.getLanguage())')
+    expect(format).toContain('isolateBidi(formatAgencyDateTimeValue(value, uiLocale()))')
+    expect(format).toContain('isolateBidi(formatAgencyDateValue(value, uiLocale()))')
     // Amounts were already LTR-isolated; keep that rule pinned.
     expect(format).toContain('\\u2066')
   })

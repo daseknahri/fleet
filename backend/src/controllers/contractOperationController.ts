@@ -737,7 +737,7 @@ throw new Error('CONTRACT_OPERATION_FAILED')
  res.status(404).send('Contract not found'); return 
 }
     if (code === 'TRASHED') {
- res.status(409).send(trashedMessage('booking')); return 
+ await cleanupTemp(); res.status(409).send(trashedMessage('booking')); return 
 }
     if (code === 'PHOTO_REQUIRED') {
  res.status(400).send(`A photo is required for the ${type === bookcarsTypes.InspectionType.Handover ? 'handover' : 'return'} inspection`); return 
@@ -825,14 +825,21 @@ export const uploadFile = async (req: Request, res: Response) => {
   // R31 (gap-hunt #4): the upload lands in a temp file on disk
   // (diskStorage, mirroring inspection-upload), never in heap. Only
   // the sniff head is read into memory; the stored file is a
-  // copyFile. The temp file is unlinked in `finally`, so success,
-  // every refusal and every error leave tmpdir clean.
+  // copyFile. The temp file is unlinked BEFORE the response is
+  // sent (finally is only the backstop): a finally-only unlink
+  // races the client, which can observe the temp file after a
+  // refusal response under load (full-Jest shard failure).
+  const cleanupTemp = async () => {
+    if (req.file?.path) {
+      await fs.unlink(req.file.path).catch(() => undefined)
+    }
+  }
   try {
     const booking = await bookingScope(req)
     const file = req.file
     // Wave 2.8 (C6) — no file may be added to a Cancelled/Void contract.
     if (!isLiveBooking(booking) || !file || !file.originalname || !file.path) {
- res.status(404).send('Contract or file not found'); return
+ await cleanupTemp(); res.status(404).send('Contract or file not found'); return
 }
     // GA-PAR-22: no file may be added to a trashed contract.
     if (booking.deletedAt) {
@@ -856,7 +863,7 @@ export const uploadFile = async (req: Request, res: Response) => {
       await handle.close()
     }
     if (!allowedExt.includes(ext) || file.size <= 0 || file.size > maxBytes || !contentMatchesExtension(head.subarray(0, bytesRead), ext)) {
- res.status(400).send(isVideo ? 'Invalid video file (MP4/MOV/WebM, max 50 MB)' : 'Invalid contract file'); return
+ await cleanupTemp(); res.status(400).send(isVideo ? 'Invalid video file (MP4/MOV/WebM, max 50 MB)' : 'Invalid contract file'); return
 }
     // R16 P2-8 — bind kind (+ inspection type for signatures) into
     // the stored filename; the client echo alone proved nothing.
@@ -867,18 +874,19 @@ export const uploadFile = async (req: Request, res: Response) => {
     const inspectionType = req.body?.inspectionType
     if (kind === 'signature') {
       if (inspectionType !== bookcarsTypes.InspectionType.Handover && inspectionType !== bookcarsTypes.InspectionType.Return) {
- res.status(400).send('A signature upload must declare its inspection type (handover or return)'); return
+ await cleanupTemp(); res.status(400).send('A signature upload must declare its inspection type (handover or return)'); return
 }
       if (!['.jpg', '.jpeg', '.png'].includes(ext)) {
- res.status(400).send('A signature must be a PNG or JPEG image so it can be embedded in the contract PDF'); return
+ await cleanupTemp(); res.status(400).send('A signature must be a PNG or JPEG image so it can be embedded in the contract PDF'); return
 }
     }
     const prefix = kind === 'signature' ? `signature-${inspectionType}-` : kind === 'video' ? 'video-' : 'photo-'
     const filename = `${prefix}${crypto.randomUUID()}${ext}`
     await fs.copyFile(file.path, contractFile(String(booking._id), filename), fs.constants.COPYFILE_EXCL)
+    await cleanupTemp()
     res.status(201).json({ filename, kind, ...(kind === 'signature' ? { inspectionType } : {}) })
   } catch (err) {
- logger.error('[contractOperations.uploadFile]', err); res.status(400).send('Unable to upload contract file')
+ logger.error('[contractOperations.uploadFile]', err); await cleanupTemp(); res.status(400).send('Unable to upload contract file')
   } finally {
     if (req.file?.path) {
       await fs.unlink(req.file.path).catch(() => undefined)
