@@ -281,10 +281,10 @@ setCars([])
     timeZone: AGENCY_TIME_ZONE, day: 'numeric', month: 'short',
   }), [locale])
   // Opfix25 B - planned 00:00 is date-only: never title/tooltip 00:00.
-  const plannedTime = (ms: number) => (isAgencyMidnight(new Date(ms)) ? t.timeToConfirm : isolateBidi(timeFmt.format(new Date(ms))))
-  const plannedDateTime = (ms: number) => (isAgencyMidnight(new Date(ms))
+  const plannedTime = useCallback((ms: number) => (isAgencyMidnight(new Date(ms)) ? t.timeToConfirm : isolateBidi(timeFmt.format(new Date(ms)))), [t.timeToConfirm, timeFmt])
+  const plannedDateTime = useCallback((ms: number) => (isAgencyMidnight(new Date(ms))
     ? `${isolateBidi(dateFmt.format(new Date(ms)))} · ${t.timeToConfirm}`
-    : isolateBidi(dateTimeFmt.format(new Date(ms))))
+    : isolateBidi(dateTimeFmt.format(new Date(ms)))), [t.timeToConfirm, dateFmt, dateTimeFmt])
 
   const events = useMemo<CalEvent[]>(() => {
     const list: CalEvent[] = bookings.map((booking) => {
@@ -345,7 +345,7 @@ continue
       })
     }
     return list.sort((a, b) => a.fromMs - b.fromMs)
-  }, [bookings, schedules, dateBlocks, timeFmt, dateTimeFmt, dateFmt, t.maintenance, t.agencyClosed, t.carBlocked, t.deletedCar, t.deletedClient, t.deliverTo, t.collectFrom, t.timeToConfirm])
+  }, [bookings, schedules, dateBlocks, timeFmt, t.maintenance, t.agencyClosed, t.carBlocked, t.deletedCar, t.deletedClient, t.deliverTo, t.collectFrom, plannedTime, plannedDateTime])
 
   const eventsOn = useCallback((d: AgencyDate) => {
     const b = boundsOf(d)
