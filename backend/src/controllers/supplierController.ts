@@ -6,7 +6,7 @@ import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import { nanoid } from 'nanoid'
 import * as bookcarsTypes from ':bookcars-types'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import * as env from '../config/env.config'
 import User from '../models/User'
 import NotificationCounter from '../models/NotificationCounter'
@@ -17,7 +17,7 @@ import Car from '../models/Car'
 import DateBasedPrice from '../models/DateBasedPrice'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
@@ -87,8 +87,8 @@ export const validate = async (req: Request, res: Response) => {
       res.sendStatus(200)
     }
   } catch (err) {
-    logger.error(`[supplier.validate] ${i18n.t('ERROR')} ${fullName}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.validate] ${tDefault('ERROR')} ${fullName}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -307,8 +307,8 @@ export const update = async (req: Request, res: Response) => {
     logger.error('[supplier.update] Supplier not found:', _id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[supplier.update] ${i18n.t('ERROR')} ${_id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.update] ${tDefault('ERROR')} ${_id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -569,8 +569,8 @@ export const deleteSupplier = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[supplier.delete] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.delete] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -689,8 +689,8 @@ export const getSupplier = async (req: Request, res: Response) => {
       printSettings,
     }, fiscalAccess))
   } catch (err) {
-    logger.error(`[supplier.getSupplier] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.getSupplier] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -771,8 +771,8 @@ export const getSuppliers = async (req: Request, res: Response) => {
 
     res.json(data)
   } catch (err) {
-    logger.error(`[supplier.getSuppliers] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.getSuppliers] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -825,8 +825,8 @@ export const getAllSuppliers = async (req: Request, res: Response) => {
 
     res.json(data)
   } catch (err) {
-    logger.error(`[supplier.getAllSuppliers] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.getAllSuppliers] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1113,8 +1113,8 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
       .map(({ publiclyListed, ...supplier }) => supplier)
     res.json(listed)
   } catch (err) {
-    logger.error(`[supplier.getFrontendSuppliers] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.getFrontendSuppliers] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1271,8 +1271,8 @@ export const getAdminSuppliers = async (req: Request, res: Response) => {
 
     res.json(data)
   } catch (err) {
-    logger.error(`[supplier.getAdminSuppliers] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.getAdminSuppliers] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1317,8 +1317,8 @@ export const createContract = async (req: Request, res: Response) => {
     await asyncFs.writeFile(filepath, req.file.buffer)
     res.json(filename)
   } catch (err) {
-    logger.error(`[supplier.createContract] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.createContract] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1395,8 +1395,8 @@ export const updateContract = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[supplier.updateContract] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.updateContract] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1445,8 +1445,8 @@ export const deleteContract = async (req: Request, res: Response) => {
     }
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[supplier.deleteContract] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.deleteContract] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1524,8 +1524,8 @@ export const uploadStamp = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[supplier.uploadStamp] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.uploadStamp] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1569,8 +1569,8 @@ export const deleteStamp = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[supplier.deleteStamp] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.deleteStamp] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1613,8 +1613,8 @@ export const getStamp = async (req: Request, res: Response) => {
     const ext = path.extname(supplier.stampFile).toLowerCase()
     res.type(ext === '.png' ? 'image/png' : 'image/jpeg').set('Cache-Control', 'private, no-store').sendFile(target)
   } catch (err) {
-    logger.error(`[supplier.getStamp] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.getStamp] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1659,7 +1659,7 @@ export const deleteTempContract = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[supplier.deleteTempContract] ${i18n.t('ERROR')} ${file}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[supplier.deleteTempContract] ${tDefault('ERROR')} ${file}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

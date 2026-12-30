@@ -6,7 +6,7 @@ import Approval from '../models/Approval'
 import User from '../models/User'
 import * as logger from '../utils/logger'
 import * as env from '../config/env.config'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import ContractCharge from '../models/ContractCharge'
 import Booking from '../models/Booking'
@@ -283,7 +283,7 @@ export const list = async (req: Request, res: Response) => {
     const enriched = await withSubjectUrls(await withNames(rows), resolveRequestLanguage(req))
     res.json({ ...pagedResponse(enriched, total, pagination), pendingTotal })
   } catch (err) {
-    logger.error('[approval.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[approval.list]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 export const create = async (req: Request, res: Response) => {
@@ -393,7 +393,7 @@ export const create = async (req: Request, res: Response) => {
     if ((err as { code?: number })?.code === 11000) {
       res.status(409).send('A pending approval already exists for this subject'); return
     }
- logger.error('[approval.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[approval.create]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 type ApprovalDoc = NonNullable<Awaited<ReturnType<typeof Approval.findOne>>>
@@ -797,6 +797,6 @@ res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner 
     await afterChargeApproved(approval)
     res.json((await withSubjectUrls(await withNames([approval.toObject()]), resolveRequestLanguage(req)))[0])
   } catch (err) {
- logger.error('[approval.decide]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[approval.decide]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }

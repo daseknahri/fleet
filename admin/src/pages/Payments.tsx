@@ -26,8 +26,8 @@ import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
-import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, MAX_MONEY_AMOUNT } from '@/utils/format'
-import { buildWhatsAppUrl, formatTemplate } from '@/utils/whatsapp'
+import { formatAmount as formatSharedAmount, formatAmountForLanguage, formatDate as formatAgencyDate, formatDateForLanguage, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { buildWhatsAppUrl, clientTemplate, formatTemplate } from '@/utils/whatsapp'
 import { strings as dashboardStrings } from '@/lang/dashboard'
 import BookingPickerAutocomplete from '@/components/BookingPickerAutocomplete'
 import { mergePickerRows } from '@/components/bookingPickerSearch'
@@ -898,19 +898,21 @@ const Payments = () => {
   }
 
   // Car-Pro R2 — WhatsApp chase on the receivables row: prefilled
-  // balance + due date in the operator's language (fr/ar first-class),
-  // opened in the operator's own WhatsApp. The click logs a CONTACT
+  // balance + due date in the CLIENT's stored language (R32 gap-hunt
+  // #6; operator language only when the client has none), opened in
+  // the operator's own WhatsApp. The click logs a CONTACT
   // (context receivables-chase) — never a payment, never money moved.
   const chaseUrlFor = (row: ReceivableRow): string | null => {
     const driver = row.booking?.driver
     const phone = driver && typeof driver !== 'string' ? driver.phone : undefined
+    const clientLanguage = driver && typeof driver !== 'string' ? driver.language : undefined
     const due = row.paymentDueAt || row.dueAt || row.booking.to
-    const message = formatTemplate(strings.WA_CHASE_MSG, {
+    const message = formatTemplate(clientTemplate(strings, 'WA_CHASE_MSG', clientLanguage), {
       client: customerName(row.booking),
       reference: bookingLabel(row.booking),
-      amount: formatAmount(row.outstandingBalance + row.depositDue),
+      amount: formatAmountForLanguage(row.outstandingBalance + row.depositDue, row.currency || 'MAD', clientLanguage),
       currency: row.currency || 'MAD',
-      due: due ? formatDate(new Date(due)) : '—',
+      due: due ? formatDateForLanguage(new Date(due), clientLanguage) : '—',
     })
     return buildWhatsAppUrl(phone, message)
   }

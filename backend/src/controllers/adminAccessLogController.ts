@@ -1,11 +1,11 @@
 import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { Request, Response } from 'express'
 import escapeStringRegexp from 'escape-string-regexp'
 import AdminAccessLog from '../models/AdminAccessLog'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { accessLogRowKey } from '../utils/accessLogDedupe'
 
@@ -93,7 +93,7 @@ export const list = async (req: Request, res: Response) => {
       boundary: { prevKey: boundaryKey(prevRow), nextKey: boundaryKey(nextRow) },
     })
   } catch (err) {
-    logger.error(`[adminAccessLog.list] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[adminAccessLog.list] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

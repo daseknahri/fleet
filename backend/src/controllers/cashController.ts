@@ -1,6 +1,6 @@
 import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { CSV_BOM, CSV_EOL, escapeCsvCell as escapeCsv } from '../utils/csv'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -10,7 +10,7 @@ import RentalPayment from '../models/RentalPayment'
 import Booking from '../models/Booking'
 import User from '../models/User'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { normalizeLedgerAmount } from '../utils/ledger'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
@@ -89,7 +89,7 @@ export const listSessions = async (req: Request, res: Response) => {
     const sessions = await CashSession.find(filter).sort({ openedAt: -1, _id: -1 }).skip(paginationSkip(pagination)).limit(pagination.size)
     res.json(pagedResponse(sessions, total, pagination))
 } catch (err) {
- logger.error('[cash.listSessions]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[cash.listSessions]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -99,7 +99,7 @@ export const current = async (req: Request, res: Response) => {
     const session = await CashSession.findOne({ ...getScope(req), account, status: bookcarsTypes.CashSessionStatus.Open }).sort({ openedAt: -1 })
     res.json(session || null)
   } catch (err) {
- logger.error('[cash.current]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[cash.current]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -167,7 +167,7 @@ export const open = async (req: Request, res: Response) => {
       res.status(409).send('An open cash session already exists')
       return
     }
- logger.error('[cash.open]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[cash.open]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -196,7 +196,7 @@ export const previousClose = async (req: Request, res: Response) => {
       currency: previous.currency,
     })
   } catch (err) {
-    logger.error('[cash.previousClose]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[cash.previousClose]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -252,7 +252,7 @@ export const listMovements = async (req: Request, res: Response) => {
     const movements = await CashMovement.find(filter).sort({ date: -1, createdAt: -1, _id: -1 }).skip(paginationSkip(pagination)).limit(pagination.size)
     res.json(pagedResponse(movements, total, pagination))
   } catch (err) {
- logger.error('[cash.listMovements]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[cash.listMovements]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -647,7 +647,7 @@ export const createMovement = async (req: Request, res: Response) => {
         }
       }
     }
- logger.error('[cash.createMovement]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[cash.createMovement]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -860,7 +860,7 @@ export const confirmMovement = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
- logger.error('[cash.confirmMovement]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[cash.confirmMovement]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1028,7 +1028,7 @@ export const close = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
- logger.error('[cash.close]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[cash.close]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1448,7 +1448,7 @@ export const journal = async (req: Request, res: Response) => {
       return
     }
     logger.error('[cash.journal]', err)
-    res.status(400).send(message === 'Invalid cash session' || message === 'Invalid journal date filter' ? message : i18n.t('ERROR'))
+    res.status(400).send(message === 'Invalid cash session' || message === 'Invalid journal date filter' ? message : tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1806,7 +1806,7 @@ export const journalCsv = async (req: Request, res: Response) => {
       return
     }
     logger.error('[cash.journalCsv]', err)
-    res.status(400).send(message === 'Invalid cash session' || message === 'Invalid journal date filter' ? message : i18n.t('ERROR'))
+    res.status(400).send(message === 'Invalid cash session' || message === 'Invalid journal date filter' ? message : tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1911,6 +1911,6 @@ export const zReport = async (req: Request, res: Response) => {
       .set('Content-Disposition', `attachment; filename="gestion-auto-z-report-${session._id}.pdf"`)
       .send(pdf)
   } catch (err) {
-    logger.error('[cash.zReport]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[cash.zReport]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }

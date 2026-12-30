@@ -21,7 +21,7 @@ import * as ApprovalService from '@/services/ApprovalService'
 import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
 import { useSearchParams } from 'react-router-dom'
-import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, AGENCY_TIME_ZONE, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { formatAmount as formatSharedAmount, formatAmountValueForLanguage, formatDate as formatAgencyDate, uiLocale, AGENCY_TIME_ZONE, MAX_MONEY_AMOUNT } from '@/utils/format'
 import { quoteNumbersValid, isPlausiblePhone } from '@/utils/formValidation'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
@@ -29,7 +29,7 @@ import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/invoices'
-import { invoiceWhatsAppUrl } from '@/utils/whatsapp'
+import { clientTemplate, invoiceWhatsAppUrl } from '@/utils/whatsapp'
 import { fetchAllPages } from '@/utils/fetchAllPages'
 import { strings as dashboardStrings } from '@/lang/dashboard'
 import BookingPickerAutocomplete from '@/components/BookingPickerAutocomplete'
@@ -69,6 +69,12 @@ const clientPhone = (invoice: Invoice): string | undefined => {
   const driver = bookingOf(invoice)?.driver
   return driver && typeof driver !== 'string' ? driver.phone || undefined : undefined
 }
+// R32 (gap-hunt #6): the WhatsApp prefill follows the client's stored
+// language (backend populates booking.driver.language), not the UI's.
+const clientLanguage = (invoice: Invoice): string | undefined => {
+  const driver = bookingOf(invoice)?.driver
+  return driver && typeof driver !== 'string' ? driver.language || undefined : undefined
+}
 const agencyNameOf = (invoice: Invoice, fallback: string): string => {
   const supplier = invoice.supplier
   if (supplier && typeof supplier !== 'string') {
@@ -79,8 +85,9 @@ const agencyNameOf = (invoice: Invoice, fallback: string): string => {
 
 const formatAmount = (amount: number | undefined, currency?: string) => formatSharedAmount(amount, currency)
 // GA-PAR-23: number only (the WhatsApp template carries {currency} itself).
-const formatAmountValue = (amount: number | undefined) => (
-  new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)
+// R32: formatted in the client's language, like the template around it.
+const formatAmountValue = (amount: number | undefined, language?: string) => (
+  formatAmountValueForLanguage(amount, language)
 )
 
 // B NEW-B02 (W4b) — the tooltip behind the 'Rent held' line: one row
@@ -724,11 +731,11 @@ const Invoices = () => {
                 // Null when the client has no usable stored phone.
                 const waUrl = invoiceWhatsAppUrl({
                   phone: clientPhone(invoice),
-                  template: strings.WA_INVOICE_MESSAGE,
+                  template: clientTemplate(strings, 'WA_INVOICE_MESSAGE', clientLanguage(invoice)),
                   clientName: clientName(invoice),
                   agencyName: agencyNameOf(invoice, currentUser?.fullName || ''),
                   invoiceNumber: invoice.number || '',
-                  amountText: formatAmountValue(invoice.total),
+                  amountText: formatAmountValue(invoice.total, clientLanguage(invoice)),
                   currency: invoice.currency || 'MAD',
                 })
                 return (

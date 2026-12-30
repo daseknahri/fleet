@@ -4,7 +4,7 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { isInspectionProofMode, validNoneReason } from '../utils/inspectionProof'
@@ -37,7 +37,7 @@ export const getAgencyReturnSettings = async (req: Request, res: Response) => {
     res.json(settings || null)
   } catch (err) {
     logger.error('[agencyReturnSettings.get]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -111,6 +111,6 @@ export const updateAgencyReturnSettings = async (req: Request, res: Response) =>
     res.json(doc)
   } catch (err) {
     logger.error('[agencyReturnSettings.update]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

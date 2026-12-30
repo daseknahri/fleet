@@ -2,7 +2,7 @@ import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
 import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
-import i18n from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import MaintenanceCategory from '../models/MaintenanceCategory'
 import MaintenanceCategoryAudit from '../models/MaintenanceCategoryAudit'
 import MaintenanceExpense from '../models/MaintenanceExpense'
@@ -135,7 +135,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(rows.map(present))
   } catch (err) {
     logger.error('[maintenanceCategory.list]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -167,7 +167,7 @@ export const create = async (req: Request, res: Response) => {
       return
     }
     logger.error('[maintenanceCategory.create]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -219,7 +219,7 @@ export const update = async (req: Request, res: Response) => {
       return
     }
     logger.error('[maintenanceCategory.update]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -280,7 +280,7 @@ export const remove = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error('[maintenanceCategory.remove]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -301,6 +301,6 @@ export const listAudit = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     logger.error('[maintenanceCategory.listAudit]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

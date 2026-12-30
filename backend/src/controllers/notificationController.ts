@@ -2,13 +2,13 @@ import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
 import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import Notification from '../models/Notification'
 import User from '../models/User'
 import NotificationCounter from '../models/NotificationCounter'
 import * as logger from '../utils/logger'
 import * as helper from '../utils/helper'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { strictPage, strictSize } from '../utils/pagination'
 
 /**
@@ -125,8 +125,8 @@ export const notificationCounter = async (req: Request, res: Response) => {
     await cnt.save()
     res.json(cnt)
   } catch (err) {
-    logger.error(`[notification.notificationCounter] ${i18n.t('ERROR')} ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[notification.notificationCounter] ${tDefault('ERROR')} ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -195,8 +195,8 @@ export const getNotifications = async (req: Request, res: Response) => {
 
     res.json(notifications)
   } catch (err) {
-    logger.error(`[notification.getNotifications] ${i18n.t('ERROR')} ${_userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[notification.getNotifications] ${tDefault('ERROR')} ${_userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -247,8 +247,8 @@ export const markAsRead = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[notification.markAsRead] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[notification.markAsRead] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -299,8 +299,8 @@ export const markAsUnRead = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[notification.markAsUnRead] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[notification.markAsUnRead] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -349,7 +349,7 @@ export const deleteNotifications = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[notification.deleteNotifications] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[notification.deleteNotifications] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

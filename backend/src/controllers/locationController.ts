@@ -8,7 +8,7 @@ import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '../utils/helper'
 import * as env from '../config/env.config'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import Booking from '../models/Booking'
 import Location from '../models/Location'
 import LocationValue from '../models/LocationValue'
@@ -17,7 +17,7 @@ import Country from '../models/Country'
 import User from '../models/User'
 import ParkingSpot from '../models/ParkingSpot'
 import * as logger from '../utils/logger'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { strictPage, strictSize } from '../utils/pagination'
 import { invalidCoordinateField } from '../utils/locationHelper'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
@@ -179,8 +179,8 @@ export const validate = async (req: Request, res: Response) => {
       res.sendStatus(200)
     }
   } catch (err) {
-    logger.error(`[location.validate]  ${i18n.t('ERROR')} ${name}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.validate]  ${tDefault('ERROR')} ${name}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -414,8 +414,8 @@ export const create = async (req: Request, res: Response) => {
 
     res.send(location)
   } catch (err) {
-    logger.error(`[location.create] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.create] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -631,8 +631,8 @@ export const update = async (req: Request, res: Response) => {
     logger.error('[location.update] Location not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[location.update] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.update] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -724,8 +724,8 @@ export const deleteLocation = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[location.delete] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.delete] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -806,8 +806,8 @@ export const getLocation = async (req: Request, res: Response) => {
     logger.error('[location.getLocation] Location not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[location.getLocation] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.getLocation] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -974,8 +974,8 @@ export const getLocations = async (req: Request, res: Response) => {
 
     res.json(locations)
   } catch (err) {
-    logger.error(`[location.getLocations] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.getLocations] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1038,8 +1038,8 @@ export const getLocationsWithPosition = async (req: Request, res: Response) => {
 
     res.json(locations)
   } catch (err) {
-    logger.error(`[location.getLocationsWithPosition] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.getLocationsWithPosition] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1082,8 +1082,8 @@ export const checkLocation = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[location.checkLocation] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.checkLocation] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1110,8 +1110,8 @@ export const getLocationId = async (req: Request, res: Response) => {
     }
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[location.getLocationId] ${i18n.t('ERROR')} ${name}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.getLocationId] ${tDefault('ERROR')} ${name}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1148,8 +1148,8 @@ export const createImage = async (req: Request, res: Response) => {
     await asyncFs.writeFile(filepath, req.file.buffer)
     res.json(filename)
   } catch (err) {
-    logger.error(`[location.createImage] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.createImage] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1228,8 +1228,8 @@ export const updateImage = async (req: Request, res: Response) => {
     }
 
   } catch (err) {
-    logger.error(`[location.updateImage] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.updateImage] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1281,8 +1281,8 @@ export const deleteImage = async (req: Request, res: Response) => {
       return
     }
   } catch (err) {
-    logger.error(`[location.deleteImage] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.deleteImage] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1327,7 +1327,7 @@ export const deleteTempImage = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[location.deleteTempImage] ${i18n.t('ERROR')} ${image}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[location.deleteTempImage] ${tDefault('ERROR')} ${image}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

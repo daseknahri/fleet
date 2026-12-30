@@ -9,7 +9,8 @@ import MaintenanceWorkOrderAudit from '../models/MaintenanceWorkOrderAudit'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import { completeScheduleForWorkOrder, updateCarOdometerKm, WorkOrderScheduleCompletion } from '../utils/maintenanceSchedule'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import { agencySupplierId, isMechanicContext, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { isWorkOrderStale, staleWorkOrderCutoff, workOrderStaleDays } from '../utils/workOrderStale'
 import { resolveWorkClassification, SCHEDULE_MONEY_TYPES } from '../utils/maintenanceCategories'
@@ -204,7 +205,7 @@ export const list = async (req: Request, res: Response) => {
       return { ...obj, ...(mechanic ? {} : { expenseTotal: total ? Number(total.total.toFixed(2)) : 0 }), expenseCount: total ? total.count : 0, stale, daysStale: stale ? workOrderStaleDays(row.scheduledStart) : 0 }
     }), totalRows, pagination))
   } catch (err) {
- logger.error(`[workOrder.list] ${i18n.t('ERROR')}`, err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error(`[workOrder.list] ${tDefault('ERROR')}`, err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -248,7 +249,7 @@ export const create = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name systemKey active' }])
     res.status(201).json(presentWithCompletion(row, completion))
   } catch (err) {
- logger.error(`[workOrder.create] ${i18n.t('ERROR')}`, err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error(`[workOrder.create] ${tDefault('ERROR')}`, err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -303,7 +304,7 @@ export const update = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name systemKey active' }])
     res.json(presentWithCompletion(row, completion))
   } catch (err) {
- logger.error(`[workOrder.update] ${i18n.t('ERROR')}`, err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error(`[workOrder.update] ${tDefault('ERROR')}`, err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -347,8 +348,8 @@ export const remove = async (req: Request, res: Response) => {
     await MaintenanceWorkOrder.deleteOne({ _id: row._id })
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[workOrder.remove] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[workOrder.remove] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 

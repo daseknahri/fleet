@@ -6,7 +6,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import Booking from '../models/Booking'
 import ClientCredit from '../models/ClientCredit'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { clientCreditBalance, creditSpendable } from '../utils/clientCredit'
 import { getPurposeRemaining, postRentalPayment, LedgerError } from '../utils/ledger'
@@ -41,7 +41,7 @@ export const getClientCredit = async (req: Request, res: Response) => {
     res.json({ client, currency, balance: clientCreditBalance(entries as never, currency), entries })
   } catch (err) {
     logger.error('[clientCredit.get]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -259,7 +259,7 @@ export const applyClientCredit = async (req: Request, res: Response) => {
     res.json({ applied: amount, currency, balance: Math.max(0, r2(balance - amount)) })
   } catch (err) {
     logger.error('[clientCredit.apply]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -375,6 +375,6 @@ export const refundClientCredit = async (req: Request, res: Response) => {
     res.json({ refunded: amount, currency, balance: Math.max(0, r2(balance - amount)), journalLinked, journalPending })
   } catch (err) {
     logger.error('[clientCredit.refund]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

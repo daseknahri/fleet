@@ -10,7 +10,7 @@ import path from 'node:path'
 import asyncFs from 'node:fs/promises'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
-import i18n from '../lang/i18n'
+import { tDefault, tFor } from '../lang/i18n'
 import Booking from '../models/Booking'
 import User from '../models/User'
 import Token from '../models/Token'
@@ -30,7 +30,7 @@ import { notifyAgencyStaff } from '../utils/staffNotify'
 import { emailParagraphAttrs, emailShell, escapeHtml } from '../utils/emailHtml'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { strictPage, strictSize } from '../utils/pagination'
 import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, validateBookingWindow, withCarLock } from '../utils/bookingReservationHelper'
 import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
@@ -739,8 +739,8 @@ export const create = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.create] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.create] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -755,8 +755,6 @@ export const create = async (req: Request, res: Response) => {
  * @returns {void}
  */
 export const notify = async (driver: env.User, bookingId: string, user: env.User, notificationMessage: string, displayId?: string) => {
-  i18n.locale = user.language
-
   // notification — the stored row keeps the ObjectId (booking link), but
   // the human-facing message / mail subject shows the reference when the
   // caller knows it (A NEW, W4b: a raw ObjectId in a subject is unreadable).
@@ -779,10 +777,10 @@ export const notify = async (driver: env.User, bookingId: string, user: env.User
       to: user.email,
       subject: message,
       html: `<p ${emailParagraphAttrs(user.language)}>
-    ${i18n.t('HELLO')}${escapeHtml(user.fullName)},<br><br>
+    ${tFor(user.language, 'HELLO')}${escapeHtml(user.fullName)},<br><br>
     ${escapeHtml(message)}<br><br>
     ${escapeHtml(helper.joinURL(env.ADMIN_HOST, `update-booking?b=${bookingId}`))}<br><br>
-    ${i18n.t('REGARDS')}<br>
+    ${tFor(user.language, 'REGARDS')}<br>
     </p>`,
     }
 
@@ -893,29 +891,29 @@ export const confirm = async (user: env.User, supplier: env.User, booking: env.B
   const mailOptions: SendMailOptions = {
     from: env.SMTP_FROM,
     to: user.email,
-    subject: `${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART2')}`,
+    subject: `${tFor(user.language, 'BOOKING_CONFIRMED_SUBJECT_PART1')} ${booking.reference || booking._id} ${tFor(user.language, 'BOOKING_CONFIRMED_SUBJECT_PART2')}`,
     html:
       `<p ${emailParagraphAttrs(user.language)}>
-        ${i18n.t('HELLO')}${escapeHtml(user.fullName)},<br><br>
-        ${!payLater ? `${i18n.t('BOOKING_CONFIRMED_PART1')} ${escapeHtml(booking.reference || booking._id)} ${i18n.t('BOOKING_CONFIRMED_PART2')}`
+        ${tFor(user.language, 'HELLO')}${escapeHtml(user.fullName)},<br><br>
+        ${!payLater ? `${tFor(user.language, 'BOOKING_CONFIRMED_PART1')} ${escapeHtml(booking.reference || booking._id)} ${tFor(user.language, 'BOOKING_CONFIRMED_PART2')}`
         + '<br><br>' : ''}
-        ${i18n.t('BOOKING_CONFIRMED_PART3')}${escapeHtml(car.supplier.fullName)}${i18n.t('BOOKING_CONFIRMED_PART4')}${escapeHtml(pickupLocationName)}${i18n.t('BOOKING_CONFIRMED_PART5')}`
-      + `${escapeHtml(from)} ${i18n.t('BOOKING_CONFIRMED_PART6')}`
-      + `${escapeHtml(car.name)}${i18n.t('BOOKING_CONFIRMED_PART7')}`
-      + `<br><br>${i18n.t('BOOKING_AMOUNT_RENT_TOTAL')}${receivable.rentalTotalInclVat} ${receivable.currency}<br>`
-      + `${i18n.t('BOOKING_AMOUNT_DEPOSIT')}${receivable.refundableDeposit} ${receivable.currency}<br>`
-      + `${i18n.t('BOOKING_AMOUNT_ALREADY_PAID')}${receivable.postedPayments + receivable.depositPayments} ${receivable.currency}<br>`
+        ${tFor(user.language, 'BOOKING_CONFIRMED_PART3')}${escapeHtml(car.supplier.fullName)}${tFor(user.language, 'BOOKING_CONFIRMED_PART4')}${escapeHtml(pickupLocationName)}${tFor(user.language, 'BOOKING_CONFIRMED_PART5')}`
+      + `${escapeHtml(from)} ${tFor(user.language, 'BOOKING_CONFIRMED_PART6')}`
+      + `${escapeHtml(car.name)}${tFor(user.language, 'BOOKING_CONFIRMED_PART7')}`
+      + `<br><br>${tFor(user.language, 'BOOKING_AMOUNT_RENT_TOTAL')}${receivable.rentalTotalInclVat} ${receivable.currency}<br>`
+      + `${tFor(user.language, 'BOOKING_AMOUNT_DEPOSIT')}${receivable.refundableDeposit} ${receivable.currency}<br>`
+      + `${tFor(user.language, 'BOOKING_AMOUNT_ALREADY_PAID')}${receivable.postedPayments + receivable.depositPayments} ${receivable.currency}<br>`
       + (receivable.outstandingBalance > 0
-        ? `${i18n.t('BOOKING_AMOUNT_DUE_AT_PICKUP')}${receivable.outstandingBalance} ${receivable.currency}<br>`
-        : `${i18n.t('BOOKING_AMOUNT_NOTHING_DUE')}<br>`)
-      + (holdDeadline ? `${i18n.t('BOOKING_AMOUNT_HOLD_EXPIRES')}${escapeHtml(holdDeadline)}.<br>` : '')
-      + (payLater ? `${i18n.t('BOOKING_AMOUNT_PAY_CASH_OR_WIRE')}<br>` : '')
-      + `<br><br>${i18n.t('BOOKING_CONFIRMED_PART8')}<br><br>`
-      + `${i18n.t('BOOKING_CONFIRMED_PART9')}${escapeHtml(car.supplier.fullName)}${i18n.t('BOOKING_CONFIRMED_PART10')}${escapeHtml(dropOffLocationName)}${i18n.t('BOOKING_CONFIRMED_PART11')}`
-      + `${escapeHtml(to)} ${i18n.t('BOOKING_CONFIRMED_PART12')}`
-      + `<br><br>${i18n.t('BOOKING_CONFIRMED_PART13')}<br><br>${i18n.t('BOOKING_CONFIRMED_PART14')}${escapeHtml(env.FRONTEND_HOST)}<br><br>
-        ${i18n.t('BOOKING_CONFIRMED_PART15')}<a href="${escapeHtml(env.FRONTEND_HOST)}/booking-lookup">${escapeHtml(env.FRONTEND_HOST)}/booking-lookup</a><br><br>
-        ${i18n.t('REGARDS')}<br>
+        ? `${tFor(user.language, 'BOOKING_AMOUNT_DUE_AT_PICKUP')}${receivable.outstandingBalance} ${receivable.currency}<br>`
+        : `${tFor(user.language, 'BOOKING_AMOUNT_NOTHING_DUE')}<br>`)
+      + (holdDeadline ? `${tFor(user.language, 'BOOKING_AMOUNT_HOLD_EXPIRES')}${escapeHtml(holdDeadline)}.<br>` : '')
+      + (payLater ? `${tFor(user.language, 'BOOKING_AMOUNT_PAY_CASH_OR_WIRE')}<br>` : '')
+      + `<br><br>${tFor(user.language, 'BOOKING_CONFIRMED_PART8')}<br><br>`
+      + `${tFor(user.language, 'BOOKING_CONFIRMED_PART9')}${escapeHtml(car.supplier.fullName)}${tFor(user.language, 'BOOKING_CONFIRMED_PART10')}${escapeHtml(dropOffLocationName)}${tFor(user.language, 'BOOKING_CONFIRMED_PART11')}`
+      + `${escapeHtml(to)} ${tFor(user.language, 'BOOKING_CONFIRMED_PART12')}`
+      + `<br><br>${tFor(user.language, 'BOOKING_CONFIRMED_PART13')}<br><br>${tFor(user.language, 'BOOKING_CONFIRMED_PART14')}${escapeHtml(env.FRONTEND_HOST)}<br><br>
+        ${tFor(user.language, 'BOOKING_CONFIRMED_PART15')}<a href="${escapeHtml(env.FRONTEND_HOST)}/booking-lookup">${escapeHtml(env.FRONTEND_HOST)}/booking-lookup</a><br><br>
+        ${tFor(user.language, 'REGARDS')}<br>
         </p>`,
   }
 
@@ -1313,8 +1311,7 @@ return false
 
       const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
       if (admin) {
-        i18n.locale = admin.language
-        await notify(user, booking._id.toString(), admin, i18n.t('BOOKING_PAID_NOTIFICATION'))
+        await notify(user, booking._id.toString(), admin, tFor(admin.language, 'BOOKING_PAID_NOTIFICATION'))
       }
     } catch (err) {
       logger.error(`[booking.finalizePaidCheckoutBooking] Post-payment notification failed for paid booking ${booking._id}; booking stays paid`, err)
@@ -1559,7 +1556,7 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.confirmPaymentIntent] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+    logger.error(`[booking.confirmPaymentIntent] ${tDefault('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
     // F1 / W3 P-2a + W4 GAP-05: finalisation can throw after the provider
     // payment succeeded (e.g. a ledger OVERPAYMENT). Never return a bare
     // 400 with the money taken: if the booking did finalise despite the
@@ -1597,7 +1594,7 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
         return
       }
     }
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1847,8 +1844,8 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
       currency: paymentCurrency,
     })
   } catch (err) {
-    logger.error(`[booking.createPayBalanceIntent] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.createPayBalanceIntent] ${tDefault('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2273,7 +2270,7 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.confirmPayBalance] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+    logger.error(`[booking.confirmPayBalance] ${tDefault('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
     // Finalisation can throw after the provider payment succeeded:
     // if the booking did post despite the throw, report success;
     // otherwise refund the succeeded intent first.
@@ -2309,7 +2306,7 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
         return
       }
     }
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2577,17 +2574,16 @@ export const checkout = async (req: Request, res: Response) => {
 
         const rawToken = await issueAccountToken(user._id, 'activate')
 
-        i18n.locale = user.language
 
         const mailOptions: SendMailOptions = {
           from: env.SMTP_FROM,
           to: user.email,
-          subject: i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
+          subject: tFor(user.language, 'ACCOUNT_ACTIVATION_SUBJECT'),
           html: `<p ${emailParagraphAttrs(user.language)}>
-          ${i18n.t('HELLO')}${escapeHtml(user.fullName)},<br><br>
-          ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
+          ${tFor(user.language, 'HELLO')}${escapeHtml(user.fullName)},<br><br>
+          ${tFor(user.language, 'ACCOUNT_ACTIVATION_LINK')}<br><br>
           ${escapeHtml(`${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email || '')}&t=${encodeURIComponent(rawToken)}`)}<br><br>
-          ${i18n.t('REGARDS')}<br>
+          ${tFor(user.language, 'REGARDS')}<br>
           </p>`,
         }
         // R13-CX-05 - a failing activation mail must not fail checkout:
@@ -2738,7 +2734,6 @@ export const checkout = async (req: Request, res: Response) => {
     }
 
     const { language } = user
-    i18n.locale = language
 
     let additionalDriverId: string | undefined
     if (body.booking.additionalDriver && body.additionalDriver) {
@@ -2953,8 +2948,7 @@ export const checkout = async (req: Request, res: Response) => {
         // Notify admin
         const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
         if (admin) {
-          i18n.locale = admin.language
-          const message = i18n.t('BOOKING_PAY_LATER_NOTIFICATION')
+          const message = tFor(admin.language, 'BOOKING_PAY_LATER_NOTIFICATION')
           await notify(user, booking._id.toString(), admin, message)
         }
       } catch (err) {
@@ -3033,12 +3027,12 @@ export const checkout = async (req: Request, res: Response) => {
     // server log. A provider failure is a 502 (nothing was taken); any
     // other failure is a named 400. Neither leaks internals.
     if ((err as { paymentProviderFailure?: boolean })?.paymentProviderFailure) {
-      logger.error(`[booking.checkout] ${i18n.t('CHECKOUT_PROVIDER_ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
-      res.status(502).send(i18n.t('CHECKOUT_PROVIDER_ERROR'))
+      logger.error(`[booking.checkout] ${tDefault('CHECKOUT_PROVIDER_ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+      res.status(502).send(tForRequest(req, 'CHECKOUT_PROVIDER_ERROR'))
       return
     }
-    logger.error(`[booking.checkout] ${i18n.t('CHECKOUT_FAILED')}`, err instanceof Error ? err.message : 'Unknown error')
-    res.status(400).send(i18n.t('CHECKOUT_FAILED'))
+    logger.error(`[booking.checkout] ${tDefault('CHECKOUT_FAILED')}`, err instanceof Error ? err.message : 'Unknown error')
+    res.status(400).send(tForRequest(req, 'CHECKOUT_FAILED'))
   }
 }
 
@@ -3056,9 +3050,7 @@ export const notifyDriver = async (booking: env.Booking) => {
     return
   }
 
-  i18n.locale = driver.language
-
-  const message = `${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART2')}`
+  const message = `${tFor(driver.language, 'BOOKING_UPDATED_NOTIFICATION_PART1')} ${booking.reference || booking._id} ${tFor(driver.language, 'BOOKING_UPDATED_NOTIFICATION_PART2')}`
   const notification = new Notification({
     user: driver._id,
     message,
@@ -3074,10 +3066,10 @@ export const notifyDriver = async (booking: env.Booking) => {
       to: driver.email,
       subject: message,
       html: `<p ${emailParagraphAttrs(driver.language)}>
-    ${i18n.t('HELLO')}${escapeHtml(driver.fullName)},<br><br>
+    ${tFor(driver.language, 'HELLO')}${escapeHtml(driver.fullName)},<br><br>
     ${escapeHtml(message)}<br><br>
     ${escapeHtml(helper.joinURL(env.FRONTEND_HOST, `booking?b=${booking._id}`))}<br><br>
-    ${i18n.t('REGARDS')}<br>
+    ${tFor(driver.language, 'REGARDS')}<br>
     </p>`,
     }
     await mailHelper.sendMail(mailOptions)
@@ -4015,8 +4007,8 @@ export const update = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.update] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.update] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4296,8 +4288,8 @@ export const updateStatus = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.updateStatus] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.updateStatus] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4446,8 +4438,8 @@ export const deleteBookings = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[booking.deleteBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.deleteBookings] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4519,8 +4511,8 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
     await booking?.deleteOne()
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[booking.deleteTempBooking] ${i18n.t('ERROR')} booking ${bookingId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.deleteTempBooking] ${tDefault('ERROR')} booking ${bookingId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4622,7 +4614,7 @@ export const getBooking = async (req: Request, res: Response) => {
       })
       .populate<{ driver: env.UserInfo }>({
         path: 'driver',
-        select: '_id fullName avatar phone verified email', // GA-PAR-23: driver phone for the WhatsApp contract send
+        select: '_id fullName avatar phone verified email language', // GA-PAR-23/R32: driver phone + language for the WhatsApp contract/signing sends
       })
       .populate<{ pickupLocation: env.LocationInfo }>({
         path: 'pickupLocation',
@@ -4952,8 +4944,8 @@ export const getBooking = async (req: Request, res: Response) => {
     // state; a 204 resolved with an empty string instead.
     res.sendStatus(404)
   } catch (err) {
-    logger.error(`[booking.getBooking] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getBooking] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -5145,8 +5137,8 @@ export const declareWhatsAppPayment = async (req: Request, res: Response) => {
       res.status(err.code === 'BOOKING_NOT_FOUND' ? 404 : 409).send(err.message)
       return
     }
-    logger.error(`[booking.declareWhatsAppPayment] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.declareWhatsAppPayment] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -5172,8 +5164,8 @@ export const getBookingId = async (req: Request, res: Response) => {
     }
     res.json(booking?._id.toString())
   } catch (err) {
-    logger.error(`[booking.getBookingId] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getBookingId] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -5308,7 +5300,7 @@ export const submitRating = async (req: Request, res: Response) => {
       return
     }
     logger.error('[booking.submitRating]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -5343,7 +5335,7 @@ export const getRating = async (req: Request, res: Response) => {
     res.json({ stars: rating.stars, comment: rating.comment || null, createdAt: rating.createdAt })
   } catch (err) {
     logger.error('[booking.getRating]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -5786,8 +5778,8 @@ export const getBookings = async (req: Request, res: Response) => {
     }
     res.json(data)
   } catch (err) {
-    logger.error(`[booking.getBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getBookings] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -5830,8 +5822,8 @@ export const hasBookings = async (req: Request, res: Response) => {
     const count = await Booking.find(filter).limit(1).countDocuments()
     res.sendStatus(count === 1 ? 200 : 204)
   } catch (err) {
-    logger.error(`[booking.hasBookings] ${i18n.t('ERROR')} ${driver}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.hasBookings] ${tDefault('ERROR')} ${driver}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 /**
@@ -5957,14 +5949,12 @@ export const cancelBooking = async (req: Request, res: Response) => {
         res.sendStatus(204)
         return
       }
-      i18n.locale = supplier.language
-      await notify(booking.driver, booking._id.toString(), supplier, i18n.t('CANCEL_BOOKING_NOTIFICATION'), booking.reference || booking._id.toString())
+      await notify(booking.driver, booking._id.toString(), supplier, tFor(supplier.language, 'CANCEL_BOOKING_NOTIFICATION'), booking.reference || booking._id.toString())
 
       // Notify admin
       const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
       if (admin) {
-        i18n.locale = admin.language
-        await notify(booking.driver, booking._id.toString(), admin, i18n.t('CANCEL_BOOKING_NOTIFICATION'), booking.reference || booking._id.toString())
+        await notify(booking.driver, booking._id.toString(), admin, tFor(admin.language, 'CANCEL_BOOKING_NOTIFICATION'), booking.reference || booking._id.toString())
       }
 
       res.sendStatus(200)
@@ -5973,8 +5963,8 @@ export const cancelBooking = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[booking.cancelBooking] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.cancelBooking] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -6784,8 +6774,8 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       },
     })
   } catch (err) {
-    logger.error(`[booking.cancelBookingStaff] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.cancelBookingStaff] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -6868,8 +6858,8 @@ export const getCancelRequests = async (req: Request, res: Response) => {
 
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getCancelRequests] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getCancelRequests] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -6982,8 +6972,8 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       },
     })
   } catch (err) {
-    logger.error(`[booking.decideCancelRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.decideCancelRequest] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -7189,8 +7179,8 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
     await booking.save()
     res.json(await populateBookingForDetail(booking._id))
   } catch (err) {
-    logger.error(`[booking.markManualRefundDone] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.markManualRefundDone] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -7309,11 +7299,9 @@ export const requestAmend = async (req: Request, res: Response) => {
         res.sendStatus(204)
         return
       }
-      i18n.locale = supplier.language
       await notify(booking.driver, booking._id.toString(), supplier, `Amendment requested for booking ${booking.reference || booking._id.toString()}: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`)
       const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
       if (admin) {
-        i18n.locale = admin.language
         await notify(booking.driver, booking._id.toString(), admin, `Amendment requested for booking ${booking.reference || booking._id.toString()}: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`)
       }
       res.sendStatus(200)
@@ -7321,8 +7309,8 @@ export const requestAmend = async (req: Request, res: Response) => {
     }
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[booking.requestAmend] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.requestAmend] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -7408,8 +7396,8 @@ export const getAmendRequests = async (req: Request, res: Response) => {
     }
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getAmendRequests] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getAmendRequests] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -7548,8 +7536,8 @@ export const decideAmendRequest = async (req: Request, res: Response) => {
     }
     res.json(amendMessage)
   } catch (err) {
-    logger.error(`[booking.decideAmendRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.decideAmendRequest] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -7590,8 +7578,8 @@ export const getRefundPlan = async (req: Request, res: Response) => {
     const { plan } = await computeRefundPlan(booking)
     res.json(plan)
   } catch (err) {
-    logger.error(`[booking.getRefundPlan] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getRefundPlan] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -7634,7 +7622,7 @@ export const populateBookingForDetail = async (id: string | mongoose.Types.Objec
   })
   .populate<{ driver: env.UserInfo }>({
     path: 'driver',
-    select: '_id fullName avatar phone',
+    select: '_id fullName avatar phone language',
   })
   .populate<{ pickupLocation: env.LocationInfo }>({
     path: 'pickupLocation',
@@ -7689,7 +7677,7 @@ export const resendConfirmation = async (req: Request, res: Response) => {
     res.json({ sent: true })
   } catch (err) {
     logger.error('[booking.resendConfirmation]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -7989,8 +7977,8 @@ return
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.confirmReservation] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.confirmReservation] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -8045,8 +8033,8 @@ export const refreshPaymentStatus = async (req: Request, res: Response) => {
       res.status(err.code === 'BOOKING_NOT_FOUND' ? 404 : 409).send(err.message)
       return
     }
-    logger.error(`[booking.refreshPaymentStatus] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.refreshPaymentStatus] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -8174,8 +8162,8 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
     const pageRows = resultData.slice(start, start + size)
     res.json([{ resultData: pageRows, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getConfirmedUnpaid] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getConfirmedUnpaid] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -8486,8 +8474,8 @@ export const markNoShow = async (req: Request, res: Response) => {
       res.status(502).send(err.message)
       return
     }
-    logger.error(`[booking.markNoShow] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.markNoShow] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -8601,8 +8589,8 @@ export const getOverdueBookings = async (req: Request, res: Response) => {
 
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getOverdueBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getOverdueBookings] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -8713,8 +8701,8 @@ export const trashBookings = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[booking.trashBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.trashBookings] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -8917,8 +8905,8 @@ export const restoreBookings = async (req: Request, res: Response) => {
     res.sendStatus(200)
     })
   } catch (err) {
-    logger.error(`[booking.restoreBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.restoreBookings] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -9035,8 +9023,8 @@ export const getTrashedBookings = async (req: Request, res: Response) => {
 
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getTrashedBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getTrashedBookings] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -9116,8 +9104,8 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
     }
     res.json(warning)
   } catch (err) {
-    logger.error(`[booking.getBookingTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.getBookingTrashWarning] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -9451,8 +9439,8 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
     if (err instanceof BookingConflictError) {
  res.status(409).send(err.message); return
 }
-    logger.error(`[booking.breakdownBooking] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.breakdownBooking] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -9510,8 +9498,8 @@ const settleBreakdownLocked = async (req: Request, res: Response) => {
     }
     res.json(booking)
   } catch (err) {
-    logger.error(`[booking.settleBreakdown] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.settleBreakdown] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -9593,8 +9581,8 @@ const noShowCallLocked = async (req: Request, res: Response) => {
     if (err instanceof Error && (err.message.startsWith('NO_SHOW_NO_CASH_SESSION') || err.message.startsWith('NO_SHOW_APPROVAL_'))) {
       res.status(409).send(err.message); return
     }
-    logger.error(`[booking.noShowCall] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.noShowCall] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -9753,7 +9741,7 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
     }))
   } catch (err) {
     logger.error('[booking.getNoShowQueue]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -9873,8 +9861,8 @@ const recordDamageLocked = async (req: Request, res: Response) => {
     // Auto-approved above: no approval-queue request.
     res.json(booking)
   } catch (err) {
-    logger.error(`[booking.recordDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.recordDamage] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -9968,8 +9956,8 @@ const settleDamageLocked = async (req: Request, res: Response) => {
     }
     res.json(booking)
   } catch (err) {
-    logger.error(`[booking.settleDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.settleDamage] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -10101,8 +10089,8 @@ const updateOwnerControlsLocked = async (req: Request, res: Response) => {
     await booking.save()
     res.json({ booking, warnings: result.warnings })
   } catch (err) {
-    logger.error(`[booking.updateOwnerControls] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.updateOwnerControls] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 

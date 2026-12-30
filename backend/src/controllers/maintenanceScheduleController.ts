@@ -9,7 +9,7 @@ import MaintenanceScheduleAudit from '../models/MaintenanceScheduleAudit'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import { completeScheduleAndRollForward, CompletableSchedule, resolveScheduleDue, rollForwardSchedule, updateCarOdometerKm } from '../utils/maintenanceSchedule'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { resolveWorkClassification, SCHEDULE_MONEY_TYPES } from '../utils/maintenanceCategories'
 import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
@@ -176,7 +176,7 @@ export const list = async (req: Request, res: Response) => {
     const start = paginationSkip(pagination)
     res.json(pagedResponse(filtered.slice(start, start + pagination.size), filtered.length, pagination))
   } catch (err) {
- logger.error('[maintenanceSchedule.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[maintenanceSchedule.list]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -264,7 +264,7 @@ export const create = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color systemKey active' }])
     res.status(201).json(present(row))
   } catch (err) {
- logger.error('[maintenanceSchedule.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[maintenanceSchedule.create]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -379,7 +379,7 @@ await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedul
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color systemKey active' }])
     res.json(present(row))
   } catch (err) {
- logger.error('[maintenanceSchedule.update]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[maintenanceSchedule.update]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -519,7 +519,7 @@ await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedul
 }
     res.json({ schedule: present(result.schedule), nextSchedule: result.nextSchedule ? present(result.nextSchedule) : null })
   } catch (err) {
- logger.error('[maintenanceSchedule.completeService]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[maintenanceSchedule.completeService]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -578,6 +578,6 @@ await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedul
     await MaintenanceSchedule.deleteOne({ _id: row._id })
     res.sendStatus(200)
   } catch (err) {
- logger.error('[maintenanceSchedule.remove]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[maintenanceSchedule.remove]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }

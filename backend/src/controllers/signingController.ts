@@ -13,7 +13,7 @@ import Car from '../models/Car'
 import User from '../models/User'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { createSigningToken, newSigningNonce, parseSigningToken } from '../utils/bookingSigning'
 import { detectFileType } from '../utils/fileContent'
@@ -334,7 +334,7 @@ export const issueSigningLink = async (req: Request, res: Response) => {
     res.json(response)
   } catch (err) {
     logger.error('[signing.issueSigningLink]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -354,7 +354,7 @@ export const revokeSigningLink = async (req: Request, res: Response) => {
     res.json({ revoked: true })
   } catch (err) {
     logger.error('[signing.revokeSigningLink]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -439,7 +439,7 @@ export const getSigningSummary = async (req: Request, res: Response) => {
   } catch (err) {
     logger.error('[signing.getSigningSummary]', err)
     if (!res.headersSent) {
-      sendCaughtError(res, err, i18n.t('ERROR'))
+      sendCaughtError(res, err, tForRequest(req, 'ERROR'))
     }
   }
 }
@@ -511,7 +511,7 @@ export const signBooking = async (req: Request, res: Response) => {
     }
     if (!res.headersSent) {
       hardenPublicResponse(res)
-      sendCaughtError(res, err, i18n.t('ERROR'))
+      sendCaughtError(res, err, tForRequest(req, 'ERROR'))
     }
   }
 }

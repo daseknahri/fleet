@@ -5,13 +5,13 @@ import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '../utils/helper'
 import * as env from '../config/env.config'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import Country from '../models/Country'
 import User from '../models/User'
 import LocationValue from '../models/LocationValue'
 import Location from '../models/Location'
 import * as logger from '../utils/logger'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { strictPage, strictSize } from '../utils/pagination'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { valuesIncludeSeedCountry } from '../utils/seedGuard'
@@ -107,8 +107,8 @@ export const validate = async (req: Request, res: Response) => {
       res.sendStatus(200)
     }
   } catch (err) {
-    logger.error(`[country.validate]  ${i18n.t('ERROR')} ${name}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.validate]  ${tDefault('ERROR')} ${name}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -155,8 +155,8 @@ export const create = async (req: Request, res: Response) => {
     await country.save()
     res.send(country)
   } catch (err) {
-    logger.error(`[country.create] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.create] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -222,8 +222,8 @@ export const update = async (req: Request, res: Response) => {
     logger.error('[country.update] Country not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[country.update] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.update] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -289,8 +289,8 @@ export const deleteCountry = async (req: Request, res: Response) => {
     await LocationValue.deleteMany({ _id: { $in: country.values } })
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[country.delete] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.delete] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -339,8 +339,8 @@ export const getCountry = async (req: Request, res: Response) => {
     logger.error('[country.getCountry] Country not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[country.getCountry] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.getCountry] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -428,8 +428,8 @@ export const getCountries = async (req: Request, res: Response) => {
 
     res.json(countries)
   } catch (err) {
-    logger.error(`[country.getCountries] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.getCountries] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -535,8 +535,8 @@ export const getCountriesWithLocations = async (req: Request, res: Response) => 
 
     res.json(countries)
   } catch (err) {
-    logger.error(`[country.getCountries] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.getCountries] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -574,8 +574,8 @@ export const checkCountry = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[country.checkCountry] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.checkCountry] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -602,7 +602,7 @@ export const getCountryId = async (req: Request, res: Response) => {
     }
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[country.getCountryId] ${i18n.t('ERROR')} ${name}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[country.getCountryId] ${tDefault('ERROR')} ${name}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

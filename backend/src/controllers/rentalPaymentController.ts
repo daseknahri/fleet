@@ -1,6 +1,6 @@
 import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { CSV_BOM, CSV_EOL, escapeCsvCell as escapeCsv } from '../utils/csv'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -27,7 +27,7 @@ import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
 import { METRIC_DICTIONARY_VERSION } from './reportController'
 import { collectionRatePct, parseTrashedPaymentsFilter, TrashedPaymentsFilter } from '../utils/moneyTruth'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { emailDriver } from '../utils/driverEmail'
 
@@ -38,7 +38,7 @@ const getScope = (req: Request): Record<string, unknown> => {
   return { supplier: agencySupplierId(req) || '000000000000000000000000' }
 }
 const populatedPaths = [
-  { path: 'booking', populate: [{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }] },
+  { path: 'booking', populate: [{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone language' }] },
   { path: 'supplier', select: 'fullName' },
 ]
 
@@ -192,8 +192,8 @@ export const list = async (req: Request, res: Response) => {
       pagination,
     ))
   } catch (err) {
-    logger.error(`[rentalPayment.list] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.list] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -229,8 +229,8 @@ export const purposeRemaining = async (req: Request, res: Response) => {
       res.sendStatus(404)
       return
     }
-    logger.error(`[rentalPayment.purposeRemaining] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.purposeRemaining] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -500,8 +500,8 @@ export const create = async (req: Request, res: Response) => {
         return
       }
     }
-    logger.error(`[rentalPayment.create] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.create] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -613,8 +613,8 @@ export const confirm = async (req: Request, res: Response) => {
       res.status(err.code === 'BOOKING_NOT_FOUND' ? 404 : 409).send(err.message)
       return
     }
-    logger.error(`[rentalPayment.confirm] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.confirm] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -770,8 +770,8 @@ export const reverse = async (req: Request, res: Response) => {
       res.status(err.code === 'INVALID_REVERSAL' ? 400 : 409).send(err.message)
       return
     }
-    logger.error(`[rentalPayment.reverse] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.reverse] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -927,7 +927,7 @@ export const overdue = async (req: Request, res: Response) => {
       // unconfirmed Pending hold triages from this queue, not the
       // Void loop).
       .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail closeWithBalance depositSettlement depositDisposition contactLog')
-      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
+      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone language' }])
       .sort({ to: 1 })
       .lean()
     // One delivery-log read for every row: last sent money reminder
@@ -1158,7 +1158,7 @@ export const overdue = async (req: Request, res: Response) => {
     })
       // R5-05 — the hold reason the sweeper stamped at defuse time.
       .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail depositSettlement depositDisposition')
-      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
+      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone language' }])
       .sort({ to: 1 })
       .lean()
     // R6-28 — the Void holds' chase history lives in the same
@@ -1309,8 +1309,8 @@ export const overdue = async (req: Request, res: Response) => {
       rentPaidCount: filteredPaidInFullRows.length,
     })
   } catch (err) {
-    logger.error(`[rentalPayment.overdue] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.overdue] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1362,7 +1362,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       deletedAt: null,
     })
       .select('_id reference price financialSnapshot to lifecycle status car driver supplier cancellationRecord')
-      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
+      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone language' }])
       .sort({ 'cancellationRecord.cancelledAt': 1 })
       .lean()
     const rows: PendingRefundRow[] = []
@@ -1539,7 +1539,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       deletedAt: null,
     })
       .select('_id reference price financialSnapshot to lifecycle status car driver supplier overpaidDisposition')
-      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
+      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone language' }])
       .sort({ 'overpaidDisposition.recordedAt': 1 })
       .lean()
     for (const booking of overpaidBookings) {
@@ -1587,8 +1587,8 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       currency: rows[0]?.currency || env.BASE_CURRENCY.toUpperCase(),
     })
   } catch (err) {
-    logger.error(`[rentalPayment.pendingRefunds] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.pendingRefunds] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1700,8 +1700,8 @@ export const whatsappQueue = async (req: Request, res: Response) => {
     }
     res.json({ rows, count: total, total, page: pagination.page, size: pagination.size })
   } catch (err) {
-    logger.error(`[rentalPayment.whatsappQueue] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.whatsappQueue] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1756,8 +1756,8 @@ export const rejectWhatsApp = async (req: Request, res: Response) => {
     await rejected.populate(populatedPaths)
     res.json(rejected)
   } catch (err) {
-    logger.error(`[rentalPayment.rejectWhatsApp] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.rejectWhatsApp] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1831,8 +1831,8 @@ export const linkCashSession = async (req: Request, res: Response) => {
         return
       }
     }
-    logger.error(`[rentalPayment.linkCashSession] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.linkCashSession] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1907,8 +1907,8 @@ export const linkBankSession = async (req: Request, res: Response) => {
         return
       }
     }
-    logger.error(`[rentalPayment.linkBankSession] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.linkBankSession] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2081,8 +2081,8 @@ export const update = async (req: Request, res: Response) => {
       res.status(err.code === 'BOOKING_NOT_FOUND' ? 404 : 409).send(err.message)
       return
     }
-    logger.error(`[rentalPayment.update] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.update] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2162,8 +2162,8 @@ export const remove = async (req: Request, res: Response) => {
     )
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[rentalPayment.remove] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.remove] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2386,8 +2386,8 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       depositsHeldTotal,
     })
   } catch (err) {
-    logger.error(`[rentalPayment.collectionsSummary] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.collectionsSummary] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2410,7 +2410,7 @@ export const cautions = async (req: Request, res: Response) => {
       deletedAt: null,
     })
       .select('_id reference price financialSnapshot from to lifecycle status car driver supplier depositSettlement depositDisposition')
-      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
+      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone language' }])
       .sort({ to: 1 })
       .lean()
     const receivables = await getContractReceivables(bookings as never)
@@ -2492,8 +2492,8 @@ export const cautions = async (req: Request, res: Response) => {
       },
     } satisfies bookcarsTypes.CautionsResponse)
   } catch (err) {
-    logger.error(`[rentalPayment.cautions] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.cautions] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2546,8 +2546,8 @@ export const contractCosts = async (req: Request, res: Response) => {
       approvedChargesTotal: round2(Number((chargeRows as Array<{ total: number }>)[0]?.total || 0)),
     } satisfies bookcarsTypes.ContractCostsResponse)
   } catch (err) {
-    logger.error(`[rentalPayment.contractCosts] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[rentalPayment.contractCosts] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2736,7 +2736,7 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
     }
     res.end()
   } catch (err) {
-    logger.error(`[rentalPayment.exportPaymentsCsv] ${i18n.t('ERROR')}`, err)
+    logger.error(`[rentalPayment.exportPaymentsCsv] ${tDefault('ERROR')}`, err)
     if (cursor) {
       await cursor.close().catch(() => undefined)
     }
@@ -2747,7 +2747,7 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
       // accountant must never mistake a cut file for a complete one.
       res.destroy(err instanceof Error ? err : undefined)
     } else {
-      sendCaughtError(res, err, i18n.t('ERROR'))
+      sendCaughtError(res, err, tForRequest(req, 'ERROR'))
     }
   }
 }

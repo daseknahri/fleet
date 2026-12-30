@@ -4,7 +4,8 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import {
   addMonths,
   commercialConfigFromProcessEnv,
@@ -147,8 +148,8 @@ export const getStatus = async (req: Request, res: Response) => {
       ),
     })
   } catch (err) {
-    logger.error(`[commercial.getStatus] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[commercial.getStatus] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -232,8 +233,8 @@ export const upsertSubscription = async (req: Request, res: Response) => {
     await doc.save()
     res.json(serializeSubscription(doc))
   } catch (err) {
-    logger.error(`[commercial.upsertSubscription] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[commercial.upsertSubscription] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -283,8 +284,8 @@ export const transitionSubscription = async (req: Request, res: Response) => {
     await doc.save()
     res.json(serializeSubscription(doc))
   } catch (err) {
-    logger.error(`[commercial.transitionSubscription] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[commercial.transitionSubscription] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -374,8 +375,8 @@ export const issueInvoice = async (req: Request, res: Response) => {
         return
       }
     }
-    logger.error(`[commercial.issueInvoice] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[commercial.issueInvoice] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -570,8 +571,8 @@ export const recordPayment = async (req: Request, res: Response) => {
         return
       }
     }
-    logger.error(`[commercial.recordPayment] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[commercial.recordPayment] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -588,8 +589,8 @@ export const runDunning = async (req: Request, res: Response) => {
     const force = (req.body || {}).force === true
     res.json(await runSubscriptionDunning({ force }))
   } catch (err) {
-    logger.error(`[commercial.runDunning] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[commercial.runDunning] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -707,7 +708,7 @@ export const getPreflight = async (req: Request, res: Response) => {
       checkedAt: new Date().toISOString(),
     })
   } catch (err) {
-    logger.error(`[commercial.getPreflight] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[commercial.getPreflight] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

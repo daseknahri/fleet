@@ -3,7 +3,8 @@ import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import Setting from '../models/Setting'
 
 /**
@@ -22,7 +23,7 @@ export const init = async () => {
 
     return true
   } catch (err) {
-    logger.error(`[setting.init] ${i18n.t('ERROR')}`, err)
+    logger.error(`[setting.init] ${tDefault('ERROR')}`, err)
     return false
   }
 }
@@ -66,8 +67,8 @@ export const getSettings = async (req: Request, res: Response) => {
       },
     })
   } catch (err) {
-    logger.error(`[setting.getSettings] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[setting.getSettings] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -98,8 +99,8 @@ export const getConnections = async (req: Request, res: Response) => {
       push: configured(env.EXPO_ACCESS_TOKEN, 'EXPO_ACCESS_TOKEN'),
     } satisfies bookcarsTypes.SettingsConnections)
   } catch (err) {
-    logger.error(`[setting.getConnections] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[setting.getConnections] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -160,7 +161,7 @@ export const updateSettings = async (req: Request, res: Response) => {
       }
 
       if (settings.minPickupDropoffHour > settings.maxPickupDropoffHour) {
-        res.status(400).send(i18n.t('ERROR'))
+        res.status(400).send(tForRequest(req, 'ERROR'))
         return
       }
 
@@ -170,7 +171,7 @@ export const updateSettings = async (req: Request, res: Response) => {
       return
     }
   } catch (err) {
-    logger.error(`[setting.updateSettings] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[setting.updateSettings] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

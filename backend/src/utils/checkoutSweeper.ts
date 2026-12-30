@@ -3,7 +3,7 @@ import type { SendMailOptions } from 'nodemailer'
 import Stripe from 'stripe'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
-import i18n from '../lang/i18n'
+import { tFor } from '../lang/i18n'
 import Booking from '../models/Booking'
 import Invoice from '../models/Invoice'
 import Notification from '../models/Notification'
@@ -817,8 +817,7 @@ const notifyHeldForReview = async (
     const reference = hold.reference || String(hold._id)
     const deadline = reviewUntil.toISOString().slice(0, 10)
     for (const recipient of recipients) {
-      i18n.locale = recipient.language
-      const message = `${i18n.t('BOOKING_HELD_FOR_REVIEW_SUBJECT_PART1')}${reference}${i18n.t('BOOKING_HELD_FOR_REVIEW_SUBJECT_PART2')}`
+      const message = `${tFor(recipient.language, 'BOOKING_HELD_FOR_REVIEW_SUBJECT_PART1')}${reference}${tFor(recipient.language, 'BOOKING_HELD_FOR_REVIEW_SUBJECT_PART2')}`
       // R6-28 — the in-app send rides the delivery log (claim first,
       // so the chase history on the receivable row can see it): the
       // dedupe key is per review window, so a re-hold after the
@@ -839,16 +838,15 @@ const notifyHeldForReview = async (
       logger.error(`[checkoutSweeper] Held-for-review email skipped for booking ${hold._id}: owner has no email`)
       return
     }
-    i18n.locale = owner.language
-    const subject = `${i18n.t('BOOKING_HELD_FOR_REVIEW_SUBJECT_PART1')}${reference}${i18n.t('BOOKING_HELD_FOR_REVIEW_SUBJECT_PART2')}`
+    const subject = `${tFor(owner.language, 'BOOKING_HELD_FOR_REVIEW_SUBJECT_PART1')}${reference}${tFor(owner.language, 'BOOKING_HELD_FOR_REVIEW_SUBJECT_PART2')}`
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: owner.email,
       subject,
       html: `<p ${emailParagraphAttrs(owner.language)}>
-    ${i18n.t('HELLO')}${escapeHtml(owner.fullName)},<br><br>
-    ${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART1')}${escapeHtml(reference)}${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART2')}${escapeHtml(deadline)}${i18n.t('BOOKING_HELD_FOR_REVIEW_EMAIL_PART3')}<br><br>
-    ${i18n.t('REGARDS')}<br>
+    ${tFor(owner.language, 'HELLO')}${escapeHtml(owner.fullName)},<br><br>
+    ${tFor(owner.language, 'BOOKING_HELD_FOR_REVIEW_EMAIL_PART1')}${escapeHtml(reference)}${tFor(owner.language, 'BOOKING_HELD_FOR_REVIEW_EMAIL_PART2')}${escapeHtml(deadline)}${tFor(owner.language, 'BOOKING_HELD_FOR_REVIEW_EMAIL_PART3')}<br><br>
+    ${tFor(owner.language, 'REGARDS')}<br>
     </p>`,
     }
     await mailHelper.sendMail(mailOptions)
@@ -888,8 +886,7 @@ const notifyRefundFailed = async (
     const amountText = typeof amount === 'number' && currency ? `${amount} ${currency}` : 'unknown amount'
     const reason = detail || 'The payment refund requires support review'
     for (const recipient of recipients) {
-      i18n.locale = recipient.language
-      const message = `${i18n.t('BOOKING_REFUND_FAILED_SUBJECT_PART1')}${reference}${i18n.t('BOOKING_REFUND_FAILED_SUBJECT_PART2')}`
+      const message = `${tFor(recipient.language, 'BOOKING_REFUND_FAILED_SUBJECT_PART1')}${reference}${tFor(recipient.language, 'BOOKING_REFUND_FAILED_SUBJECT_PART2')}`
       // R6-28 — same delivery-log claim as the held-for-review
       // notice (dedupe per review window).
       await deliverNotification(String(booking.supplier), {
@@ -908,16 +905,15 @@ const notifyRefundFailed = async (
       logger.error(`[checkoutSweeper] Refund-failed email skipped for booking ${booking._id}: owner has no email`)
       return
     }
-    i18n.locale = owner.language
-    const subject = `${i18n.t('BOOKING_REFUND_FAILED_SUBJECT_PART1')}${reference}${i18n.t('BOOKING_REFUND_FAILED_SUBJECT_PART2')}`
+    const subject = `${tFor(owner.language, 'BOOKING_REFUND_FAILED_SUBJECT_PART1')}${reference}${tFor(owner.language, 'BOOKING_REFUND_FAILED_SUBJECT_PART2')}`
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: owner.email,
       subject,
       html: `<p ${emailParagraphAttrs(owner.language)}>
-    ${i18n.t('HELLO')}${escapeHtml(owner.fullName)},<br><br>
-    ${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART1')}${escapeHtml(reference)}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART2')}${escapeHtml(amountText)}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART3')}${escapeHtml(reason)}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART4')}${escapeHtml(deadline)}${i18n.t('BOOKING_REFUND_FAILED_EMAIL_PART5')}<br><br>
-    ${i18n.t('REGARDS')}<br>
+    ${tFor(owner.language, 'HELLO')}${escapeHtml(owner.fullName)},<br><br>
+    ${tFor(owner.language, 'BOOKING_REFUND_FAILED_EMAIL_PART1')}${escapeHtml(reference)}${tFor(owner.language, 'BOOKING_REFUND_FAILED_EMAIL_PART2')}${escapeHtml(amountText)}${tFor(owner.language, 'BOOKING_REFUND_FAILED_EMAIL_PART3')}${escapeHtml(reason)}${tFor(owner.language, 'BOOKING_REFUND_FAILED_EMAIL_PART4')}${escapeHtml(deadline)}${tFor(owner.language, 'BOOKING_REFUND_FAILED_EMAIL_PART5')}<br><br>
+    ${tFor(owner.language, 'REGARDS')}<br>
     </p>`,
     }
     await mailHelper.sendMail(mailOptions)
@@ -952,8 +948,7 @@ const notifyProviderUnreachable = async (
     const reference = booking.reference || String(booking._id)
     const deadline = reviewUntil.toISOString().slice(0, 10)
     for (const recipient of recipients) {
-      i18n.locale = recipient.language
-      const message = `${i18n.t('BOOKING_PROVIDER_UNREACHABLE_SUBJECT_PART1')}${reference}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_SUBJECT_PART2')}`
+      const message = `${tFor(recipient.language, 'BOOKING_PROVIDER_UNREACHABLE_SUBJECT_PART1')}${reference}${tFor(recipient.language, 'BOOKING_PROVIDER_UNREACHABLE_SUBJECT_PART2')}`
       // R6-28 — same delivery-log claim as the held-for-review
       // notice (dedupe per review window).
       await deliverNotification(String(booking.supplier), {
@@ -972,16 +967,15 @@ const notifyProviderUnreachable = async (
       logger.error(`[checkoutSweeper] Provider-unreachable email skipped for booking ${booking._id}: owner has no email`)
       return
     }
-    i18n.locale = owner.language
-    const subject = `${i18n.t('BOOKING_PROVIDER_UNREACHABLE_SUBJECT_PART1')}${reference}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_SUBJECT_PART2')}`
+    const subject = `${tFor(owner.language, 'BOOKING_PROVIDER_UNREACHABLE_SUBJECT_PART1')}${reference}${tFor(owner.language, 'BOOKING_PROVIDER_UNREACHABLE_SUBJECT_PART2')}`
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: owner.email,
       subject,
       html: `<p ${emailParagraphAttrs(owner.language)}>
-    ${i18n.t('HELLO')}${escapeHtml(owner.fullName)},<br><br>
-    ${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART1')}${escapeHtml(reference)}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART2')}${escapeHtml(detail)}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART3')}${escapeHtml(deadline)}${i18n.t('BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART4')}<br><br>
-    ${i18n.t('REGARDS')}<br>
+    ${tFor(owner.language, 'HELLO')}${escapeHtml(owner.fullName)},<br><br>
+    ${tFor(owner.language, 'BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART1')}${escapeHtml(reference)}${tFor(owner.language, 'BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART2')}${escapeHtml(detail)}${tFor(owner.language, 'BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART3')}${escapeHtml(deadline)}${tFor(owner.language, 'BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART4')}<br><br>
+    ${tFor(owner.language, 'REGARDS')}<br>
     </p>`,
     }
     await mailHelper.sendMail(mailOptions)
@@ -1004,8 +998,7 @@ const notifyHoldExpired = async (hold: { _id: mongoose.Types.ObjectId, driver: m
       logger.error(`[checkoutSweeper] Cannot notify hold expiry for booking ${hold._id}: driver not found`)
       return
     }
-    i18n.locale = driver.language
-    const message = `${i18n.t('BOOKING_HOLD_EXPIRED_SUBJECT_PART1')}${hold._id} ${i18n.t('BOOKING_HOLD_EXPIRED_SUBJECT_PART2')}`
+    const message = `${tFor(driver.language, 'BOOKING_HOLD_EXPIRED_SUBJECT_PART1')}${hold._id} ${tFor(driver.language, 'BOOKING_HOLD_EXPIRED_SUBJECT_PART2')}`
     const notification = new Notification({
       user: driver._id,
       message,
@@ -1019,9 +1012,9 @@ const notifyHoldExpired = async (hold: { _id: mongoose.Types.ObjectId, driver: m
       to: driver.email,
       subject: message,
       html: `<p ${emailParagraphAttrs(driver.language)}>
-    ${i18n.t('HELLO')}${escapeHtml(driver.fullName)},<br><br>
-    ${i18n.t('BOOKING_HOLD_EXPIRED_PART1')}${escapeHtml(hold.reference || hold._id)}${i18n.t('BOOKING_HOLD_EXPIRED_PART2')}${escapeHtml(env.FRONTEND_HOST)}<br><br>
-    ${i18n.t('REGARDS')}<br>
+    ${tFor(driver.language, 'HELLO')}${escapeHtml(driver.fullName)},<br><br>
+    ${tFor(driver.language, 'BOOKING_HOLD_EXPIRED_PART1')}${escapeHtml(hold.reference || hold._id)}${tFor(driver.language, 'BOOKING_HOLD_EXPIRED_PART2')}${escapeHtml(env.FRONTEND_HOST)}<br><br>
+    ${tFor(driver.language, 'REGARDS')}<br>
     </p>`,
     }
     await mailHelper.sendMail(mailOptions)

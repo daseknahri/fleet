@@ -1,7 +1,7 @@
 import { sendCaughtError } from '../utils/httpError'
 import { createHash } from 'crypto'
 import { Request, Response } from 'express'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import path from 'node:path'
 import asyncFs from 'node:fs/promises'
 import { nanoid } from 'nanoid'
@@ -21,7 +21,7 @@ import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
 import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid, reverseExpensePaymentMovement } from '../utils/expensePayment'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { AgencyPermission, MECHANIC_EXPENSE_AGGREGATE_WINDOW_MS, MECHANIC_EXPENSE_CAP, agencySupplierId, hasAgencyPermission, isMechanicContext, logAdminCrossAgencyAccess, mechanicAggregateExceeded, mechanicExpenseCapExceeded } from '../utils/agencyAuthorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
@@ -501,8 +501,8 @@ export const list = async (req: Request, res: Response) => {
 
     res.json(pagedResponse(expenses.map((expense) => withPaymentState(expense)), total, pagination))
   } catch (err) {
-    logger.error(`[maintenanceExpense.list] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.list] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -817,8 +817,8 @@ const createExpense = async (req: Request, res: Response) => {
     ])
     res.status(201).json(withPaymentState(expense))
   } catch (err) {
-    logger.error(`[maintenanceExpense.create] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.create] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1062,8 +1062,8 @@ await removePrivateReceipt(previousReceipt)
     ])
     res.json(withPaymentState(expense))
   } catch (err) {
-    logger.error(`[maintenanceExpense.update] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.update] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1118,8 +1118,8 @@ export const remove = async (req: Request, res: Response) => {
     await removePrivateReceipt(expense.receipt)
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[maintenanceExpense.remove] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.remove] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1328,8 +1328,8 @@ const recordPaymentLocked = async (req: Request, res: Response) => {
       .populate('category', 'name color systemKey active')
     res.status(201).json({ payment, expense: updated ? withPaymentState(updated) : null })
   } catch (err) {
-    logger.error(`[maintenanceExpense.recordPayment] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.recordPayment] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1431,8 +1431,8 @@ export const linkExpenseBankSession = async (req: Request, res: Response) => {
         return
       }
     }
-    logger.error(`[maintenanceExpense.linkExpenseBankSession] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.linkExpenseBankSession] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1504,8 +1504,8 @@ export const linkExpenseCashSession = async (req: Request, res: Response) => {
         return
       }
     }
-    logger.error(`[maintenanceExpense.linkExpenseCashSession] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.linkExpenseCashSession] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1629,8 +1629,8 @@ export const reversePayment = async (req: Request, res: Response) => {
     ])
     await sendState(movement)
   } catch (err) {
-    logger.error(`[maintenanceExpense.reversePayment] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.reversePayment] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1668,8 +1668,8 @@ export const listUnlinkedPayments = async (req: Request, res: Response) => {
       .lean()
     res.json(rows)
   } catch (err) {
-    logger.error(`[maintenanceExpense.listUnlinkedPayments] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.listUnlinkedPayments] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1687,8 +1687,8 @@ export const listPayments = async (req: Request, res: Response) => {
     const payments = await MaintenanceExpensePayment.find({ expense: expense._id }).sort({ date: -1, createdAt: -1 })
     res.json(payments)
   } catch (err) {
-    logger.error(`[maintenanceExpense.listPayments] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.listPayments] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1708,8 +1708,8 @@ export const listAudit = async (req: Request, res: Response) => {
       .populate('actor', 'fullName')
     res.json(rows)
   } catch (err) {
-    logger.error(`[maintenanceExpense.listAudit] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[maintenanceExpense.listAudit] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1740,7 +1740,7 @@ export const uploadReceipt = async (req: Request, res: Response) => {
     await asyncFs.writeFile(path.resolve(env.CDN_TEMP_MAINTENANCE, filename), file.buffer)
     res.status(201).json({ filename })
   } catch (err) {
- logger.error('[maintenanceExpense.uploadReceipt]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[maintenanceExpense.uploadReceipt]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1761,7 +1761,7 @@ await asyncFs.unlink(target)
 }
     res.sendStatus(200)
   } catch (err) {
- logger.error('[maintenanceExpense.deleteTempReceipt]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[maintenanceExpense.deleteTempReceipt]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1809,7 +1809,7 @@ match.car = new mongoose.Types.ObjectId(String(req.query.car))
     const categories = rows.map((row) => ({ category: row._id, count: row.count, total: Number(Number(row.total).toFixed(2)), paidTotal: Number(Number(row.paidTotal || 0).toFixed(2)), untracked: row.untracked, receipts: row.receipts }))
     res.json({ currency: env.BASE_CURRENCY.toUpperCase(), from, to, total: Number(categories.reduce((sum, row) => sum + row.total, 0).toFixed(2)), paidTotal: Number(categories.reduce((sum, row) => sum + row.paidTotal, 0).toFixed(2)), untrackedCount: categories.reduce((sum, row) => sum + row.untracked, 0), categories, byCategory })
   } catch (err) {
- logger.error('[maintenanceExpense.report]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[maintenanceExpense.report]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 

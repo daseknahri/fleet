@@ -7,8 +7,8 @@ import RentalPayment from '../models/RentalPayment'
 import User from '../models/User'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
-import { sendApiError } from '../utils/apiError'
+import { tDefault } from '../lang/i18n'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { casablancaDayBounds, casablancaDayBoundsShifted } from '../utils/casablancaDate'
 import { effectivePaymentDueBy } from '../utils/paymentDue'
@@ -349,7 +349,7 @@ export const getDashboardQueue = async (req: Request, res: Response) => {
     }
     res.json(payload)
   } catch (err) {
-    logger.error(`[dashboardQueue] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[dashboardQueue] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

@@ -1,5 +1,5 @@
 import * as bookcarsTypes from ':bookcars-types'
-import i18n from '../lang/i18n'
+import { tFor } from '../lang/i18n'
 import Notification from '../models/Notification'
 import NotificationCounter from '../models/NotificationCounter'
 import PlatformSubscription from '../models/PlatformSubscription'
@@ -98,11 +98,11 @@ export const runSubscriptionDunning = async (
       subjectType: 'subscription',
     })
   } else {
-    const admins = await User.find({ type: bookcarsTypes.UserType.Admin, deletedAt: null }).select('_id').lean()
+    const admins = await User.find({ type: bookcarsTypes.UserType.Admin, deletedAt: null }).select('_id language').lean()
     for (const admin of admins) {
       await new Notification({
         user: admin._id,
-        message: `${i18n.t('SUBSCRIPTION_DUNNING_NOTIFICATION')} ${derived.dunningStage} ${detail}.`,
+        message: `${tFor(admin.language, 'SUBSCRIPTION_DUNNING_NOTIFICATION')} ${derived.dunningStage} ${detail}.`,
         subjectType: 'subscription',
         subjectId: doc._id.toString(),
       }).save()

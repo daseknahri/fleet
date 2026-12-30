@@ -14,7 +14,8 @@ import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { createInvoiceForBooking, findActiveInvoice, InvoiceCreationError } from '../utils/invoiceCreation'
 import { renderInvoicePdf } from '../utils/invoicePdf'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { approvalRequiredFor, consumeApproval, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { getContractReceivable } from '../utils/contractReceivable'
@@ -304,7 +305,7 @@ export const list = async (req: Request, res: Response) => {
     ])
     res.json(pagedResponse(quotes, total, pagination))
   } catch (err) {
-    logger.error('[quote.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[quote.list]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -316,7 +317,7 @@ export const getOne = async (req: Request, res: Response) => {
     await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     res.json(quote)
   } catch (err) {
-    logger.error('[quote.getOne]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[quote.getOne]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -387,7 +388,7 @@ export const create = async (req: Request, res: Response) => {
     await quote.populate(populate)
     res.status(201).json(quote)
   } catch (err) {
-    logger.error('[quote.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[quote.create]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -464,7 +465,7 @@ export const update = async (req: Request, res: Response) => {
     await quote.populate(populate)
     res.json(quote)
   } catch (err) {
-    logger.error('[quote.update]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[quote.update]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -505,7 +506,7 @@ export const transition = async (req: Request, res: Response) => {
     await moved.populate(populate)
     res.json(moved)
   } catch (err) {
-    logger.error('[quote.transition]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[quote.transition]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -683,7 +684,7 @@ export const convert = async (req: Request, res: Response) => {
     await finishConversion(invoice, 201)
   } catch (err) {
     logger.error('[quote.convert]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -742,6 +743,6 @@ export const getQuotePdf = async (req: Request, res: Response) => {
       .set('Content-Disposition', `attachment; filename="quote-${quote.number || quote._id}.pdf"`)
       .send(buffer)
   } catch (err) {
-    logger.error('[quote.getQuotePdf]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[quote.getQuotePdf]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }

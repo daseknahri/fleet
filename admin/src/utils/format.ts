@@ -44,6 +44,17 @@ export const MAX_MONEY_AMOUNT = 10_000_000
 
 export const uiLocale = () => agencyLocaleForLanguage(UserService.getLanguage())
 
+/**
+ * R32 (gap-hunt #6): locale for a message addressed to the client -
+ * the client's stored language when supported, else the operator's.
+ */
+export const localeForClientLanguage = (language?: string | null): string => {
+  const code = typeof language === 'string' ? language.trim().toLowerCase().slice(0, 2) : ''
+  return code === 'en' || code === 'fr' || code === 'ar' || code === 'es'
+    ? agencyLocaleForLanguage(code)
+    : uiLocale()
+}
+
 // Help+simplify 21 Dec 2026 (M-P0-7): wrap every amount in a bidi
 // isolate (U+2066..U+2069) so number+currency+sign never reorder
 // inside an Arabic sentence (the "MAD 500 1" bug class). UI only:
@@ -76,6 +87,45 @@ export const formatDate = (value: Date | string | undefined | null) => (
 
 /** Same helper under its explicit name for new call sites. */
 export const formatAgencyDate = formatDate
+
+/** R32: agency-wall date in the client's language (WhatsApp prefill). */
+export const formatDateForLanguage = (
+  value: Date | string | undefined | null,
+  language?: string | null,
+) => (value
+  ? isolateBidiForLanguage(
+    formatAgencyDateValue(value, localeForClientLanguage(language)),
+    language || undefined,
+  )
+  : '—')
+
+/** R32: agency-wall date+time in the client's language (WhatsApp prefill). */
+export const formatDateTimeForLanguage = (
+  value: Date | string | undefined | null,
+  language?: string | null,
+) => (value
+  ? isolateBidiForLanguage(
+    formatAgencyDateTimeValue(value, localeForClientLanguage(language)),
+    language || undefined,
+  )
+  : '—')
+
+/** R32: amount in the client's language (WhatsApp prefill). */
+export const formatAmountForLanguage = (
+  amount: number | undefined | null,
+  currency: string | undefined,
+  language?: string | null,
+) => (
+  `\u2066${new Intl.NumberFormat(localeForClientLanguage(language), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)} ${currency || env.CURRENCY}\u2069`
+)
+
+/** R32: bare amount number in the client's language (template carries currency). */
+export const formatAmountValueForLanguage = (
+  amount: number | undefined | null,
+  language?: string | null,
+) => new Intl.NumberFormat(localeForClientLanguage(language), {
+  minimumFractionDigits: 2, maximumFractionDigits: 2,
+}).format(amount || 0)
 
 /**
  * Calendar date for a document expiry (CIN/passport/licence): the

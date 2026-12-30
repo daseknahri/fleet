@@ -2,7 +2,8 @@ import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import Stripe from 'stripe'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import * as bookcarsTypes from ':bookcars-types'
@@ -706,7 +707,7 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[stripe.checkCheckoutSession] ${i18n.t('ERROR')}`, err)
+    logger.error(`[stripe.checkCheckoutSession] ${tDefault('ERROR')}`, err)
     // F1 / W3 P-2a + W4 GAP-05: finalisation can throw after the provider
     // payment succeeded (e.g. a ledger OVERPAYMENT). Never return a bare
     // 400 with the money taken: if the booking did finalise despite the
@@ -729,7 +730,7 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
         return
       }
     }
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 

@@ -7,8 +7,8 @@ import User from '../models/User'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
-import { sendApiError } from '../utils/apiError'
+import { tDefault } from '../lang/i18n'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { parseDateRange } from '../utils/casablancaDate'
 import { notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
@@ -167,7 +167,7 @@ export const getCalendarBookings = async (req: Request, res: Response) => {
     }
     res.json(result)
   } catch (err) {
-    logger.error(`[calendar.getCalendarBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[calendar.getCalendarBookings] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

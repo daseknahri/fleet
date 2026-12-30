@@ -7,8 +7,8 @@ import Car from '../models/Car'
 import User from '../models/User'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
-import { sendApiError } from '../utils/apiError'
+import { tDefault } from '../lang/i18n'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { getContractReceivables } from '../utils/contractReceivable'
 import { maskMoneyForRole } from '../utils/moneyMasking'
@@ -339,7 +339,7 @@ export const getBookingPicker = async (req: Request, res: Response) => {
     }
     res.json(payload)
   } catch (err) {
-    logger.error(`[bookingPicker] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[bookingPicker] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

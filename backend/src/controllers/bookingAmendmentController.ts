@@ -2,7 +2,8 @@ import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
 import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import Booking from '../models/Booking'
 import User from '../models/User'
 import Invoice from '../models/Invoice'
@@ -858,8 +859,8 @@ export const amend = async (req: Request, res: Response) => {
       })
       return
     }
-    logger.error(`[booking.amend] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[booking.amend] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 

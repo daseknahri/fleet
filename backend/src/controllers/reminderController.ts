@@ -7,7 +7,7 @@ import Reminder from '../models/Reminder'
 import ReminderFiring from '../models/ReminderFiring'
 import User from '../models/User'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 
@@ -224,7 +224,7 @@ export const list = async (req: Request, res: Response) => {
     ])
     res.json(pagedResponse(reminders as unknown[], total, pagination))
   } catch (err) {
-    logger.error('[reminder.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[reminder.list]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -236,7 +236,7 @@ export const getOne = async (req: Request, res: Response) => {
     await logAdminResourceAccess(req, (reminder as { supplier?: { _id?: unknown } }).supplier?._id?.toString() || (reminder as { supplier?: unknown }).supplier?.toString(), 'reminder:access')
     res.json(reminder)
   } catch (err) {
-    logger.error('[reminder.getOne]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[reminder.getOne]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -259,7 +259,7 @@ export const firings = async (req: Request, res: Response) => {
     ])
     res.json(pagedResponse(rows, total, pagination))
   } catch (err) {
-    logger.error('[reminder.firings]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[reminder.firings]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -291,7 +291,7 @@ export const create = async (req: Request, res: Response) => {
     const populated = await populateReminder(Reminder.findById(reminder._id)).lean()
     res.status(201).json(populated)
   } catch (err) {
-    logger.error('[reminder.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[reminder.create]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -340,7 +340,7 @@ export const update = async (req: Request, res: Response) => {
     const populated = await populateReminder(Reminder.findById(reminder._id)).lean()
     res.json(populated)
   } catch (err) {
-    logger.error('[reminder.update]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[reminder.update]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -355,6 +355,6 @@ export const remove = async (req: Request, res: Response) => {
     await ReminderFiring.deleteMany({ reminder: req.params.id })
     res.sendStatus(200)
   } catch (err) {
-    logger.error('[reminder.remove]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[reminder.remove]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }

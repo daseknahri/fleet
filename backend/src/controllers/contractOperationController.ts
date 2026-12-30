@@ -22,7 +22,8 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { getContractReceivable, syncBookingPaidInFull } from '../utils/contractReceivable'
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
@@ -242,7 +243,7 @@ export const list = async (req: Request, res: Response) => {
       .populate('actor', 'fullName').populate('acknowledgedBy', 'fullName')
     res.json(rows)
   } catch (err) {
- logger.error('[contractOperations.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[contractOperations.list]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -815,7 +816,7 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     if (err instanceof BookingConflictError) {
       res.status(409).send(err.message); return
     }
-    logger.error(`[contractOperations.${type}]`, err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[contractOperations.${type}]`, err); sendCaughtError(res, err, tDefault('ERROR'))
   } finally {
  await session.endSession() 
 }
@@ -977,7 +978,7 @@ export const listCharges = async (req: Request, res: Response) => {
     }
     res.json(charges)
   } catch (err) {
- logger.error('[contractOperations.listCharges]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[contractOperations.listCharges]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1102,7 +1103,7 @@ export const createCharge = async (req: Request, res: Response) => {
     }
     res.status(201).json(charge)
   } catch (err) {
- logger.error('[contractOperations.createCharge]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[contractOperations.createCharge]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1263,7 +1264,7 @@ export const decideCharge = async (req: Request, res: Response) => {
     }
     res.json(charge)
   } catch (err) {
- logger.error('[contractOperations.decideCharge]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[contractOperations.decideCharge]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1334,7 +1335,7 @@ const raiseDispute = async (
     await inspection.save()
     res.status(201).json(inspection)
   } catch (err) {
- logger.error(`[contractOperations.dispute-${kind}]`, err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error(`[contractOperations.dispute-${kind}]`, err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1391,7 +1392,7 @@ const resolveDispute = async (
     await inspection.save()
     res.json(inspection)
   } catch (err) {
- logger.error(`[contractOperations.resolve-dispute-${kind}]`, err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error(`[contractOperations.resolve-dispute-${kind}]`, err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1588,7 +1589,7 @@ export const createSnapshot = async (req: Request, res: Response) => {
 }
     res.status(201).json(snapshot)
   } catch (err) {
- logger.error('[contractOperations.createSnapshot]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[contractOperations.createSnapshot]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1708,7 +1709,7 @@ export const printContract = async (req: Request, res: Response) => {
       .set('Content-Disposition', `inline; filename="contrat-${reference}.pdf"`)
       .send(bytes)
   } catch (err) {
-    logger.error('[contractOperations.printContract]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[contractOperations.printContract]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -1725,7 +1726,7 @@ export const getSnapshotFile = async (req: Request, res: Response) => {
 }
     res.type('application/pdf').set('Cache-Control', 'private, no-store').sendFile(path.resolve(env.CDN_CONTRACTS, `snapshot_${booking._id}_${filename}`))
   } catch (err) {
- logger.error('[contractOperations.getSnapshotFile]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[contractOperations.getSnapshotFile]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1741,7 +1742,7 @@ export const listSnapshots = async (req: Request, res: Response) => {
       .lean()
     res.json(snapshots)
   } catch (err) {
- logger.error('[contractOperations.listSnapshots]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[contractOperations.listSnapshots]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -1957,7 +1958,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
     }
     res.json(preview)
   } catch (err) {
-    logger.error('[contractOperations.settlementPreview]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[contractOperations.settlementPreview]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -2916,7 +2917,7 @@ export const complete = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
- logger.error('[contractOperations.complete]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+ logger.error('[contractOperations.complete]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 
@@ -2940,7 +2941,7 @@ export const getInspectionProof = async (req: Request, res: Response) => {
     res.json(resolveInspectionProof({ contract: booking.inspectionProof, agency }))
   } catch (err) {
     logger.error('[contractOperations.getInspectionProof]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2982,6 +2983,6 @@ export const updateInspectionProof = async (req: Request, res: Response) => {
     res.json(resolveInspectionProof({ contract: fresh?.inspectionProof, agency }))
   } catch (err) {
     logger.error('[contractOperations.updateInspectionProof]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

@@ -1,7 +1,7 @@
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
-import i18n from '../lang/i18n'
+import { tFor } from '../lang/i18n'
 import AgencyMembership from '../models/AgencyMembership'
 import Notification from '../models/Notification'
 import NotificationCounter from '../models/NotificationCounter'
@@ -87,7 +87,7 @@ export const notifyAgencyStaff = async (event: StaffNotificationEvent): Promise<
     await notifyRecipients(recipients, async (recipient) => {
       try {
         const locale = recipient.language || env.DEFAULT_LANGUAGE
-        const verb = i18n.t(event.messageKey, { locale })
+        const verb = tFor(locale, event.messageKey)
         const reference = event.displayId || event.bookingId || ''
         const message = [
           event.actorName,
@@ -114,7 +114,7 @@ export const notifyAgencyStaff = async (event: StaffNotificationEvent): Promise<
             from: env.SMTP_FROM,
             to: recipient.email,
             subject: message,
-                        html: `<p ${emailParagraphAttrs(locale)}>${i18n.t('HELLO', { locale })}${escapeHtml(recipient.fullName || '')},<br><br>${escapeHtml(message)}<br><br>${escapeHtml(path ? helper.joinURL(env.ADMIN_HOST, path) : env.ADMIN_HOST)}<br><br>${i18n.t('REGARDS', { locale })}<br></p>`,
+                        html: `<p ${emailParagraphAttrs(locale)}>${tFor(locale, 'HELLO')}${escapeHtml(recipient.fullName || '')},<br><br>${escapeHtml(message)}<br><br>${escapeHtml(path ? helper.joinURL(env.ADMIN_HOST, path) : env.ADMIN_HOST)}<br><br>${tFor(locale, 'REGARDS')}<br></p>`,
           })
         }
       } catch (err) {

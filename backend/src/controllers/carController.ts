@@ -10,11 +10,11 @@ import type { SendMailOptions } from 'nodemailer'
 import * as bookcarsTypes from ':bookcars-types'
 import Booking from '../models/Booking'
 import Car from '../models/Car'
-import i18n from '../lang/i18n'
+import { tDefault, tFor } from '../lang/i18n'
 import * as env from '../config/env.config'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
@@ -996,8 +996,7 @@ export const create = async (req: Request, res: Response) => {
         if (supplier?.notifyAdminOnNewCar) {
           const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
           if (admin) {
-            i18n.locale = admin.language
-            const message = i18n.t('NEW_CAR_NOTIFICATION_PART1') + supplier.fullName + i18n.t('NEW_CAR_NOTIFICATION_PART2')
+            const message = tFor(admin.language, 'NEW_CAR_NOTIFICATION_PART1') + supplier.fullName + tFor(admin.language, 'NEW_CAR_NOTIFICATION_PART2')
 
             // notification
             const notification = new Notification({
@@ -1017,10 +1016,10 @@ export const create = async (req: Request, res: Response) => {
                 to: admin.email,
                 subject: message,
                 html: `<p ${emailParagraphAttrs(admin.language)}>
-${i18n.t('HELLO')}${escapeHtml(admin.fullName)},<br><br>
+${tFor(admin.language, 'HELLO')}${escapeHtml(admin.fullName)},<br><br>
 ${escapeHtml(message)}<br><br>
 ${escapeHtml(helper.joinURL(env.ADMIN_HOST, `update-car?cr=${car._id.toString()}`))}<br><br>
-${i18n.t('REGARDS')}<br>
+${tFor(admin.language, 'REGARDS')}<br>
 </p>`,
               }
 
@@ -1031,7 +1030,7 @@ ${i18n.t('REGARDS')}<br>
               try {
                 await mailHelper.sendMail(mailOptions)
               } catch (mailErr) {
-                logger.error(`[car.create] ${i18n.t('SMTP_ERROR')}`, mailErr)
+                logger.error(`[car.create] ${tDefault('SMTP_ERROR')}`, mailErr)
               }
             }
           }
@@ -1063,8 +1062,8 @@ ${i18n.t('REGARDS')}<br>
       res.status(409).send(`PLATE_IN_USE: Another live car of this agency already uses license plate ${plate}.`)
       return
     }
-    logger.error(`[car.create] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.create] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1745,8 +1744,8 @@ export const update = async (req: Request, res: Response) => {
       res.status(409).send(`PLATE_IN_USE: Another live car of this agency already uses license plate ${plate}.`)
       return
     }
-    logger.error(`[car.update] ${i18n.t('ERROR')} ${_id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.update] ${tDefault('ERROR')} ${_id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1795,8 +1794,8 @@ export const checkCar = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[car.check] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.check] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1843,8 +1842,8 @@ export const validateLicensePlate = async (req: Request, res: Response) => {
       res.sendStatus(200)
     }
   } catch (err) {
-    logger.error(`[car.validateLicensePlate] ${i18n.t('ERROR')} ${licensePlate}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.validateLicensePlate] ${tDefault('ERROR')} ${licensePlate}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1894,8 +1893,8 @@ export const validateCarLicensePlate = async (req: Request, res: Response) => {
       res.sendStatus(200)
     }
   } catch (err) {
-    logger.error(`[car.validateLicensePlate] ${i18n.t('ERROR')} ${licensePlate}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.validateLicensePlate] ${tDefault('ERROR')} ${licensePlate}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2016,8 +2015,8 @@ export const deleteCar = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[car.delete] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.delete] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2054,8 +2053,8 @@ export const createImage = async (req: Request, res: Response) => {
     await asyncFs.writeFile(filepath, req.file.buffer)
     res.json(filename)
   } catch (err) {
-    logger.error(`[car.createImage] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.createImage] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2141,8 +2140,8 @@ export const updateImage = async (req: Request, res: Response) => {
     logger.error('[car.updateImage] Car not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[car.updateImage] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.updateImage] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2200,8 +2199,8 @@ export const deleteImage = async (req: Request, res: Response) => {
     logger.error('[car.deleteImage] Car not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[car.deleteImage] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.deleteImage] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2250,8 +2249,8 @@ export const deleteTempImage = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[car.deleteTempImage] ${i18n.t('ERROR')} ${image}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.deleteTempImage] ${tDefault('ERROR')} ${image}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2336,8 +2335,8 @@ export const uploadCarImage = async (req: Request, res: Response) => {
     await car.save()
     res.json(filename)
   } catch (err) {
-    logger.error(`[car.uploadCarImage] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.uploadCarImage] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2397,8 +2396,8 @@ export const deleteCarImage = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[car.deleteCarImage] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.deleteCarImage] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2538,8 +2537,8 @@ export const uploadCarDocument = async (req: Request, res: Response) => {
     }
     res.json(document)
   } catch (err) {
-    logger.error(`[car.uploadCarDocument] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.uploadCarDocument] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2599,8 +2598,8 @@ export const deleteCarDocument = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[car.deleteCarDocument] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.deleteCarDocument] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2818,8 +2817,8 @@ export const getCar = async (req: Request, res: Response) => {
     logger.error('[car.getCar] Car not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[car.getCar] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.getCar] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2899,8 +2898,8 @@ export const getCarReservedPeriods = async (req: Request, res: Response) => {
       })),
     })
   } catch (err) {
-    logger.error(`[car.getCarReservedPeriods] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.getCarReservedPeriods] ${tDefault('ERROR')} ${req.params.id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3236,8 +3235,8 @@ export const getCars = async (req: Request, res: Response) => {
 
     res.json(data)
   } catch (err) {
-    logger.error(`[car.getCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.getCars] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3337,8 +3336,8 @@ export const getBookingCars = async (req: Request, res: Response) => {
 
     res.json(rows)
   } catch (err) {
-    logger.error(`[car.getBookingCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.getBookingCars] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3405,8 +3404,8 @@ export const getFrontendFleetSummary = async (req: Request, res: Response) => {
       minMileage,
     })
   } catch (err) {
-    logger.error(`[car.getFrontendFleetSummary] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.getFrontendFleetSummary] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3941,8 +3940,8 @@ export const getFrontendCars = async (req: Request, res: Response) => {
 
     res.json(data)
   } catch (err) {
-    logger.error(`[car.getFrontendCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.getFrontendCars] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4020,8 +4019,8 @@ export const trashCar = async (req: Request, res: Response) => {
     await syncCarPaperObligations(car)
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[car.trashCar] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.trashCar] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4129,8 +4128,8 @@ export const restoreCar = async (req: Request, res: Response) => {
       res.status(409).send(`PLATE_IN_USE: Another live car of this agency already uses license plate ${plate}.`)
       return
     }
-    logger.error(`[car.restoreCar] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.restoreCar] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4241,8 +4240,8 @@ export const getTrashedCars = async (req: Request, res: Response) => {
 
     res.json(data)
   } catch (err) {
-    logger.error(`[car.getTrashedCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.getTrashedCars] ${tDefault('ERROR')} ${req.query.s}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4310,7 +4309,7 @@ export const getCarTrashWarning = async (req: Request, res: Response) => {
     }
     res.json(warning)
   } catch (err) {
-    logger.error(`[car.getCarTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[car.getCarTrashWarning] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

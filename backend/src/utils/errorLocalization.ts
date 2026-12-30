@@ -1,9 +1,9 @@
 import type { NextFunction, Request, Response } from 'express'
-import { resolveRequestLanguage } from './apiError'
+import { resolveRequestLanguage, tForRequest } from './apiError'
 
 // R23 — backend error i18n sweep. Inventory (2026-12-14): 625 distinct
 // literal error strings at 963 `res.status(4xx/5xx).send(...)` sites,
-// plus dynamic bodies (err.message, trashedMessage, i18n.t('ERROR')).
+// plus dynamic bodies (err.message, trashedMessage, tForRequest(req, 'ERROR')).
 // Rewriting every call site would break the clients and tests that
 // match the English bodies, so localization happens in ONE middleware:
 //   - en / unknown language: response is byte-for-byte unchanged

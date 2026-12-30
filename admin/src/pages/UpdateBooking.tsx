@@ -41,7 +41,7 @@ import type { DeliveryLegForm } from '@/components/DeliveryFields'
 import { strings as trashStrings } from '@/lang/trash'
 import { visuallyHidden } from '@mui/utils'
 import * as helper from '@/utils/helper'
-import { signingWhatsAppUrl } from '@/utils/whatsapp'
+import { clientTemplate, signingWhatsAppUrl } from '@/utils/whatsapp'
 import { isCommissionValueValid } from '@/utils/formValidation'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
@@ -77,7 +77,7 @@ import { Option } from '@/models/common'
 import { makeSchema, FormFields } from '@/models/BookingForm'
 import { isPlausiblePhone } from '@/utils/clientWarnings'
 
-import { formatDateTime as formatAgencyDateTime, formatPlannedDateTime } from '@/utils/format'
+import { formatDateTime as formatAgencyDateTime, formatDateTimeForLanguage, formatPlannedDateTime } from '@/utils/format'
 import { effectivePaymentDueBy, isAgencyMidnight, isPaymentOverdue, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
 
 import '@/assets/css/booking.css'
@@ -632,10 +632,20 @@ const UpdateBooking = () => {
   // the contract/invoice sends. Null = no usable client phone.
   const signingWaUrl = () => signingWhatsAppUrl({
     phone: typeof booking?.driver !== 'string' ? booking?.driver?.phone : undefined,
-    template: strings.SIGNING_WA_MESSAGE,
+    // R32 (gap-hunt #6): prefill in the client's language, not the UI's.
+    template: clientTemplate(
+      strings,
+      'SIGNING_WA_MESSAGE',
+      typeof booking?.driver !== 'string' ? booking?.driver?.language : undefined,
+    ),
     clientName: typeof booking?.driver !== 'string' ? booking?.driver?.fullName || '' : '',
     link: signingLink,
-    expiresText: signingExpiresAt ? formatAgencyDateTime(signingExpiresAt) : '',
+    expiresText: signingExpiresAt
+      ? formatDateTimeForLanguage(
+        signingExpiresAt,
+        typeof booking?.driver !== 'string' ? booking?.driver?.language : undefined,
+      )
+      : '',
   })
 
   const handleWhatsAppSigningLink = () => {
@@ -1946,6 +1956,7 @@ const UpdateBooking = () => {
               // GA-PAR-23: contract send — driver phone arrives via getBooking
               // (backend populates driver with phone since this item).
               phone: typeof booking.driver !== 'string' ? booking.driver?.phone : undefined,
+              clientLanguage: typeof booking.driver !== 'string' ? booking.driver?.language : undefined,
               clientName: typeof booking.driver !== 'string' ? booking.driver?.fullName || '' : '',
               reference: booking.reference || '',
               carLabel: typeof booking.car !== 'string' ? `${booking.car?.name || ''}${booking.car?.licensePlate ? ` · ${booking.car.licensePlate}` : ''}` : '',

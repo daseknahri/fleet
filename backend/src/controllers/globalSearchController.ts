@@ -3,7 +3,8 @@ import mongoose from 'mongoose'
 import escapeStringRegexp from 'escape-string-regexp'
 import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import Booking from '../models/Booking'
 import Car from '../models/Car'
 import User from '../models/User'
@@ -229,7 +230,7 @@ export const globalSearch = async (req: Request, res: Response) => {
 
     res.json(result)
   } catch (err) {
-    logger.error(`[globalSearch] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[globalSearch] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

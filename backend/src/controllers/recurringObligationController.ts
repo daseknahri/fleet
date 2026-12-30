@@ -41,7 +41,8 @@ import { parseLoanScheduleText } from '../utils/loanScheduleImport'
 import * as bookcarsHelper from ':bookcars-helper'
 import { syncCarPaperObligations } from '../utils/carPaperObligations'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 
 /**
  * 25 Dec 2026 (Track B) — monthly car payment + assurance + other
@@ -739,8 +740,8 @@ export const list = async (req: Request, res: Response) => {
           && !(row.autoSource && AUTO_PRIVATE_SOURCES.includes(row.autoSource))))
     res.json(visible)
   } catch (err) {
-    logger.error(`[recurringObligation.list] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[recurringObligation.list] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1101,8 +1102,8 @@ export const create = async (req: Request, res: Response) => {
       paymentsRemaining: balance?.paymentsRemaining ?? null,
     })
   } catch (err) {
-    logger.error(`[recurringObligation.create] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[recurringObligation.create] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1319,8 +1320,8 @@ export const update = async (req: Request, res: Response) => {
       nextDueDate: updateNextDue,
     })
   } catch (err) {
-    logger.error(`[recurringObligation.update] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[recurringObligation.update] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1346,8 +1347,8 @@ export const remove = async (req: Request, res: Response) => {
     await row.save()
     res.json(row)
   } catch (err) {
-    logger.error(`[recurringObligation.remove] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[recurringObligation.remove] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1361,8 +1362,8 @@ export const due = async (req: Request, res: Response) => {
     const { items, comingLater } = await buildDueItems(req, month)
     res.json({ month, items, comingLater })
   } catch (err) {
-    logger.error(`[recurringObligation.due] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[recurringObligation.due] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1676,8 +1677,8 @@ export const recordPayment = async (req: Request, res: Response) => {
       .populate('car', 'name licensePlate').lean()
     res.status(201).json({ payment, expense: updated, period, remainingAfter })
   } catch (err) {
-    logger.error(`[recurringObligation.recordPayment] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[recurringObligation.recordPayment] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1832,8 +1833,8 @@ export const cashflow = async (req: Request, res: Response) => {
     }
     res.json(summary)
   } catch (err) {
-    logger.error(`[recurringObligation.cashflow] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[recurringObligation.cashflow] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 

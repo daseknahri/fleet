@@ -5,7 +5,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import strings from '@/lang/contract-operations'
 import { strings as commonStrings } from '@/lang/common'
 import * as ContractOperationService from '@/services/ContractOperationService'
-import { contractWhatsAppUrl } from '@/utils/whatsapp'
+import { clientTemplate, contractWhatsAppUrl } from '@/utils/whatsapp'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as paymentStrings } from '@/lang/payments'
@@ -14,7 +14,7 @@ import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmA
 import SignaturePad from '@/components/SignaturePad'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
-import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, formatAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { formatDateTime as formatAgencyDateTime, formatAmount, formatDateForLanguage, MAX_MONEY_AMOUNT } from '@/utils/format'
 import { inspectionReadingsValid } from '@/utils/formValidation'
 import { distinctReceivedCount, isQrExpired, mergePhoneMedia, qrLegSwitchNeedsWarning } from '@/utils/qrPhoneMedia'
 import { depositCollectionState, isLowFuel, proofUiVisibility } from '@/utils/bookingTruth'
@@ -41,6 +41,8 @@ interface Props {
   /** GA-PAR-23: WhatsApp contract send — supplied by the booking detail page. */
   whatsApp?: {
     phone?: string | null
+    /** R32: client's stored language - the prefill follows it, not the UI. */
+    clientLanguage?: string
     clientName: string
     reference: string
     carLabel: string
@@ -93,8 +95,6 @@ const omissionLabel = (reason: string) => {
 }
 
 const formatDateTime = (date: Date | string) => formatAgencyDateTime(date)
-
-const formatDate = (date: Date | string) => formatAgencyDate(date)
 
 const chargeTypeLabel = (type: bookcarsTypes.ContractChargeType) => {
   if (type === bookcarsTypes.ContractChargeType.Fee) return strings.CHARGE_FEE
@@ -973,12 +973,12 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
   // extra permission — anyone who can open this booking detail can use it.
   const waUrl = whatsApp ? contractWhatsAppUrl({
     phone: whatsApp.phone,
-    template: strings.WA_CONTRACT_MESSAGE,
+    template: clientTemplate(strings, 'WA_CONTRACT_MESSAGE', whatsApp.clientLanguage),
     clientName: whatsApp.clientName,
     reference: whatsApp.reference,
     carLabel: whatsApp.carLabel,
-    fromText: formatDate(whatsApp.from),
-    toText: formatDate(whatsApp.to),
+    fromText: formatDateForLanguage(whatsApp.from, whatsApp.clientLanguage),
+    toText: formatDateForLanguage(whatsApp.to, whatsApp.clientLanguage),
     agencyName: whatsApp.agencyName,
   }) : null
 

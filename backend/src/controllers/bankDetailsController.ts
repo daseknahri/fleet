@@ -4,7 +4,8 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import BankDetails from '../models/BankDetails'
 import { isValidIban, isValidSwiftBic } from '../utils/bankValidation'
 import { agencySupplierId } from '../utils/agencyAuthorization'
@@ -144,8 +145,8 @@ export const upsert = async (req: Request, res: Response) => {
 
     res.json(bankDetails)
   } catch (err) {
-    logger.error(`[bankDetails.upsert] ${i18n.t('ERROR')}`, { body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[bankDetails.upsert] ${tDefault('ERROR')}`, { body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -167,7 +168,7 @@ export const get = async (req: Request, res: Response) => {
     const bankDetails = await BankDetails.findOne(scopeFilter(scope))
     res.json(bankDetails)
   } catch (err) {
-    logger.error(`[bankDetails.get] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[bankDetails.get] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

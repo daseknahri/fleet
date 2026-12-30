@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { tFor } from '../lang/i18n'
 
 // R22 — stable error codes + localized messages for the validation
 // errors added in R20/R21 (and notifications). Backward compatible:
@@ -7,8 +8,8 @@ import { Request, Response } from 'express'
 // error helper already reads `.message` from object bodies. Language
 // resolution: :language path param, ?lang=/?language=, then the
 // Accept-Language header (the admin/frontend axios instances send the
-// app language there). The global i18n.locale is NOT used: it is
-// mutated per email/notification and would race between requests.
+// app language there). The global i18n.locale is NOT used (R32: it is
+// never mutated; every translation passes its locale explicitly).
 // R23: the remaining raw-English error bodies are localized by
 // utils/errorLocalization middleware for fr/ar/es.
 
@@ -213,6 +214,11 @@ export const resolveRequestLanguage = (req: Request): SupportedLanguage => {
   }
   return 'en'
 }
+
+/** R32 (gap-hunt #1): translate an API error in the request language. */
+export const tForRequest = (req: Request, key: string): string => (
+  tFor(resolveRequestLanguage(req), key)
+)
 
 export const sendApiError = (
   req: Request,

@@ -9,7 +9,7 @@ import { CookieOptions, Request, Response } from 'express'
 import * as nodemailer from 'nodemailer'
 import type { SendMailOptions } from 'nodemailer'
 import * as bookcarsTypes from ':bookcars-types'
-import i18n from '../lang/i18n'
+import { tDefault, tFor } from '../lang/i18n'
 import * as env from '../config/env.config'
 import User from '../models/User'
 import Booking from '../models/Booking'
@@ -28,7 +28,7 @@ import Car from '../models/Car'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as logger from '../utils/logger'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import { clientAttentionMatch, isPlausiblePhone, normalizePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import { normalizeDigits } from '../utils/digits'
 import { strictPage, strictSize } from '../utils/pagination'
@@ -418,8 +418,8 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       res.sendStatus(200)
       return
     }
-    logger.error(`[user.signup] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.signup] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
     return
   }
 
@@ -431,7 +431,6 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
     const rawToken = await issueAccountToken(user._id, 'confirm-email')
 
     // Send email
-    i18n.locale = user.language
 
     // H-006: the emailed link is built from the configured API base URL
     // (BC_API_HOST) only — never from the request Host header, which is
@@ -447,14 +446,14 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: user.email,
-      subject: i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
+      subject: tFor(user.language, 'ACCOUNT_ACTIVATION_SUBJECT'),
       html:
         `<div ${emailParagraphAttrs(user.language)} style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
           <p style="font-size: 16px; color: #555;">
-            ${i18n.t('HELLO')} ${escapeHtml(user.fullName)},<br><br>
-            ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
+            ${tFor(user.language, 'HELLO')} ${escapeHtml(user.fullName)},<br><br>
+            ${tFor(user.language, 'ACCOUNT_ACTIVATION_LINK')}<br><br>
             <a href="${escapeHtml(activationLink)}" target="_blank">${escapeHtml(activationLink)}</a><br><br>
-            ${i18n.t('REGARDS')}<br>
+            ${tFor(user.language, 'REGARDS')}<br>
           </p>
         </div>`,
     }
@@ -475,8 +474,8 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
     // answering 200 told the caller signup succeeded and left no way to
     // retry. The account stays unverified; the caller gets 503 and can
     // resend the confirmation mail via /api/resend.
-    logger.error(`[user.signup] ${i18n.t('SMTP_ERROR')}`, err)
-    res.status(503).send(i18n.t('SMTP_ERROR'))
+    logger.error(`[user.signup] ${tDefault('SMTP_ERROR')}`, err)
+    res.status(503).send(tForRequest(req, 'SMTP_ERROR'))
   }
 }
 
@@ -991,21 +990,20 @@ export const create = async (req: Request, res: Response) => {
     const rawToken = await issueAccountToken(user._id, 'activate')
 
     // Send email
-    i18n.locale = user.language
 
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: user.email,
-      subject: i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
+      subject: tFor(user.language, 'ACCOUNT_ACTIVATION_SUBJECT'),
       html:
         `<p ${emailParagraphAttrs(user.language)}>
-        ${i18n.t('HELLO')}${escapeHtml(user.fullName)},<br><br>
-        ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
+        ${tFor(user.language, 'HELLO')}${escapeHtml(user.fullName)},<br><br>
+        ${tFor(user.language, 'ACCOUNT_ACTIVATION_LINK')}<br><br>
         ${escapeHtml(`${helper.joinURL(
           user.type === bookcarsTypes.UserType.User ? env.FRONTEND_HOST : env.ADMIN_HOST,
           'activate',
         )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}`)}<br><br>
-        ${i18n.t('REGARDS')}<br>
+        ${tFor(user.language, 'REGARDS')}<br>
         </p>`,
     }
 
@@ -1019,11 +1017,11 @@ export const create = async (req: Request, res: Response) => {
     try {
       await mailHelper.sendMail(mailOptions)
     } catch (mailErr) {
-      logger.error(`[user.create] ${i18n.t('SMTP_ERROR')}`, mailErr)
+      logger.error(`[user.create] ${tDefault('SMTP_ERROR')}`, mailErr)
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.create] ${i18n.t('ERROR')}`, err)
+    logger.error(`[user.create] ${tDefault('ERROR')}`, err)
     // F5b (W2-16): a duplicate email is a 409 naming the problem, not
     // the generic 400. The self-sign-up path keeps its silent 200
     // (anti-enumeration) and is untouched. Create-user 409 fix: the
@@ -1036,7 +1034,7 @@ export const create = async (req: Request, res: Response) => {
       await sendDuplicateEmail(req, res, createSessionUser, normalizedEmail)
       return
     }
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1105,8 +1103,8 @@ export const checkToken = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.checkToken] ${i18n.t('ERROR')} user ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.checkToken] ${tDefault('ERROR')} user ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1159,8 +1157,8 @@ export const deleteTokens = async (req: Request, res: Response) => {
 
     res.sendStatus(400)
   } catch (err) {
-    logger.error(`[user.deleteTokens] ${i18n.t('ERROR')} ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.deleteTokens] ${tDefault('ERROR')} ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1190,7 +1188,7 @@ export const resend = async (req: Request, res: Response) => {
   const email = typeof req.params.email === 'string' ? req.params.email.trim().toLowerCase() : req.params.email
 
   if (!helper.isValidEmail(email)) {
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(400).send(tForRequest(req, 'ERROR'))
     return
   }
 
@@ -1211,7 +1209,6 @@ export const resend = async (req: Request, res: Response) => {
         // the account (an unauthenticated caller could repeatably
         // lock staff out), and issuing revokes prior tokens of the
         // same purpose instead of accumulating live links.
-        i18n.locale = user.language
 
         const reset = req.params.reset === 'true'
         const rawToken = await issueAccountToken(user._id, reset ? 'password-reset' : 'activate')
@@ -1223,14 +1220,14 @@ export const resend = async (req: Request, res: Response) => {
         const mailOptions: SendMailOptions = {
           from: env.SMTP_FROM,
           to: user.email,
-          subject: reset ? i18n.t('PASSWORD_RESET_SUBJECT') : i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
+          subject: reset ? tFor(user.language, 'PASSWORD_RESET_SUBJECT') : tFor(user.language, 'ACCOUNT_ACTIVATION_SUBJECT'),
           html:
             `<div ${emailParagraphAttrs(user.language)} style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
               <p style="font-size: 16px; color: #555;">
-                ${i18n.t('HELLO')} ${escapeHtml(user.fullName)},<br><br>
-                ${reset ? i18n.t('PASSWORD_RESET_LINK') : i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
+                ${tFor(user.language, 'HELLO')} ${escapeHtml(user.fullName)},<br><br>
+                ${reset ? tFor(user.language, 'PASSWORD_RESET_LINK') : tFor(user.language, 'ACCOUNT_ACTIVATION_LINK')}<br><br>
                 <a href="${escapeHtml(activationOrResetLink)}" target="_blank">${escapeHtml(activationOrResetLink)}</a><br><br>
-                ${i18n.t('REGARDS')}<br>
+                ${tFor(user.language, 'REGARDS')}<br>
               </p>
             </div>`,
         }
@@ -1313,8 +1310,8 @@ export const activate = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[user.activate] ${i18n.t('ERROR')} ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.activate] ${tDefault('ERROR')} ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1531,8 +1528,8 @@ export const signin = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[user.signin] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.signin] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1663,8 +1660,8 @@ export const socialSignin = async (req: Request, res: Response) => {
       .status(200)
       .send(loggedUser)
   } catch (err) {
-    logger.error(`[user.socialSignin] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.socialSignin] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1748,8 +1745,8 @@ export const getPushToken = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[user.pushToken] ${i18n.t('ERROR')} ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.pushToken] ${tDefault('ERROR')} ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1795,8 +1792,8 @@ export const createPushToken = async (req: Request, res: Response) => {
     await PushToken.updateOne({ _id: exist._id }, { $set: { token, consecutiveFailures: 0, lastFailureAt: undefined, lastFailureReason: undefined } })
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.createPushToken] ${i18n.t('ERROR')} ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.createPushToken] ${tDefault('ERROR')} ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1826,8 +1823,8 @@ export const deletePushToken = async (req: Request, res: Response) => {
     await PushToken.deleteMany({ user: userId })
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.deletePushToken] ${i18n.t('ERROR')} ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.deletePushToken] ${tDefault('ERROR')} ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1845,14 +1842,14 @@ export const validateEmail = async (req: Request, res: Response) => {
 
   try {
     if (!helper.isValidEmail(email)) {
-      res.status(400).send(i18n.t('ERROR'))
+      res.status(400).send(tForRequest(req, 'ERROR'))
       return
     }
 
     res.sendStatus(200)
   } catch (err) {
     logger.error('[user.validateEmail] Failed to validate email syntax', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(400).send(tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1888,11 +1885,10 @@ export const confirmEmail = async (req: Request, res: Response) => {
 
     if (!user) {
       logger.error('[user.confirmEmail] User not found')
-      res.status(204).send(i18n.t('ACCOUNT_ACTIVATION_LINK_ERROR'))
+      res.status(204).send(tForRequest(req, 'ACCOUNT_ACTIVATION_LINK_ERROR'))
       return
     }
 
-    i18n.locale = user.language
     // R15 — purpose-bound atomic consume (confirm-email only).
     const token = user.blacklisted || user.deletedAt
       ? null
@@ -1901,7 +1897,7 @@ export const confirmEmail = async (req: Request, res: Response) => {
     // token is not found into database i.e. token may have expired
     if (!token) {
       logger.error(`[user.confirmEmail] link expired or invalid for user ${user._id}`)
-      res.status(400).send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_LINK_EXPIRED')))
+      res.status(400).send(getStatusMessage(user.language, tFor(user.language, 'ACCOUNT_ACTIVATION_LINK_EXPIRED')))
       return
     }
 
@@ -1909,7 +1905,7 @@ export const confirmEmail = async (req: Request, res: Response) => {
     // not valid user
     if (user.verified) {
       // user is already verified
-      res.status(200).send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_ACCOUNT_VERIFIED')))
+      res.status(200).send(getStatusMessage(user.language, tFor(user.language, 'ACCOUNT_ACTIVATION_ACCOUNT_VERIFIED')))
       return
     }
 
@@ -1918,10 +1914,10 @@ export const confirmEmail = async (req: Request, res: Response) => {
     user.verified = true
     user.verifiedAt = new Date()
     await user.save()
-    res.status(200).send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_SUCCESS')))
+    res.status(200).send(getStatusMessage(user.language, tFor(user.language, 'ACCOUNT_ACTIVATION_SUCCESS')))
   } catch (err) {
-    logger.error(`[user.confirmEmail] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.confirmEmail] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -1952,7 +1948,7 @@ export const resendLink = async (req: Request, res: Response) => {
     // R26 — a malformed/non-string email is a 400 (same body as
     // user-not-found below), never a thrown 500.
     if (!email || !helper.isValidEmail(email)) {
-      res.status(400).send(getStatusMessage(env.DEFAULT_LANGUAGE, i18n.t('ACCOUNT_ACTIVATION_RESEND_ERROR')))
+      res.status(400).send(getStatusMessage(env.DEFAULT_LANGUAGE, tFor(env.DEFAULT_LANGUAGE, 'ACCOUNT_ACTIVATION_RESEND_ERROR')))
       return
     }
 
@@ -1961,7 +1957,7 @@ export const resendLink = async (req: Request, res: Response) => {
     // user is not found into database
     if (!user) {
       logger.error('[user.resendLink] User not found')
-      res.status(400).send(getStatusMessage(env.DEFAULT_LANGUAGE, i18n.t('ACCOUNT_ACTIVATION_RESEND_ERROR')))
+      res.status(400).send(getStatusMessage(env.DEFAULT_LANGUAGE, tFor(env.DEFAULT_LANGUAGE, 'ACCOUNT_ACTIVATION_RESEND_ERROR')))
       return
     }
 
@@ -1979,7 +1975,7 @@ export const resendLink = async (req: Request, res: Response) => {
       // user has been already verified
       // R15 — return: the old code fell through, minted a token,
       // sent mail and attempted a second response.
-      res.status(200).send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_ACCOUNT_VERIFIED')))
+      res.status(200).send(getStatusMessage(user.language, tFor(user.language, 'ACCOUNT_ACTIVATION_ACCOUNT_VERIFIED')))
       return
     }
 
@@ -1993,21 +1989,20 @@ export const resendLink = async (req: Request, res: Response) => {
     const rawToken = await issueAccountToken(user._id, 'confirm-email')
 
     // Send email
-    i18n.locale = user.language
 
     const activateLink = `${helper.joinURL(env.API_HOST, 'api/confirm-email')}/${user.email}/${rawToken}`
 
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: user.email,
-      subject: i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
+      subject: tFor(user.language, 'ACCOUNT_ACTIVATION_SUBJECT'),
       html:
         `<div ${emailParagraphAttrs(user.language)} style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
           <p style="font-size: 16px; color: #555;">
-            ${i18n.t('HELLO')} ${escapeHtml(user.fullName)},<br><br>
-            ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
+            ${tFor(user.language, 'HELLO')} ${escapeHtml(user.fullName)},<br><br>
+            ${tFor(user.language, 'ACCOUNT_ACTIVATION_LINK')}<br><br>
             <a href="${escapeHtml(activateLink)}" target="_blank">${escapeHtml(activateLink)}</a><br><br>
-            ${i18n.t('REGARDS')}<br>
+            ${tFor(user.language, 'REGARDS')}<br>
           </p>
         </div>`,
     }
@@ -2015,10 +2010,10 @@ export const resendLink = async (req: Request, res: Response) => {
     await mailHelper.sendMail(mailOptions)
     res
       .status(200)
-      .send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_EMAIL_SENT_PART_1') + user.email + i18n.t('ACCOUNT_ACTIVATION_EMAIL_SENT_PART_2')))
+      .send(getStatusMessage(user.language, tFor(user.language, 'ACCOUNT_ACTIVATION_EMAIL_SENT_PART_1') + user.email + tFor(user.language, 'ACCOUNT_ACTIVATION_EMAIL_SENT_PART_2')))
   } catch (err) {
-    logger.error(`[user.resendLink] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.resendLink] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2345,7 +2340,7 @@ export const update = async (req: Request, res: Response) => {
     await user.save()
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.update] ${i18n.t('ERROR')}`, { body: req.body, err })
+    logger.error(`[user.update] ${tDefault('ERROR')}`, { body: req.body, err })
     // Add-email race: same structured 409 as create, not a 500.
     if (isDuplicateEmailError(err) && typeof req.body?.email === 'string' && req.body.email.trim()) {
       await sendDuplicateEmail(
@@ -2356,7 +2351,7 @@ export const update = async (req: Request, res: Response) => {
       )
       return
     }
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2439,8 +2434,8 @@ export const updateEmailNotifications = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.updateEmailNotifications] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.updateEmailNotifications] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2501,8 +2496,8 @@ export const updateLanguage = async (req: Request, res: Response) => {
     await user.save()
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.updateLanguage] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.updateLanguage] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2647,8 +2642,8 @@ export const getUser = async (req: Request, res: Response) => {
 
     res.json(user)
   } catch (err) {
-    logger.error(`[user.getUser] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.getUser] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2685,8 +2680,8 @@ export const createAvatar = async (req: Request, res: Response) => {
     await asyncFs.writeFile(filepath, req.file.buffer)
     res.json(filename)
   } catch (err) {
-    logger.error(`[user.createAvatar] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.createAvatar] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2766,8 +2761,8 @@ export const updateAvatar = async (req: Request, res: Response) => {
     }
     res.json(filename)
   } catch (err) {
-    logger.error(`[user.updateAvatar] ${i18n.t('ERROR')} ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.updateAvatar] ${tDefault('ERROR')} ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2810,8 +2805,8 @@ export const deleteAvatar = async (req: Request, res: Response) => {
     await User.updateOne({ _id: user._id }, { $unset: { avatar: '' } })
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.deleteAvatar] ${i18n.t('ERROR')} ${userId}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.deleteAvatar] ${tDefault('ERROR')} ${userId}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2858,8 +2853,8 @@ export const deleteTempAvatar = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.deleteTempAvatar] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.deleteTempAvatar] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -2964,8 +2959,8 @@ export const changePassword = async (req: Request, res: Response) => {
 
     return await _changePassword()
   } catch (err) {
-    logger.error(`[user.changePassword] ${i18n.t('ERROR')} ${_id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.changePassword] ${tDefault('ERROR')} ${_id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3067,8 +3062,8 @@ export const changePasswordForced = async (req: Request, res: Response) => {
     await revokeAccountTokens(user._id)
     res.sendStatus(200)
   } catch (err) {
-    logger.error('[user.changePasswordForced] ' + i18n.t('ERROR'), err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[user.changePasswordForced] ' + tDefault('ERROR'), err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3132,8 +3127,8 @@ export const checkPassword = async (req: Request, res: Response) => {
     logger.error('[user.checkPassword] User not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[user.checkPassword] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.checkPassword] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3446,8 +3441,8 @@ export const getUsers = async (req: Request, res: Response) => {
 
     res.json(users)
   } catch (err) {
-    logger.error(`[user.getUsers] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.getUsers] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3729,8 +3724,8 @@ export const deleteUsers = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.delete] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.delete] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3765,7 +3760,7 @@ export const verifyRecaptcha = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch {
     logger.error('[user.verifyRecaptcha] Verification service unavailable')
-    res.status(503).send(i18n.t('ERROR'))
+    res.status(503).send(tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3870,12 +3865,12 @@ export const sendEmail = async (req: Request, res: Response) => {
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: env.CONTACT_EMAIL,
-      subject: isContactForm ? i18n.t('CONTACT_SUBJECT') : subject,
+      subject: isContactForm ? tForRequest(req, 'CONTACT_SUBJECT') : subject,
       html:
         `<p>
-              ${i18n.t('FROM')}: ${escapeHtml(from)}<br>
-              ${(isContactForm && `${i18n.t('SUBJECT')}: ${escapeHtml(subject)}<br>`) || ''}
-              ${(message && `${i18n.t('MESSAGE')}:<br>${escapeHtml(message).replace(/(?:\r\n|\r|\n)/g, '<br>')}<br>`) || ''}
+              ${tForRequest(req, 'FROM')}: ${escapeHtml(from)}<br>
+              ${(isContactForm && `${tForRequest(req, 'SUBJECT')}: ${escapeHtml(subject)}<br>`) || ''}
+              ${(message && `${tForRequest(req, 'MESSAGE')}:<br>${escapeHtml(message).replace(/(?:\r\n|\r|\n)/g, '<br>')}<br>`) || ''}
          </p>`,
     }
     await mailHelper.sendMail(mailOptions)
@@ -3885,7 +3880,7 @@ export const sendEmail = async (req: Request, res: Response) => {
     // R15 — never log the contact body (sender, subject, message,
     // reCAPTCHA token); the error alone is enough.
     logger.error('[user.sendEmail] failed to send contact email', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3928,8 +3923,8 @@ export const hasPassword = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[user.hasPassword] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.hasPassword] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -3972,8 +3967,8 @@ export const createLicense = async (req: Request, res: Response) => {
     await asyncFs.writeFile(filepath, req.file.buffer)
     res.json(filename)
   } catch (err) {
-    logger.error(`[user.createLicense] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.createLicense] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4067,8 +4062,8 @@ export const updateLicense = async (req: Request, res: Response) => {
     }
     res.json(filename)
   } catch (err) {
-    logger.error(`[user.updateLicense] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.updateLicense] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4116,8 +4111,8 @@ export const deleteLicense = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.deleteLicense] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.deleteLicense] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4161,8 +4156,8 @@ export const deleteTempLicense = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.deleteTempLicense] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.deleteTempLicense] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4258,8 +4253,8 @@ export const uploadClientDocument = async (req: Request, res: Response) => {
     await client.save()
     res.json(document)
   } catch (err) {
-    logger.error(`[user.uploadClientDocument] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.uploadClientDocument] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4303,8 +4298,8 @@ export const deleteClientDocument = async (req: Request, res: Response) => {
     await unlinkStoredFile(env.CDN_CLIENT_DOCUMENTS, target.file)
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.deleteClientDocument] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.deleteClientDocument] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4363,8 +4358,8 @@ export const verifyClientDocument = async (req: Request, res: Response) => {
     await client.save()
     res.json(target)
   } catch (err) {
-    logger.error(`[user.verifyClientDocument] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.verifyClientDocument] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4430,8 +4425,8 @@ export const getClientBalance = async (req: Request, res: Response) => {
       bookings: balance.bookings,
     })
   } catch (err) {
-    logger.error(`[user.getClientBalance] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.getClientBalance] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4521,8 +4516,8 @@ export const trashUsers = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.trashUsers] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.trashUsers] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4606,8 +4601,8 @@ export const restoreUsers = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.restoreUsers] ${i18n.t('ERROR')}`, { body: req.body, err })
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.restoreUsers] ${tDefault('ERROR')}`, { body: req.body, err })
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4720,8 +4715,8 @@ export const getTrashedUsers = async (req: Request, res: Response) => {
 
     res.json(users)
   } catch (err) {
-    logger.error(`[user.getTrashedUsers] ${i18n.t('ERROR')}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.getTrashedUsers] ${tDefault('ERROR')}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4787,8 +4782,8 @@ export const getUserTrashWarning = async (req: Request, res: Response) => {
     }
     res.json(warning)
   } catch (err) {
-    logger.error(`[user.getUserTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error(`[user.getUserTrashWarning] ${tDefault('ERROR')} ${id}`, err)
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -4845,6 +4840,6 @@ export const assignClientAgency = async (req: Request, res: Response) => {
     res.json({ ok: true, clientId, supplierId })
   } catch (err) {
     logger.error('[user.assignClientAgency]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

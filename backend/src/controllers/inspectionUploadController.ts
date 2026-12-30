@@ -14,7 +14,7 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import { resolveInspectionProof } from '../utils/inspectionProof'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tForRequest } from '../utils/apiError'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { createInspectionUploadToken, newInspectionUploadNonce, parseInspectionUploadToken, InspectionUploadType } from '../utils/inspectionUploadToken'
 import { contentMatchesExtension } from '../utils/fileContent'
@@ -114,7 +114,7 @@ export const issueInspectionUploadLink = async (req: Request, res: Response) => 
     res.json(response)
   } catch (err) {
     logger.error('[inspectionUpload.issue]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -126,7 +126,7 @@ export const revokeInspectionUploadLink = async (req: Request, res: Response) =>
     res.json({ revoked: true })
   } catch (err) {
     logger.error('[inspectionUpload.revoke]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -300,6 +300,6 @@ export const listPendingInspectionMedia = async (req: Request, res: Response) =>
     })))
   } catch (err) {
     logger.error('[inspectionUpload.pending]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

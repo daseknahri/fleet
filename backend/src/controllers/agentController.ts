@@ -6,7 +6,7 @@ import Agent from '../models/Agent'
 import AgentSettlement from '../models/AgentSettlement'
 import Booking from '../models/Booking'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { normalizePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
@@ -180,7 +180,7 @@ export const list = async (req: Request, res: Response) => {
     })
     res.json(pagedResponse(enriched, total, pagination))
   } catch (err) {
-    logger.error('[agent.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[agent.list]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -190,7 +190,7 @@ export const kpis = async (req: Request, res: Response) => {
       || (req.user?.type === bookcarsTypes.UserType.Admin && typeof req.query.supplier === 'string' && mongoose.isValidObjectId(req.query.supplier) ? req.query.supplier : undefined)
     res.json(await getAgentKpis(supplierId))
   } catch (err) {
-    logger.error('[agent.kpis]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[agent.kpis]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -222,7 +222,7 @@ export const getOne = async (req: Request, res: Response) => {
       settlementsTotal, settlementsPage: pagination.page, settlementsSize: pagination.size,
     })
   } catch (err) {
-    logger.error('[agent.getOne]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[agent.getOne]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -250,7 +250,7 @@ export const create = async (req: Request, res: Response) => {
       settled: figures.settled, rentalBrought: figures.rentalBrought,
     })
   } catch (err) {
-    logger.error('[agent.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[agent.create]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -277,7 +277,7 @@ export const update = async (req: Request, res: Response) => {
       settled: figures.settled, rentalBrought: figures.rentalBrought,
     })
   } catch (err) {
-    logger.error('[agent.update]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[agent.update]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -301,7 +301,7 @@ export const remove = async (req: Request, res: Response) => {
     if (!deleted.deletedCount) { res.sendStatus(404); return }
     res.sendStatus(200)
   } catch (err) {
-    logger.error('[agent.remove]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[agent.remove]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -429,6 +429,6 @@ export const settle = async (req: Request, res: Response) => {
     }
     res.status(outcome.status).json(outcome.body)
   } catch (err) {
-    logger.error('[agent.settle]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[agent.settle]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }

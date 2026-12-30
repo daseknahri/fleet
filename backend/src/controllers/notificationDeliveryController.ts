@@ -1,6 +1,6 @@
 import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
-import { sendApiError } from '../utils/apiError'
+import { sendApiError, tForRequest } from '../utils/apiError'
 import mongoose from 'mongoose'
 import type { SendMailOptions } from 'nodemailer'
 import * as bookcarsTypes from ':bookcars-types'
@@ -8,7 +8,6 @@ import * as env from '../config/env.config'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
 import * as mailHelper from '../utils/mailHelper'
 import { pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 import { parseDeliveryStatusFilter, deliveryStatusQuery } from '../utils/notificationDeliveryFilter'
@@ -88,7 +87,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     logger.error('[notificationDelivery.list]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }
 
@@ -166,6 +165,6 @@ export const retry = async (req: Request, res: Response) => {
     res.json(updated)
   } catch (err) {
     logger.error('[notificationDelivery.retry]', err)
-    sendCaughtError(res, err, i18n.t('ERROR'))
+    sendCaughtError(res, err, tForRequest(req, 'ERROR'))
   }
 }

@@ -13,7 +13,7 @@ import User from '../models/User'
 import { currencyExponent } from '../utils/paymentAmount'
 import { exceedsMoneyCeiling, MAX_MONEY_AMOUNT_MAD } from '../utils/moneyCeiling'
 import * as logger from '../utils/logger'
-import i18n from '../lang/i18n'
+import { tDefault } from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 
@@ -106,7 +106,7 @@ export const list = async (req: Request, res: Response) => {
       pagination,
     ))
   } catch (err) {
-    logger.error('[fine.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[fine.list]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -267,7 +267,7 @@ return null
       throw err
     }
   } catch (err) {
-    logger.error('[fine.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[fine.create]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -314,7 +314,7 @@ export const suggestions = async (req: Request, res: Response) => {
 })
     res.json(ranked)
   } catch (err) {
-    logger.error('[fine.suggestions]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[fine.suggestions]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -372,7 +372,7 @@ export const attach = async (req: Request, res: Response) => {
     }
     res.json(withOverdue(updated.toObject() as unknown as Record<string, unknown>))
   } catch (err) {
-    logger.error('[fine.attach]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[fine.attach]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -456,7 +456,7 @@ throw err
     }
     res.json(withOverdue(updated.toObject() as unknown as Record<string, unknown>))
   } catch (err) {
-    logger.error('[fine.recharge]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[fine.recharge]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -518,7 +518,7 @@ export const markPaid = async (req: Request, res: Response) => {
     await updated.populate(populate)
     res.json({ ...withOverdue(updated.toObject() as unknown as Record<string, unknown>), ...(alreadyPaid ? { alreadyRecorded: true } : {}) })
   } catch (err) {
-    logger.error('[fine.markPaid]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[fine.markPaid]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -545,7 +545,7 @@ export const dismiss = async (req: Request, res: Response) => {
     }
     res.json(withOverdue(updated.toObject() as unknown as Record<string, unknown>))
   } catch (err) {
-    logger.error('[fine.dismiss]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[fine.dismiss]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }
 
@@ -590,6 +590,6 @@ export const designate = async (req: Request, res: Response) => {
     }
     res.json(withOverdue(updated.toObject() as unknown as Record<string, unknown>))
   } catch (err) {
-    logger.error('[fine.designate]', err); sendCaughtError(res, err, i18n.t('ERROR'))
+    logger.error('[fine.designate]', err); sendCaughtError(res, err, tDefault('ERROR'))
   }
 }

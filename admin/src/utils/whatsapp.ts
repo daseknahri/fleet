@@ -38,6 +38,51 @@ export const normalizeWhatsAppPhone = (raw: string | undefined | null): string |
   return digits
 }
 
+/** Languages the admin bundles ship (fr/ar first-class, en/es too). */
+export type WhatsAppClientLanguage = 'en' | 'fr' | 'ar' | 'es'
+
+export const normalizeClientLanguage = (
+  value: string | undefined | null,
+): WhatsAppClientLanguage | undefined => {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  const code = value.trim().toLowerCase().slice(0, 2)
+  return code === 'en' || code === 'fr' || code === 'ar' || code === 'es'
+    ? code
+    : undefined
+}
+
+export interface LocalizedTemplateBundle {
+  getString: (key: string, language?: string | null) => string | null
+  [key: string]: unknown
+}
+
+/**
+ * R32 (gap-hunt #6): pick a WhatsApp prefill template in the CLIENT's
+ * stored language (User.language, carried in the booking/invoice/
+ * receivable payloads), not the operator's UI language. Falls back to
+ * the operator's current bundle string when the client language is
+ * unset/unsupported or the key is missing there - byte-identical to
+ * the old behaviour. getString reads another language without
+ * mutating the shared bundle's language.
+ */
+export const clientTemplate = (
+  bundle: LocalizedTemplateBundle,
+  key: string,
+  clientLanguage: string | undefined | null,
+): string => {
+  const language = normalizeClientLanguage(clientLanguage)
+  if (language) {
+    const localized = bundle.getString(key, language)
+    if (localized) {
+      return localized
+    }
+  }
+  const current = bundle[key]
+  return typeof current === 'string' ? current : ''
+}
+
 /** Replace {key} placeholders in a localised template string. */
 export const formatTemplate = (template: string, values: Record<string, string>): string => (
   template.replace(/\{(\w+)\}/g, (_match, key: string) => values[key] ?? '')

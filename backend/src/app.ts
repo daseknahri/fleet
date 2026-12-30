@@ -4,7 +4,7 @@ import compression from 'compression'
 import helmet from 'helmet'
 import nocache from 'nocache'
 import cookieParser from 'cookie-parser'
-import i18n from './lang/i18n'
+import { tForRequest } from './utils/apiError'
 import * as env from './config/env.config'
 import cors from './middlewares/cors'
 import { errorLocalization } from './utils/errorLocalization'
@@ -205,10 +205,8 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
     res.status(415).json({ message: 'Unsupported request encoding' })
     return
   }
-  res.status(status).send(i18n.t('ERROR'))
+  res.status(status).send(tForRequest(req, 'ERROR'))
 })
-
-i18n.locale = env.DEFAULT_LANGUAGE
 
 await helper.mkdir(env.CDN_USERS)
 await helper.mkdir(env.CDN_TEMP_USERS)
