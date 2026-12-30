@@ -5,7 +5,7 @@ import * as langHelper from '@/utils/langHelper'
 const strings = new LocalizedStrings({
   fr: {
     NEW_CAR_HEADING: 'Nouvelle voiture',
-    DEFAULTS_HELP: 'Pré-rempli : 300 MAD/jour, caution 1 500 MAD (= 5 × 300, règle 5× le prix/jour entre 1 500 et 5 000), âge minimum 23. Changez ce qui diffère pour cette voiture.',
+    DEFAULTS_HELP: 'Le nom se remplit tout seul (marque + modèle + année). Caution suggérée : 1 500 MAD, à confirmer. Âge minimum 23. La voiture n’est pas publiée sur le site tant que vous ne l’activez pas dans « Plus ». Changez ce qui diffère dans « Plus ».',
     EXTRAS_HELP: 'Options payantes par jour. Vide = non proposée. 0 = incluse gratuitement. Ex. : conducteur supplémentaire 50 MAD/jour. Ne vendez pas une assurance déjà incluse dans le type d\'assurance ci-dessus.',
     UPDATE_CAR_HEADING: 'Modifier la voiture',
     NAME: 'Nom',
@@ -147,7 +147,7 @@ const strings = new LocalizedStrings({
   },
   en: {
     NEW_CAR_HEADING: 'New car',
-    DEFAULTS_HELP: 'Prefilled: 300 MAD/day, deposit 1,500 MAD (= 5 × 300; rule: 5× daily price, between 1,500 and 5,000), minimum age 23. Change what differs for this car.',
+    DEFAULTS_HELP: 'The name fills itself (make + model + year). Suggested deposit: 1,500 MAD, to confirm. Minimum age 23. The car is not listed on your site until you turn it on in “More”. Change what differs in “More”.',
     EXTRAS_HELP: 'Paid options per day. Empty = not offered. 0 = included free. E.g. additional driver 50 MAD/day. Don\'t sell insurance already included in the insurance type above.',
     UPDATE_CAR_HEADING: 'Update car',
     NAME: 'Name',
@@ -289,7 +289,7 @@ const strings = new LocalizedStrings({
   },
   ar: {
     NEW_CAR_HEADING: 'سيارة جديدة',
-    DEFAULTS_HELP: 'مُعبّأة مسبقاً: 300 درهم/يوم، مبلغ الضمان 1500 درهم (= 5 × 300؛ القاعدة 5× سعر اليوم بين 1500 و5000)، الحد الأدنى للسن 23. غيّر ما يختلف لهذه السيارة.',
+    DEFAULTS_HELP: 'يُملأ الاسم تلقائياً (العلامة + الطراز + السنة). مبلغ الضمان المقترح: 1500 درهم، يحتاج تأكيداً. الحد الأدنى للسن 23. لا تظهر السيارة على موقعك حتى تفعّلها في «المزيد». غيّر ما يختلف في «المزيد».',
     EXTRAS_HELP: 'خيارات مدفوعة في اليوم. فارغ = غير مقترحة. 0 = مشمولة مجاناً. مثال: سائق إضافي 50 درهم/يوم. لا تبع تأميناً مشمولاً أصلاً في نوع التأمين في الأعلى.',
     UPDATE_CAR_HEADING: 'تعديل السيارة',
     NAME: 'الاسم',
@@ -431,7 +431,7 @@ const strings = new LocalizedStrings({
   },
   es: {
     NEW_CAR_HEADING: 'Nuevo coche',
-    DEFAULTS_HELP: 'Rellenado: 300 MAD/día, fianza 1.500 MAD (= 5 × 300; regla: 5× precio diario, entre 1.500 y 5.000), edad mínima 23. Cambie lo que difiera en este coche.',
+    DEFAULTS_HELP: 'El nombre se rellena solo (marca + modelo + año). Fianza sugerida: 1.500 MAD, por confirmar. Edad mínima 23. El coche no se publica en tu sitio hasta activarlo en «Más». Cambia lo que difiera en «Más».',
     EXTRAS_HELP: 'Opciones de pago por día. Vacío = no ofrecida. 0 = incluida gratis. Ej.: conductor adicional 50 MAD/día. No vendas un seguro ya incluido en el tipo de seguro de arriba.',
     UPDATE_CAR_HEADING: 'Actualizar coche',
     NAME: 'Nombre',

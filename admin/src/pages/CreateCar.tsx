@@ -99,6 +99,9 @@ const CreateCar = () => {
   // refused while unconfirmed so setup readiness never ticks on a
   // number nobody chose.
   const [depositConfirmed, setDepositConfirmed] = useState(false)
+  // Exact-copy short form: the car name is derived from
+  // make + model + year; the operator can still edit it in More.
+  const [nameEdited, setNameEdited] = useState(false)
   // Initialize react-hook-form
   const {
     control,
@@ -214,6 +217,17 @@ const CreateCar = () => {
     || !!(errors.discountedDailyPrice || errors.hourlyPrice || errors.discountedHourlyPrice || errors.biWeeklyPrice || errors.discountedBiWeeklyPrice || errors.weeklyPrice || errors.discountedWeeklyPrice || errors.monthlyPrice || errors.discountedMonthlyPrice)
   const dateBasedPrices = useWatch({ control, name: 'dateBasedPrices' })
   const range = useWatch({ control, name: 'range' })
+  const makeWatch = useWatch({ control, name: 'make' })
+  const modelWatch = useWatch({ control, name: 'model' })
+  const yearWatch = useWatch({ control, name: 'year' })
+  useEffect(() => {
+    if (!nameEdited) {
+      const autoName = [makeWatch, modelWatch, yearWatch].filter((part) => part && String(part).trim()).join(' ')
+      if (autoName) {
+        setValue('name', autoName)
+      }
+    }
+  }, [makeWatch, modelWatch, yearWatch, nameEdited, setValue])
   const multimedia = useWatch({ control, name: 'multimedia' })
   const available = useWatch({ control, name: 'available' })
   // Fleet statuses (scorecard #15): operator-set state of the car.
@@ -245,7 +259,7 @@ const CreateCar = () => {
   const [showBuybackFields, setShowBuybackFields] = useState(false)
   const hasGarage = !!(garageNameWatch || garageSince || garageExpectedBack)
   // More opens itself only to reveal a validation error inside it.
-  const moreHasErrors = !!(errors.garageExpectedBack || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate || errors.co2 || errors.tankCapacityLitres || errors.rating)
+  const moreHasErrors = !!(errors.name || errors.minimumAge || errors.garageExpectedBack || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate || errors.tankCapacityLitres)
 
   const handleBeforeUpload = () => {
     setLoading(true)
@@ -522,21 +536,6 @@ const CreateCar = () => {
             />
 
             <FormControl fullWidth margin="dense">
-              <InputLabel className="required" htmlFor="cc-name">{strings.NAME}</InputLabel>
-              <Input
-                id="cc-name"
-                type="text"
-                {...register('name')}
-                required
-                autoComplete="off"
-                error={!!errors.name}
-              />
-              <FormHelperText error={!!errors.name}>
-                {errors.name?.message || helpStrings.CAR_C2}
-              </FormHelperText>
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
               <InputLabel className="required" htmlFor="cc-license-plate">{strings.LICENSE_PLATE}</InputLabel>
               <Input
                 id="cc-license-plate"
@@ -587,6 +586,16 @@ const CreateCar = () => {
               />
             </FormControl>
 
+            <FormControl fullWidth margin="dense">
+              <CarTypeList
+                label={strings.CAR_TYPE}
+                variant="standard"
+                required
+                value={type}
+                onChange={(value) => setValue('type', value)}
+              />
+            </FormControl>
+
             {!isSupplier && isAdmin && (
               <FormControl fullWidth margin="dense" error={supplierError}>
                 <SupplierSelectList
@@ -600,26 +609,6 @@ const CreateCar = () => {
                 {(errors.supplier || supplierError) && <FormHelperText error>{errors.supplier?.message || commonStrings.REQUIRED}</FormHelperText>}
               </FormControl>
             )}
-
-            <FormControl fullWidth margin="dense">
-              <InputLabel className="required" htmlFor="cc-minimum-age">{strings.MINIMUM_AGE}</InputLabel>
-              <Input
-                id="cc-minimum-age"
-                type="text"
-                required
-                {...register('minimumAge')}
-                error={!!errors.minimumAge}
-                autoComplete="off"
-                onChange={() => {
-                  if (errors.minimumAge) {
-                    clearErrors('minimumAge')
-                  }
-                }}
-              />
-              {errors.minimumAge && (
-                <FormHelperText error>{errors.minimumAge.message}</FormHelperText>
-              )}
-            </FormControl>
 
             <p className="form-help">{helpStrings.CAR_C6}</p>
             <FormControl fullWidth margin="dense">
@@ -870,6 +859,52 @@ const CreateCar = () => {
               )}
             </FormControl>
 
+            {/* 27 Dec 2026 dedup: car form = car identity + rental
+                terms only. Papers/credit/expenses are created in
+                Expenses (one door); existing values round-trip
+                unchanged on save. Insurance type/franchise stay:
+                they are rental terms, not an expense. */}
+            <details className="car-help-details" open={moreHasErrors || undefined}>
+              <summary>{strings.CAR_MORE_OPTIONAL}</summary>
+            <FormControl fullWidth margin="dense">
+              <InputLabel className="required" htmlFor="cc-name">{strings.NAME}</InputLabel>
+              <Input
+                id="cc-name"
+                type="text"
+                {...register('name')}
+                onChange={(e) => {
+                  setNameEdited(true)
+                  setValue('name', e.target.value)
+                }}
+                required
+                autoComplete="off"
+                error={!!errors.name}
+              />
+              <FormHelperText error={!!errors.name}>
+                {errors.name?.message || helpStrings.CAR_C2}
+              </FormHelperText>
+            </FormControl>
+
+            <FormControl fullWidth margin="dense">
+              <InputLabel className="required" htmlFor="cc-minimum-age">{strings.MINIMUM_AGE}</InputLabel>
+              <Input
+                id="cc-minimum-age"
+                type="text"
+                required
+                {...register('minimumAge')}
+                error={!!errors.minimumAge}
+                autoComplete="off"
+                onChange={() => {
+                  if (errors.minimumAge) {
+                    clearErrors('minimumAge')
+                  }
+                }}
+              />
+              {errors.minimumAge && (
+                <FormHelperText error>{errors.minimumAge.message}</FormHelperText>
+              )}
+            </FormControl>
+
             <FormControl fullWidth margin="dense">
               <CarRangeList
                 label={strings.CAR_RANGE}
@@ -880,9 +915,9 @@ const CreateCar = () => {
               />
             </FormControl>
 
-            {/* App-shape essential-first: available + fleet status stay
-                visible with the essentials; garage, rare switches and
-                spec selects live in the More fold below. */}
+            {/* Exact-copy short form (29 Dec 2026): listed-or-not and
+                fleet status default to not-listed / in-service and
+                live in More; the defaults sentence at the top says so. */}
             <FormControl fullWidth margin="dense" className="checkbox-fc">
               <FormControlLabel
                 control={
@@ -911,13 +946,6 @@ const CreateCar = () => {
               </Select>
             </FormControl>
 
-            {/* 27 Dec 2026 dedup: car form = car identity + rental
-                terms only. Papers/credit/expenses are created in
-                Expenses (one door); existing values round-trip
-                unchanged on save. Insurance type/franchise stay:
-                they are rental terms, not an expense. */}
-            <details className="car-help-details" open={moreHasErrors || undefined}>
-              <summary>{strings.CAR_MORE_OPTIONAL}</summary>
             <FormControl fullWidth margin="dense">
               <MultimediaList
                 label={strings.MULTIMEDIA}
@@ -926,39 +954,6 @@ const CreateCar = () => {
                   const currentValue = getValues('multimedia')
                   if (JSON.stringify(currentValue) !== JSON.stringify(value)) {
                     setValue('multimedia', value)
-                  }
-                }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.RATING}
-                {...register('rating')}
-                variant="standard"
-                autoComplete="off"
-                slotProps={{
-                  htmlInput: {
-                    type: 'number',
-                    min: 1,
-                    max: 5,
-                    step: 0.01,
-                  }
-                }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.CO2}
-                {...register('co2')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.co2}
-                helperText={errors.co2?.message}
-                onChange={() => {
-                  if (errors.co2) {
-                    clearErrors('co2')
                   }
                 }}
               />
@@ -1148,16 +1143,6 @@ const CreateCar = () => {
             {!blockOnPay && (
               <Alert severity="warning">{strings.BLOCK_ON_PAY_OFF_WARNING}</Alert>
             )}
-
-            <FormControl fullWidth margin="dense">
-              <CarTypeList
-                label={strings.CAR_TYPE}
-                variant="standard"
-                required
-                value={type}
-                onChange={(value) => setValue('type', value)}
-              />
-            </FormControl>
 
             <FormControl fullWidth margin="dense">
               <GearboxList
@@ -1362,8 +1347,8 @@ const CreateCar = () => {
                 {commonStrings.CREATE}
               </Button>
               <Button
-                variant="contained"
-                className="btn-secondary btn-margin-bottom"
+                variant="outlined"
+                className="btn-margin-bottom"
                 size="small"
                 onClick={handleCancel}
               >

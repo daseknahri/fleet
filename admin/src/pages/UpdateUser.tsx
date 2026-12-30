@@ -35,6 +35,7 @@ import Avatar from '@/components/Avatar'
 import DatePicker from '@/components/DatePicker'
 import DriverLicense from '@/components/DriverLicense'
 import ClientDocuments from '@/components/ClientDocuments'
+import CompactSection from '@/components/CompactSection'
 import { makeSchema, FormFields } from '@/models/UserForm'
 import { isPlausiblePhone, isAcceptableWhatsAppNumber } from '@/utils/clientWarnings'
 import { strings as blStrings } from '@/lang/booking-list'
@@ -457,6 +458,54 @@ const UpdateUser = () => {
                 )}
               </FormControl>
 
+              <p className="form-help">{helpStrings.USER_U4}</p>
+                  <FormControl fullWidth margin="dense">
+                <InputLabel className={driver && !email?.trim() ? 'required' : ''}>{commonStrings.PHONE}</InputLabel>
+                <Input
+                  {...register('phone', {
+                    onBlur: () => trigger('phone'),
+                  })}
+                  type="text"
+                  autoComplete="off"
+                  error={!!errors.phone}
+                  onChange={() => {
+                    if (errors.phone) {
+                      clearErrors('phone')
+                    }
+                  }}
+                />
+                <FormHelperText error={!!errors.phone}>
+                  {errors.phone?.message || (phone && user?.phone === phone && !isPlausiblePhone(phone)
+                    ? commonStrings.PHONE_EXISTING_INVALID
+                    : (driver && !email?.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : ''))}
+                </FormHelperText>
+              </FormControl>
+
+              {driver && (
+                <FormControl fullWidth margin="dense">
+                  <InputLabel>{commonStrings.WHATSAPP_CLIENT}</InputLabel>
+                  <Input
+                    {...register('whatsappNumber', {
+                      onBlur: () => trigger('whatsappNumber'),
+                    })}
+                    type="text"
+                    autoComplete="off"
+                    placeholder={phone || ''}
+                    error={!!errors.whatsappNumber}
+                    onChange={() => {
+                      if (errors.whatsappNumber) {
+                        clearErrors('whatsappNumber')
+                      }
+                    }}
+                  />
+                  <FormHelperText error={!!errors.whatsappNumber}>
+                    {errors.whatsappNumber?.message || (whatsappNumber && user?.whatsappNumber === whatsappNumber && !isAcceptableWhatsAppNumber(whatsappNumber)
+                      ? commonStrings.PHONE_EXISTING_INVALID
+                      : commonStrings.WHATSAPP_CLIENT_HINT)}
+                  </FormHelperText>
+                </FormControl>
+              )}
+
               <FormControl fullWidth margin="dense">
                 <FormControlLabel
                   control={(
@@ -495,6 +544,11 @@ const UpdateUser = () => {
                     <FormHelperText error={!!errors.birthDate}>{errors.birthDate?.message || helpStrings.USER_U5}</FormHelperText>
                   </FormControl>
 
+                  <CompactSection
+                    id="update-client-identity"
+                    title={commonStrings.IDENTITY}
+                    forceOpen={clientType === bookcarsTypes.ClientType.Company || consentGiven || (!!clientStatus && clientStatus !== bookcarsTypes.ClientStatus.Active)}
+                  >
                   <DriverLicense user={user} className="driver-license-field" />
                   <p className="form-help">{helpStrings.USER_U6}</p>
 
@@ -655,6 +709,7 @@ const UpdateUser = () => {
                   </FormControl>
 
                   <ClientDocuments user={user} className="client-documents-field" />
+                  </CompactSection>
 
                 </>
               )}
@@ -766,59 +821,7 @@ const UpdateUser = () => {
                 </>
               )}
 
-              <div className="info">
-                <InfoIcon />
-                <span>{commonStrings.OPTIONAL}</span>
-              </div>
-
-              <p className="form-help">{helpStrings.USER_U4}</p>
-                  <FormControl fullWidth margin="dense">
-                <InputLabel className={driver && !email?.trim() ? 'required' : ''}>{commonStrings.PHONE}</InputLabel>
-                <Input
-                  {...register('phone', {
-                    onBlur: () => trigger('phone'),
-                  })}
-                  type="text"
-                  autoComplete="off"
-                  error={!!errors.phone}
-                  onChange={() => {
-                    if (errors.phone) {
-                      clearErrors('phone')
-                    }
-                  }}
-                />
-                <FormHelperText error={!!errors.phone}>
-                  {errors.phone?.message || (phone && user?.phone === phone && !isPlausiblePhone(phone)
-                    ? commonStrings.PHONE_EXISTING_INVALID
-                    : (driver && !email?.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : ''))}
-                </FormHelperText>
-              </FormControl>
-
-              {driver && (
-                <FormControl fullWidth margin="dense">
-                  <InputLabel>{commonStrings.WHATSAPP_CLIENT}</InputLabel>
-                  <Input
-                    {...register('whatsappNumber', {
-                      onBlur: () => trigger('whatsappNumber'),
-                    })}
-                    type="text"
-                    autoComplete="off"
-                    placeholder={phone || ''}
-                    error={!!errors.whatsappNumber}
-                    onChange={() => {
-                      if (errors.whatsappNumber) {
-                        clearErrors('whatsappNumber')
-                      }
-                    }}
-                  />
-                  <FormHelperText error={!!errors.whatsappNumber}>
-                    {errors.whatsappNumber?.message || (whatsappNumber && user?.whatsappNumber === whatsappNumber && !isAcceptableWhatsAppNumber(whatsappNumber)
-                      ? commonStrings.PHONE_EXISTING_INVALID
-                      : commonStrings.WHATSAPP_CLIENT_HINT)}
-                  </FormHelperText>
-                </FormControl>
-              )}
-
+              <CompactSection id="update-client-more" title={cuStrings.MORE_OPTIONAL}>
               <p className="form-help">{helpStrings.USER_U13}</p>
                   <FormControl fullWidth margin="dense">
                 <InputLabel>{commonStrings.LOCATION}</InputLabel>
@@ -850,6 +853,8 @@ const UpdateUser = () => {
                 </FormControl>
               )}
 
+              </CompactSection>
+
               {existingRecord && (
                 <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => navigate(`/update-user?u=${existingRecord.id}`)}>{cuStrings.OPEN_EXISTING_RECORD}</Button>}>
                   {existingRecord.fullName || cuStrings.EMAIL_ALREADY_EXISTS}
@@ -869,7 +874,7 @@ const UpdateUser = () => {
               )}
               <div className="buttons">
                 {!(driver && !user.email) && (
-                  <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" onClick={() => navigate(`/change-password?u=${user._id}`)}>
+                  <Button variant="outlined" className="btn-margin btn-margin-bottom" size="small" onClick={() => navigate(`/change-password?u=${user._id}`)}>
                     {commonStrings.RESET_PASSWORD}
                   </Button>
                 )}
@@ -878,7 +883,7 @@ const UpdateUser = () => {
                   {commonStrings.SAVE}
                 </Button>
 
-                <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleCancel}>
+                <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={handleCancel}>
                   {commonStrings.CANCEL}
                 </Button>
               </div>

@@ -76,3 +76,17 @@ div.us-list span.us-client-status-blocked {
    of clipping; name link is a 44px target. */
 div.us-list span.bs { width: auto; min-width: 80px; padding: 4px 10px; border-radius: 999px; font-weight: 600; }
 div.us-list a.us-user { align-items: center; min-height: 44px; }
+
+/* Exact-copy client card: the money owed is the big number. */
+div.us-list a.client-balance-big {
+  color: #B3261E;
+  font-size: 1.05rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+div.us-list span.client-balance-zero {
+  color: var(--ga-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}

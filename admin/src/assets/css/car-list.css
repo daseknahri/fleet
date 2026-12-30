@@ -466,3 +466,90 @@ section.car-list article div.car-info ul.car-info-list li {
     aspect-ratio: 16 / 9;
   }
 }
+
+/* Exact-copy card grammar (29 Dec 2026): status chip, label/value
+   pairs in two columns, 4 angle strip, big price + one primary. */
+section.car-list article .car-status-chip {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ga-surface-muted);
+  color: var(--ga-ink-2);
+  font-size: .8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+section.car-list article .car-status-chip.car-available { color: #1b7a01; }
+section.car-list article .car-status-chip.car-unavailable { color: #d32f2f; }
+section.car-list article .car-status-chip.car-maintenance { color: #b26a00; }
+section.car-list article .car-status-chip.car-rented { color: #1565c0; }
+
+section.car-list article dl.car-pairs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 16px;
+  margin: 12px 0 0;
+}
+
+section.car-list article dl.car-pairs .car-pair dt {
+  color: var(--ga-muted);
+  font-size: .78rem;
+  font-weight: 600;
+}
+
+section.car-list article dl.car-pairs .car-pair dd {
+  margin: 0;
+  color: var(--ga-ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+section.car-list article .car-angles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+
+section.car-list article .car-angle { margin: 0; min-width: 0; }
+
+section.car-list article .car-angle img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--ga-radius-s);
+  background: var(--ga-surface-muted);
+  display: block;
+}
+
+section.car-list article .car-angle figcaption {
+  color: var(--ga-muted);
+  font-size: .72rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+section.car-list article .car-warning {
+  margin: 10px 0 0;
+  color: #b26a00;
+  font-weight: 600;
+}
+
+section.car-list article .car-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+section.car-list article .car-card-foot .action {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+section.car-list .empty-list-cta { margin-top: 12px; min-height: 44px; }

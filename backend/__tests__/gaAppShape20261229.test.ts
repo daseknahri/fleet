@@ -99,20 +99,24 @@ describe('app shape: list heads are search + filters + one add', () => {
 
 describe('app shape: car form essential-first (create + update)', () => {
   test.each(['admin/src/pages/CreateCar.tsx', 'admin/src/pages/UpdateCar.tsx'])(
-    '%s: available/fleet-status visible, garage/specs inside More',
+    '%s: short form visible, garage/specs inside More',
     (page) => {
       const ui = read(page)
       const more = ui.indexOf('strings.CAR_MORE_OPTIONAL')
       const advanced = ui.indexOf('helpStrings.ADVANCED_SECTION')
       expect(more).toBeGreaterThan(-1)
       expect(advanced).toBeGreaterThan(more)
-      // essentials before the fold (a new car defaults to
-      // not-available: the switch must never hide)
-      expect(ui.indexOf('strings.AVAILABLE')).toBeLessThan(more)
-      expect(ui.indexOf('csStrings.FLEET_STATUS')).toBeLessThan(more)
+      // Exact-copy lane B (29 Dec 2026) supersedes the app-shape
+      // essential set: the visible short form is make/model/year/
+      // plate/fuel/locations/daily price/deposit (<=8); name (auto),
+      // minimum age, range, listed-or-not and fleet status moved
+      // into More with defaults stated at the top of CreateCar.
       expect(ui.indexOf('strings.DAILY_PRICE')).toBeLessThan(more)
+      expect(ui.indexOf('strings.CAR_TYPE')).toBeLessThan(more)
+      expect(ui.indexOf('strings.AVAILABLE')).toBeGreaterThan(more)
+      expect(ui.indexOf('csStrings.FLEET_STATUS')).toBeGreaterThan(more)
       // depth inside the fold, before Advanced
-      for (const marker of ['strings.GARAGE_HEADING', 'strings.FULLY_BOOKED', 'strings.COMING_SOON', 'strings.BLOCK_ON_PAY', 'strings.CAR_TYPE', 'strings.GEARBOX', 'strings.SEATS', 'strings.DOORS', 'csStrings.FUEL_POLICY']) {
+      for (const marker of ['strings.GARAGE_HEADING', 'strings.FULLY_BOOKED', 'strings.COMING_SOON', 'strings.BLOCK_ON_PAY', 'strings.GEARBOX', 'strings.SEATS', 'strings.DOORS', 'csStrings.FUEL_POLICY']) {
         const i = ui.indexOf(marker)
         expect(i).toBeGreaterThan(more)
         expect(i).toBeLessThan(advanced)

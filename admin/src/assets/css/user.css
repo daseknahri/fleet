@@ -128,3 +128,37 @@ div.user div.col-1 div.client-identity .client-blocked {
 }
 div.user div.col-1 { overflow-wrap: anywhere; }
 div.user div.col-2 { min-width: 0; }
+
+/* Exact-copy client card (29 Dec 2026): status chip + big balance. */
+div.user .client-status-chip {
+  display: inline-flex;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: .8rem;
+  font-weight: 700;
+  background: #188375;
+}
+
+div.user .client-status-chip.us-client-status-underreview { background: #AC5F02; }
+div.user .client-status-chip.us-client-status-blocked { background: #B3261E; }
+
+div.user a.client-balance-big {
+  color: #B3261E;
+  font-size: 1.15rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+div.user a.client-balance-zero {
+  color: var(--ga-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+div.user .user-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}

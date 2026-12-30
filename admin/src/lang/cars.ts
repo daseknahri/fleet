@@ -10,6 +10,8 @@ const isUS = language === 'en' && env.CURRENCY === '$'
 const strings = new LocalizedStrings({
   fr: {
     FILTERS: 'Filtres', NEW_CAR: 'Nouvelle voiture',
+    AGENCY: 'Agence',
+    LOCATIONS: 'Lieux',
     DELETE_CAR: 'Êtes-vous sûr de vouloir supprimer cette voiture ?',
     CAR_CURRENCY: `${commonStrings.CURRENCY}/jour`,
     FUEL_POLICY: 'Politique carburant',
@@ -115,6 +117,8 @@ const strings = new LocalizedStrings({
   },
   ar: {
     FILTERS: 'عوامل التصفية', NEW_CAR: 'مركبة جديدة',
+    AGENCY: 'الوكالة',
+    LOCATIONS: 'المواقع',
     DELETE_CAR: 'هل تريد حذف هذه المركبة؟',
     CAR_CURRENCY: `${commonStrings.CURRENCY}/اليوم`,
     FUEL_POLICY: 'سياسة الوقود',
@@ -146,6 +150,8 @@ const strings = new LocalizedStrings({
   },
   en: {
     FILTERS: 'Filters', NEW_CAR: 'New car',
+    AGENCY: 'Agency',
+    LOCATIONS: 'Locations',
     DELETE_CAR: 'Are you sure you want to delete this car?',
     CAR_CURRENCY: `${commonStrings.CURRENCY}/day`,
     FUEL_POLICY: 'Fuel policy',
@@ -252,6 +258,8 @@ const strings = new LocalizedStrings({
   },
   es: {
     FILTERS: 'Filtros', NEW_CAR: 'Nuevo coche',
+    AGENCY: 'Agencia',
+    LOCATIONS: 'Ubicaciones',
     DELETE_CAR: '¿Estás seguro de que quieres eliminar este coche?',
     CAR_CURRENCY: `${commonStrings.CURRENCY}/día`,
     FUEL_POLICY: 'Política de combustible',

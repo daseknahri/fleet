@@ -16,22 +16,24 @@ import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import Search from '@/components/Search'
 import SupplierFilter from '@/components/SupplierFilter'
-import CarSpecsFilter from '@/components/CarSpecsFilter'
 import CarTypeFilter from '@/components/CarTypeFilter'
 import GearboxFilter from '@/components/GearboxFilter'
-import MileageFilter from '@/components/MileageFilter'
-import FuelPolicyFilter from '@/components/FuelPolicyFilter'
 import DepositFilter from '@/components/DepositFilter'
 import AvailabilityFilter from '@/components/AvailabilityFilter'
 import FleetStatusFilter from '@/components/FleetStatusFilter'
 import CarList from '@/components/CarList'
 
-import CarRangeFilter from '@/components/CarRangeFilter'
-import CarMultimediaFilter from '@/components/CarMultimediaFilter'
-import CarRatingFilter from '@/components/CarRatingFilter'
-import CarSeatsFilter from '@/components/CarSeatsFilter'
 
 import '@/assets/css/cars.css'
+
+
+// Trimmed-filter payload defaults (module level: stable identities, so
+// CarList never refetches on a fresh array/object identity).
+const ALL_CAR_SPECS: bookcarsTypes.CarSpecs = {}
+const ALL_MILEAGE: string[] = [bookcarsTypes.Mileage.Limited, bookcarsTypes.Mileage.Unlimited]
+const ALL_FUEL_POLICIES = bookcarsHelper.getAllFuelPolicies()
+const ALL_RANGES = bookcarsHelper.getAllRanges()
+const NO_MULTIMEDIA: bookcarsTypes.CarMultimedia[] = []
 
 const Cars = () => {
   const navigate = useNavigate()
@@ -47,21 +49,14 @@ const Cars = () => {
   const [rowCount, setRowCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const [carSpecs, setCarSpecs] = useState<bookcarsTypes.CarSpecs>({})
   const [carType, setCarType] = useState<string[]>(bookcarsHelper.getAllCarTypes())
   const [gearbox, setGearbox] = useState<string[]>([bookcarsTypes.GearboxType.Automatic, bookcarsTypes.GearboxType.Manual])
-  const [mileage, setMileage] = useState<string[]>([bookcarsTypes.Mileage.Limited, bookcarsTypes.Mileage.Unlimited])
   const [availability, setAvailability] = useState<string[]>([bookcarsTypes.Availablity.Available, bookcarsTypes.Availablity.Unavailable])
   // Fleet statuses (scorecard #15): 'all' means no status filter.
   const [fleetStatus, setFleetStatus] = useState<bookcarsTypes.CarFleetStatus | 'all'>('all')
-  const [fuelPolicy, setFuelPolicy] = useState(bookcarsHelper.getAllFuelPolicies())
   const [deposit, setDeposit] = useState(-1)
   const [language, setLanguage] = useState(env.DEFAULT_LANGUAGE)
 
-  const [ranges, setRanges] = useState(bookcarsHelper.getAllRanges())
-  const [multimedia, setMultimedia] = useState<bookcarsTypes.CarMultimedia[]>([])
-  const [rating, setRating] = useState(-1)
-  const [seats, setSeats] = useState(-1)
 
   // useEffect(() => {
   //   const updateSuppliers = async () => {
@@ -103,25 +98,6 @@ const Cars = () => {
     setSuppliers(newSuppliers)
   }
 
-  const handleRatingFilterChange = (value: number) => {
-    setRating(value)
-  }
-
-  const handleRangeFilterChange = (value: bookcarsTypes.CarRange[]) => {
-    setRanges(value)
-  }
-
-  const handleMultimediaFilterChange = (value: bookcarsTypes.CarMultimedia[]) => {
-    setMultimedia(value)
-  }
-
-  const handleSeatsFilterChange = (value: number) => {
-    setSeats(value)
-  }
-
-  const handleCarSpecsFilterChange = (value: bookcarsTypes.CarSpecs) => {
-    setCarSpecs(value)
-  }
 
   const handleCarTypeFilterChange = (values: string[]) => {
     setCarType(values)
@@ -131,13 +107,6 @@ const Cars = () => {
     setGearbox(values)
   }
 
-  const handleMileageFilterChange = (values: string[]) => {
-    setMileage(values)
-  }
-
-  const handleFuelPolicyFilterChange = (values: bookcarsTypes.FuelPolicy[]) => {
-    setFuelPolicy(values)
-  }
 
   const handleDepositFilterChange = (value: number) => {
     setDeposit(value)
@@ -229,20 +198,19 @@ const Cars = () => {
                   : <SupplierFilter suppliers={allSuppliers} onChange={handleSupplierFilterChange} className="filter" />
               )}
 
+              {/* Exact-copy filter set (29 Dec 2026): only the questions
+                  an operator asks — status, listed or not, fuel,
+                  gearbox, deposit. Rating/range/multimedia/seats/specs/
+                  mileage/fuel-policy filters are gone; their payload
+                  defaults below stay "all", so results never narrow
+                  behind the operator's back. */}
               {rowCount > -1 && (
                 <>
-                  <CarRatingFilter className="filter" onChange={handleRatingFilterChange} />
-                  <CarRangeFilter className="filter" onChange={handleRangeFilterChange} />
-                  <CarMultimediaFilter className="filter" onChange={handleMultimediaFilterChange} />
-                  <CarSeatsFilter className="filter" onChange={handleSeatsFilterChange} />
-                  <CarSpecsFilter className="filter" onChange={handleCarSpecsFilterChange} />
+                  <FleetStatusFilter value={fleetStatus} onChange={handleFleetStatusFilterChange} />
+                  {admin && <AvailabilityFilter className="car-filter" onChange={handleAvailabilityFilterChange} />}
                   <CarTypeFilter className="car-filter" onChange={handleCarTypeFilterChange} />
                   <GearboxFilter className="car-filter" onChange={handleGearboxFilterChange} />
-                  <MileageFilter className="car-filter" onChange={handleMileageFilterChange} />
-                  <FuelPolicyFilter className="filter" onChange={handleFuelPolicyFilterChange} />
                   <DepositFilter className="car-filter" onChange={handleDepositFilterChange} />
-                  {admin && <AvailabilityFilter className="car-filter" onChange={handleAvailabilityFilterChange} />}
-                  <FleetStatusFilter value={fleetStatus} onChange={handleFleetStatusFilterChange} />
                 </>
               )}
               </div>
@@ -252,18 +220,18 @@ const Cars = () => {
             <CarList
               user={user}
               suppliers={suppliers}
-              carSpecs={carSpecs}
+              carSpecs={ALL_CAR_SPECS}
               carType={carType}
               gearbox={gearbox}
-              mileage={mileage}
-              fuelPolicy={fuelPolicy}
+              mileage={ALL_MILEAGE}
+              fuelPolicy={ALL_FUEL_POLICIES}
               deposit={deposit}
               availability={availability}
               fleetStatus={fleetStatus}
-              range={ranges}
-              multimedia={multimedia}
-              rating={rating}
-              seats={seats}
+              range={ALL_RANGES}
+              multimedia={NO_MULTIMEDIA}
+              rating={-1}
+              seats={-1}
               keyword={keyword}
               loading={loading}
               language={language}

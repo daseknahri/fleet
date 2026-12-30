@@ -60,6 +60,9 @@ const Clients = () => {
               <Typography component="h1" className="agency-clients__title">{strings.TITLE}<HelpIcon text={helpStrings.USER_U17} /></Typography>
               <Typography className="agency-clients__subtitle">{strings.SUBTITLE}</Typography>
             </div>
+            <Button variant="outlined" startIcon={<TuneRoundedIcon />} className="agency-clients__filters-toggle" aria-expanded={filtersOpen} aria-controls="clients-filters-panel" onClick={() => setFiltersOpen((v) => !v)}>
+              {strings.FILTERS}
+            </Button>
             {canManageClients && (
               <Button
                 variant="contained"
@@ -70,9 +73,6 @@ const Clients = () => {
                 {strings.ADD_CLIENT}
               </Button>
             )}
-            <Button variant="outlined" startIcon={<TuneRoundedIcon />} className="agency-clients__filters-toggle" aria-expanded={filtersOpen} aria-controls="clients-filters-panel" onClick={() => setFiltersOpen((v) => !v)}>
-              {strings.FILTERS}
-            </Button>
           </div>
 
           <div className="agency-clients__toolbar">

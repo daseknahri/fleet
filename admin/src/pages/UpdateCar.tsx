@@ -211,7 +211,7 @@ const UpdateCar = () => {
   const [showBuybackFields, setShowBuybackFields] = useState(false)
   const hasGarage = !!(garageNameWatch || garageSince || garageExpectedBack)
   // More opens itself only to reveal a validation error inside it.
-  const moreHasErrors = !!(errors.garageExpectedBack || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
+  const moreHasErrors = !!(errors.name || errors.minimumAge || errors.tankCapacityLitres || errors.garageExpectedBack || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
 
   const handleBeforeUpload = () => {
     setLoading(true)
@@ -667,20 +667,6 @@ const UpdateCar = () => {
               {car && <CarMedia car={car} section="gallery" />}
 
               <FormControl fullWidth margin="dense">
-                <InputLabel className="required">{strings.NAME}</InputLabel>
-                <Input
-                  type="text"
-                  {...register('name')}
-                  required
-                  autoComplete="off"
-                  error={!!errors.name}
-                />
-                <FormHelperText error={!!errors.name}>
-                  {errors.name?.message || helpStrings.CAR_C2}
-                </FormHelperText>
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
                 <InputLabel className="required">{strings.LICENSE_PLATE}</InputLabel>
                 <Input
                   type="text"
@@ -730,6 +716,16 @@ const UpdateCar = () => {
                 />
               </FormControl>
 
+              <FormControl fullWidth margin="dense">
+                <CarTypeList
+                  label={strings.CAR_TYPE}
+                  variant="standard"
+                  required
+                  value={type}
+                  onChange={(value) => setValue('type', value)}
+                />
+              </FormControl>
+
               {!isSupplier && (
                 <FormControl fullWidth margin="dense">
                   <SupplierSelectList
@@ -741,25 +737,6 @@ const UpdateCar = () => {
                   />
                 </FormControl>
               )}
-
-              <FormControl fullWidth margin="dense">
-                <InputLabel className="required">{strings.MINIMUM_AGE}</InputLabel>
-                <Input
-                  type="text"
-                  required
-                  {...register('minimumAge')}
-                  error={!!errors.minimumAge}
-                  autoComplete="off"
-                  onChange={() => {
-                    if (errors.minimumAge) {
-                      clearErrors('minimumAge')
-                    }
-                  }}
-                />
-                {errors.minimumAge && (
-                  <FormHelperText error>{errors.minimumAge.message}</FormHelperText>
-                )}
-              </FormControl>
 
               <p className="form-help">{helpStrings.CAR_C6}</p>
             <FormControl fullWidth margin="dense">
@@ -996,6 +973,62 @@ const UpdateCar = () => {
                 />
               </FormControl>
 
+            {/* 27 Dec 2026 dedup: papers & expenses live in ONE
+                place — Expenses > Cars tab. One link, no sections. */}
+            {car && (
+              <div className="info">
+                <InfoIcon />
+                <Button
+                  size="small"
+                  component={Link}
+                  to={`/maintenance?tab=cars&car=${car._id}`}
+                  sx={{ minHeight: 44 }}
+                >
+                  {simpleStrings.PAPERS_AND_EXPENSES}
+                </Button>
+              </div>
+            )}
+
+            {/* 27 Dec 2026 dedup: car form = car identity + rental
+                terms only. Papers/credit/expenses are created in
+                Expenses (one door); existing values round-trip
+                unchanged on save. Insurance type/franchise stay:
+                they are rental terms, not an expense. */}
+            <details className="car-help-details" open={moreHasErrors || undefined}>
+              <summary>{strings.CAR_MORE_OPTIONAL}</summary>
+              <FormControl fullWidth margin="dense">
+                <InputLabel className="required">{strings.NAME}</InputLabel>
+                <Input
+                  type="text"
+                  {...register('name')}
+                  required
+                  autoComplete="off"
+                  error={!!errors.name}
+                />
+                <FormHelperText error={!!errors.name}>
+                  {errors.name?.message || helpStrings.CAR_C2}
+                </FormHelperText>
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <InputLabel className="required">{strings.MINIMUM_AGE}</InputLabel>
+                <Input
+                  type="text"
+                  required
+                  {...register('minimumAge')}
+                  error={!!errors.minimumAge}
+                  autoComplete="off"
+                  onChange={() => {
+                    if (errors.minimumAge) {
+                      clearErrors('minimumAge')
+                    }
+                  }}
+                />
+                {errors.minimumAge && (
+                  <FormHelperText error>{errors.minimumAge.message}</FormHelperText>
+                )}
+              </FormControl>
+
               <FormControl fullWidth margin="dense">
                 <CarRangeList
                   label={strings.CAR_RANGE}
@@ -1018,39 +1051,6 @@ const UpdateCar = () => {
                 />
               </FormControl>
 
-              <FormControl fullWidth margin="dense">
-                <TextField
-                  label={strings.RATING}
-                  {...register('rating')}
-                  variant="standard"
-                  autoComplete="off"
-                  slotProps={{
-                    htmlInput: {
-                      type: 'number',
-                      min: 1,
-                      max: 5,
-                      step: 0.01,
-                    }
-                  }}
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <TextField
-                  label={strings.CO2}
-                  {...register('co2')}
-                  variant="standard"
-                  autoComplete="off"
-                  error={!!errors.co2}
-                  helperText={errors.co2?.message}
-                  onChange={() => {
-                    if (errors.co2) {
-                      clearErrors('co2')
-                    }
-                  }}
-                />
-              </FormControl>
-
                 <FormControl fullWidth margin="dense">
                   <TextField
                     label={strings.TANK_CAPACITY}
@@ -1063,25 +1063,8 @@ const UpdateCar = () => {
                   />
                 </FormControl>
 
-            {/* 27 Dec 2026 dedup: papers & expenses live in ONE
-                place — Expenses > Cars tab. One link, no sections. */}
-            {car && (
-              <div className="info">
-                <InfoIcon />
-                <Button
-                  size="small"
-                  component={Link}
-                  to={`/maintenance?tab=cars&car=${car._id}`}
-                  sx={{ minHeight: 44 }}
-                >
-                  {simpleStrings.PAPERS_AND_EXPENSES}
-                </Button>
-              </div>
-            )}
-
-            {/* App-shape essential-first: available + fleet status stay
-                visible with the essentials; garage, rare switches and
-                spec selects live in the More fold below. */}
+            {/* Exact-copy short form (29 Dec 2026): listed-or-not and
+                fleet status live in More, same as CreateCar. */}
             <FormControl fullWidth margin="dense" className="checkbox-fc">
                 <FormControlLabel
                   control={
@@ -1110,13 +1093,6 @@ const UpdateCar = () => {
                 </Select>
               </FormControl>
 
-            {/* 27 Dec 2026 dedup: car form = car identity + rental
-                terms only. Papers/credit/expenses are created in
-                Expenses (one door); existing values round-trip
-                unchanged on save. Insurance type/franchise stay:
-                they are rental terms, not an expense. */}
-            <details className="car-help-details" open={moreHasErrors || undefined}>
-              <summary>{strings.CAR_MORE_OPTIONAL}</summary>
 
             {/* Owner controls (19 Dec 2026): per-car insurance type +
                 franchise + rachat price, editable by Owner/Manager.
@@ -1289,16 +1265,6 @@ const UpdateCar = () => {
               {!blockOnPay && (
                 <Alert severity="warning">{strings.BLOCK_ON_PAY_OFF_WARNING}</Alert>
               )}
-
-              <FormControl fullWidth margin="dense">
-                <CarTypeList
-                  label={strings.CAR_TYPE}
-                  variant="standard"
-                  required
-                  value={type}
-                  onChange={(value) => setValue('type', value)}
-                />
-              </FormControl>
 
               <FormControl fullWidth margin="dense">
                 <GearboxList
@@ -1502,7 +1468,7 @@ const UpdateCar = () => {
                 <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={loading || isSubmitting || franchiseReducedInvalid}>
                   {commonStrings.SAVE}
                 </Button>
-                <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/cars')}>
+                <Button variant="outlined" className="btn-margin-bottom" size="small" onClick={() => navigate('/cars')}>
                   {commonStrings.CANCEL}
                 </Button>
               </div>
