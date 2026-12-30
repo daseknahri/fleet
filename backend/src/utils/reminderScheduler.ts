@@ -6,6 +6,7 @@ import { createNonOverlappingTick } from './nonOverlappingTick'
 import { runAutoReminderPass } from './autoReminders'
 import { nextOccurrence } from './reminderSchedule'
 import { notifyReminderFired } from './reminderNotify'
+import { runSubscriptionDunning } from './subscriptionDunning'
 
 /**
  * GA-PAR-13 — the codebase's first background-job infrastructure: an
@@ -37,6 +38,19 @@ export const runReminderTick = async (now: Date = new Date()): Promise<void> => 
     // most once an hour and claims every send in the delivery log, so
     // the 60 s tick cadence cannot double-send. It never throws.
     await runAutoReminderPass(now)
+    // R30 money #2 - subscription dunning (trial-ending / due-soon /
+    // grace / paused / suspended) on the same 60 s tick. Before this
+    // the only caller was the manual Billing button, so collection
+    // warnings waited for the operator to remember. The shared util
+    // claims atomically per stage per UTC day before notifying, so
+    // the 60 s cadence (and a manual click racing the tick) cannot
+    // double-notify; it never pauses/suspends by itself. Own
+    // try/catch: a dunning failure must not block rental reminders.
+    try {
+      await runSubscriptionDunning({ now })
+    } catch (err) {
+      logger.error('[reminderScheduler] subscription dunning failed', err)
+    }
     // Cheap pre-filter: an occurrence can only be due (for some offset)
     // when nextDueAt - maxOffset <= now.
     const horizon = new Date(now.getTime() + MAX_OFFSET_HOURS * HOUR_MS)

@@ -20,7 +20,7 @@ import {
 } from '../utils/commercial'
 import { isSupplierPubliclyListed } from '../utils/publicSupplier'
 import { isSeedSupplier } from '../utils/seedGuard'
-import { notifyAgencyStaff } from '../utils/staffNotify'
+import { runSubscriptionDunning } from '../utils/subscriptionDunning'
 import { supportsTransactions } from '../utils/ledger'
 import * as mailHelper from '../utils/mailHelper'
 import PlatformSubscription from '../models/PlatformSubscription'
@@ -31,8 +31,6 @@ import User from '../models/User'
 import Car from '../models/Car'
 import LocationValue from '../models/LocationValue'
 import BankDetails from '../models/BankDetails'
-import Notification from '../models/Notification'
-import NotificationCounter from '../models/NotificationCounter'
 
 /**
  * Commercial P0 — subscription cash ledger, SMTP readiness and
@@ -578,63 +576,17 @@ export const recordPayment = async (req: Request, res: Response) => {
 }
 
 /**
- * POST /api/commercial/dunning/run — evaluate + in-app notify.
+ * POST /api/commercial/dunning/run - evaluate + in-app notify.
  * Idempotent per stage per UTC day unless force=true. Never pauses
  * or suspends by itself: that stays an explicit admin decision.
+ * R30 money #2: the body lives in utils/subscriptionDunning, shared
+ * with the 60 s reminder scheduler tick (which is now the primary
+ * caller); this button remains as the manual/force path.
  */
 export const runDunning = async (req: Request, res: Response) => {
   try {
-    const doc = await latestSubscription()
-    if (!doc) {
-      res.json({ notified: 0, stage: 'none', status: 'none' })
-      return
-    }
-    const config = commercialConfig()
-    const now = new Date()
-    const derived = deriveSubscriptionState(
-      doc as unknown as { status: SubscriptionStatus },
-      now,
-      config.graceDays,
-    )
     const force = (req.body || {}).force === true
-    const sameDay = doc.lastDunningAt
-      && doc.lastDunningAt.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)
-    if (derived.dunningStage === 'none' || (!force && sameDay && doc.lastDunningStage === derived.dunningStage)) {
-      res.json({ notified: 0, stage: derived.dunningStage, status: derived.status, skipped: derived.dunningStage !== 'none' })
-      return
-    }
-    const detail = `${doc.monthlyAmount} ${doc.currency}`
-    let notified = 0
-    if (doc.supplier) {
-      notified = await notifyAgencyStaff({
-        supplierId: doc.supplier.toString(),
-        messageKey: 'SUBSCRIPTION_DUNNING_NOTIFICATION',
-        displayId: derived.dunningStage,
-        detail,
-        adminPath: 'billing',
-        subjectType: 'subscription',
-      })
-    } else {
-      const admins = await User.find({ type: bookcarsTypes.UserType.Admin, deletedAt: null }).select('_id').lean()
-      for (const admin of admins) {
-        await new Notification({
-          user: admin._id,
-          message: `${i18n.t('SUBSCRIPTION_DUNNING_NOTIFICATION')} ${derived.dunningStage} ${detail}.`,
-          subjectType: 'subscription',
-          subjectId: doc._id.toString(),
-        }).save()
-        await NotificationCounter.findOneAndUpdate(
-          { user: admin._id },
-          { $inc: { count: 1 } },
-          { upsert: true, new: true },
-        )
-        notified += 1
-      }
-    }
-    doc.lastDunningAt = now
-    doc.lastDunningStage = derived.dunningStage
-    await doc.save()
-    res.json({ notified, stage: derived.dunningStage, status: derived.status, daysOverdue: derived.daysOverdue })
+    res.json(await runSubscriptionDunning({ force }))
   } catch (err) {
     logger.error(`[commercial.runDunning] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))

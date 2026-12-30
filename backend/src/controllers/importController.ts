@@ -9,6 +9,7 @@ import {
 import * as logger from '../utils/logger'
 import { resolveRequestLanguage } from '../utils/apiError'
 import { localizeErrorMessage } from '../utils/errorLocalization'
+import { checkSubscriptionEnforcement } from '../middlewares/subscriptionEnforcement'
 
 /**
  * GA-PAR-15 — Excel import endpoints (scorecard row #5).
@@ -81,6 +82,17 @@ export const importFile = async (req: Request, res: Response) => {
     // dryRun is the SAFE default: only an explicit dryRun=false commits.
     const rawDryRun = (req.body as Record<string, unknown> | undefined)?.dryRun ?? req.query.dryRun
     const dryRun = !(rawDryRun === 'false' || rawDryRun === false || rawDryRun === '0')
+    // R30 money #3 - bulk import is the same "new work" as the
+    // single-create doors: a cars/bookings COMMIT runs the exact
+    // subscription enforcement decision (warn header / enforce 402
+    // SUBSCRIPTION_INACTIVE) those doors run. Dry runs create
+    // nothing and stay free; clients/expenses imports stay ungated,
+    // the same line the single-create doors draw.
+    if (!dryRun && (entity === 'cars' || entity === 'bookings')) {
+      if (!(await checkSubscriptionEnforcement(res))) {
+        return
+      }
+    }
     const report = await runImport(entity, file.buffer, dryRun, supplierId, {
       user: req.user,
       agency: req.agency as { supplierId: string, role: string } | undefined,
