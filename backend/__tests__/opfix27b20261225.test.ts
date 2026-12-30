@@ -20,6 +20,12 @@ describe('Opfix27 B - backend phone truth (opfix26 C residual)', () => {
     expect(helper.isValidPhone('0618201196')).toBe(true)
     expect(helper.isValidPhone('+212 618-201-196')).toBe(true)
     expect(helper.isValidPhone('0522 12 34 56')).toBe(true)
+    // R28 #7: Arabic-Indic digits are the same phone digits.
+    expect(helper.isValidPhone('٠٦١٢٣٤٥٦٧٨')).toBe(true)
+    expect(backendPlausiblePhone('٠٦١٢٣٤٥٦٧٨')).toBe(true)
+    expect(isPlausiblePhone('٠٦١٢٣٤٥٦٧٨')).toBe(true)
+    expect(isAcceptableWhatsAppNumber('٠٦١٢٣٤٥٦٧٨')).toBe(true)
+    expect(helper.isValidPhone('٠٦١٢٣')).toBe(false)
     expect(helper.isValidPhone(undefined)).toBe(false)
     expect(helper.isValidPhone(612345678 as never)).toBe(false)
   })

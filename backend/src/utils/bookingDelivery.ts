@@ -1,5 +1,6 @@
 import * as bookcarsTypes from ':bookcars-types'
 import { exceedsMoneyCeiling } from './moneyCeiling'
+import { normalizePhone } from './clientAttention'
 
 /**
  * Delivery-to-customer / collection-from-customer (22 Dec 2026 — the
@@ -74,10 +75,12 @@ export const parseDeliveryLeg = (
   }
   let phone: string | undefined
   if (input.phone !== undefined && input.phone !== null && input.phone !== '') {
-    if (typeof input.phone !== 'string' || input.phone.trim().length > 40 || !/^[+0-9][0-9\s().-]*$/.test(input.phone.trim())) {
+    // R28 #7: Arabic-Indic digits accepted, stored ASCII.
+    const normalizedPhone = typeof input.phone === 'string' ? normalizePhone(input.phone) : ''
+    if (typeof input.phone !== 'string' || normalizedPhone.length > 40 || !/^[+0-9][0-9\s().-]*$/.test(normalizedPhone)) {
       return { ok: false, message: `${label}_PHONE: The ${leg} contact phone is not a valid phone number.` }
     }
-    phone = input.phone.trim()
+    phone = normalizedPhone
   }
   let fee: number
   if (input.fee === undefined || input.fee === null || input.fee === '') {

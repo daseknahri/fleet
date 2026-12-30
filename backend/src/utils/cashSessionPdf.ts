@@ -102,13 +102,14 @@ const dayTime = (d: Date | string): string => new Date(d).toISOString().replace(
 
 const movementsLabel = (count: number): string => `${count} movement${count === 1 ? '' : 's'}`
 
-// R27: section/agency labels localized fr/ar/en by agency language;
+// R27/R28: section/agency labels localized fr/ar/en/es by agency language;
 // the reconciliation body keeps its established English wording.
 // Arabic wording joins the native-Arabic check already owed.
 const HEADINGS: Record<PdfLocale, Record<string, string>> = {
   fr: { title: 'Rapport de cloture de caisse (rapport Z)', agency: 'Agence', address: 'Adresse', city: 'Ville', phone: 'Telephone', session: 'Session', reconciliation: 'Reconciliation (champs stockes de la session)', deposits: 'Cautions' },
   en: { title: 'Cash session closing report (Z-report)', agency: 'Agency', address: 'Address', city: 'City', phone: 'Phone', session: 'Session', reconciliation: 'Reconciliation (stored session fields)', deposits: 'Deposits' },
   ar: { title: 'تقرير إغلاق الصندوق (تقرير Z)', agency: 'الوكالة', address: 'العنوان', city: 'المدينة', phone: 'الهاتف', session: 'الجلسة', reconciliation: 'المطابقة (حقول الجلسة المخزنة)', deposits: 'الضمانات' },
+  es: { title: 'Informe de cierre de caja (informe Z)', agency: 'Agencia', address: 'Dirección', city: 'Ciudad', phone: 'Teléfono', session: 'Sesión', reconciliation: 'Conciliación (campos guardados de la sesión)', deposits: 'Depósitos' },
 }
 
 export const renderCashSessionPdf = async (input: CashSessionPdfInput): Promise<Buffer> => {

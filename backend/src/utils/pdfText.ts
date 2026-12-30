@@ -35,12 +35,13 @@ import { isArabicScriptChar, shapeBidiLine, splitVisualLineIntoRuns } from './ar
  * out of scope. Arabic identity — the Morocco fiscal case — renders.
  */
 
-export type PdfLocale = 'fr' | 'ar' | 'en'
+export type PdfLocale = 'fr' | 'ar' | 'en' | 'es'
 
 /** Agency language -> document locale. Default fr (DEFAULT_LANGUAGE). */
 export const resolvePdfLocale = (value?: string | null): PdfLocale => {
   const lang = String(value || '').trim().toLowerCase().slice(0, 2)
-  if (lang === 'ar' || lang === 'en' || lang === 'fr') {
+  // R28 (gap-hunt #8): es agencies printed French labels silently.
+  if (lang === 'ar' || lang === 'en' || lang === 'fr' || lang === 'es') {
     return lang
   }
   return 'fr'

@@ -40,12 +40,29 @@ export const parseStrictNumber = (value: string | number | null | undefined): nu
 
 export const isNonBlank = (value?: string | null): boolean => !!value && value.trim().length > 0
 
-/** Plausible phone: optional +, separators allowed, 9-15 digits. */
+/**
+ * R28 (gap-hunt #7) - Arabic-Indic (U+0660-U+0669), Extended
+ * Arabic-Indic (U+06F0-U+06F9) and fullwidth (U+FF10-U+FF19) digits
+ * are the same phone digits as ASCII (backend utils/digits mirror).
+ * Validation accepts them; the API stores the ASCII form.
+ */
+export const normalizeDigits = (value: string): string => value.replace(
+  /[\u0660-\u0669\u06F0-\u06F9\uFF10-\uFF19]/g,
+  (ch) => {
+    const code = ch.codePointAt(0) as number
+    const base = code >= 0xFF10 ? 0xFF10 : code >= 0x06F0 ? 0x06F0 : 0x0660
+    return String(code - base)
+  },
+)
+
+export const normalizePhone = (phone?: string | null): string => normalizeDigits((phone || '').trim())
+
+/** Plausible phone: optional +, separators allowed, 9-15 digits (Arabic-Indic digits count). */
 export const isPlausiblePhone = (phone?: string | null): boolean => {
   if (!phone) {
     return false
   }
-  const trimmed = phone.trim()
+  const trimmed = normalizePhone(phone)
   if (!/^\+?[\d\s().-]+$/.test(trimmed)) {
     return false
   }

@@ -85,6 +85,10 @@ const Reminders = () => {
   const [pickedSupplier, setPickedSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
 
   const [reminders, setReminders] = useState<Reminder[]>([])
+  // R28 #6: one bounded server page + truthful total.
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const pageRef = useRef(1)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -119,6 +123,8 @@ const Reminders = () => {
   const [deleteTarget, setDeleteTarget] = useState<Reminder | null>(null)
   const [historyFor, setHistoryFor] = useState<Reminder | null>(null)
   const [firings, setFirings] = useState<bookcarsTypes.ReminderFiring[]>([])
+  const [firingsPage, setFiringsPage] = useState(1)
+  const [firingsTotal, setFiringsTotal] = useState(0)
 
   // F8 / W5 N3 — delivery log (one row per recipient per channel).
   const [deliveries, setDeliveries] = useState<bookcarsTypes.NotificationDelivery[]>([])
@@ -173,14 +179,22 @@ const Reminders = () => {
     }, strings.DELIVERY_RETRIED)
   }
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (targetPage: number = pageRef.current): Promise<void> => {
     setLoading(true)
     setLoadError(false)
     // R10-NEW-05 — the reminders list and the delivery log load
     // independently: one failing endpoint must not blank the
     // other (the admin list 400'd while the log held 2,317 rows).
     try {
-      setReminders(await ReminderService.list(supplierScope))
+      const result = await ReminderService.list(supplierScope, { page: targetPage, size: 50 })
+      if (result.rows.length === 0 && result.total > 0 && targetPage > 1) {
+        await load(Math.ceil(result.total / 50))
+        return
+      }
+      pageRef.current = result.page
+      setPage(result.page)
+      setTotal(result.total)
+      setReminders(result.rows)
     } catch {
       setLoadError(true)
     }
@@ -305,9 +319,16 @@ const Reminders = () => {
     }, strings.DELETED_OK)
   }
 
+  const loadFirings = async (reminder: Reminder, targetPage: number) => {
+    const result = await ReminderService.firings(reminder._id as string, { page: targetPage, size: 50 })
+    setFirings(result.rows)
+    setFiringsPage(result.page)
+    setFiringsTotal(result.total)
+  }
+
   const openHistory = (reminder: Reminder) => {
     runAction(async () => {
-      setFirings(await ReminderService.firings(reminder._id as string))
+      await loadFirings(reminder, 1)
       setHistoryFor(reminder)
     }, '')
   }
@@ -383,6 +404,14 @@ const Reminders = () => {
             </div>
           ))}
         </div>
+
+        {total > 0 && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, justifyContent: 'flex-end', mt: 2 }}>
+            <Typography variant="body2">{`${(page - 1) * 50 + 1}-${Math.min(page * 50, total)} / ${total}`}</Typography>
+            <Button variant="outlined" size="small" disabled={loading || busy || page <= 1} onClick={() => void load(page - 1)}>{commonStrings.PREVIOUS_PAGE}</Button>
+            <Button variant="outlined" size="small" disabled={loading || busy || page * 50 >= total} onClick={() => void load(page + 1)}>{commonStrings.NEXT_PAGE}</Button>
+          </Box>
+        )}
 
         <div className="agency-reminders__panel" style={{ marginTop: 24 }}>
           <div className="agency-reminders__heading">
@@ -537,6 +566,21 @@ const Reminders = () => {
               </div>
             ))}
           </DialogContent>
+          {firingsTotal > 0 && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, justifyContent: 'flex-end', px: 3, pb: 1 }}>
+              <Typography variant="body2">{`${(firingsPage - 1) * 50 + 1}-${Math.min(firingsPage * 50, firingsTotal)} / ${firingsTotal}`}</Typography>
+              <Button variant="outlined" size="small" disabled={busy || firingsPage <= 1} onClick={() => {
+                if (historyFor) {
+                  void runAction(() => loadFirings(historyFor, firingsPage - 1), '')
+                }
+              }}>{commonStrings.PREVIOUS_PAGE}</Button>
+              <Button variant="outlined" size="small" disabled={busy || firingsPage * 50 >= firingsTotal} onClick={() => {
+                if (historyFor) {
+                  void runAction(() => loadFirings(historyFor, firingsPage + 1), '')
+                }
+              }}>{commonStrings.NEXT_PAGE}</Button>
+            </Box>
+          )}
           <DialogActions>
             <Button autoFocus onClick={() => setHistoryFor(null)}>{strings.CANCEL}</Button>
           </DialogActions>

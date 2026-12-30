@@ -21,6 +21,7 @@ import { getContractReceivable } from '../utils/contractReceivable'
 import { exceedsMoneyCeiling, MAX_MONEY_AMOUNT_MAD } from '../utils/moneyCeiling'
 import { resolvePrintSettings } from '../utils/printSettings'
 import { normalizeCompanyIce } from '../utils/clientIdentity'
+import { normalizePhone } from '../utils/clientAttention'
 
 /**
  * GA-PAR-05 — Quotes (devis) controller (Option B: separate Quote model).
@@ -210,13 +211,15 @@ const cleanSnapshot = (body: Record<string, unknown>) => {
   const clean: Record<string, string> = {}
   for (const key of ['name', 'phone', 'cinNumber', 'companyName'] as const) {
     if (typeof snap[key] === 'string' && (snap[key] as string).trim()) {
-      clean[key] = (snap[key] as string).trim()
+      clean[key] = key === 'phone' ? normalizePhone(snap[key] as string) : (snap[key] as string).trim()
     } else if (typeof body[`client${key[0].toUpperCase()}${key.slice(1)}`] === 'string') {
       // tolerate flat free-entry fields too
     }
   }
   if (typeof body.clientName === 'string' && body.clientName.trim()) clean.name = body.clientName.trim()
-  if (typeof body.clientPhone === 'string' && body.clientPhone.trim()) clean.phone = body.clientPhone.trim()
+  if (typeof body.clientPhone === 'string' && body.clientPhone.trim()) {
+    clean.phone = normalizePhone(body.clientPhone)
+  }
   if (typeof body.clientCinNumber === 'string' && body.clientCinNumber.trim()) clean.cinNumber = body.clientCinNumber.trim()
   if (typeof body.clientCompanyName === 'string' && body.clientCompanyName.trim()) clean.companyName = body.clientCompanyName.trim()
   // P1.6: free-entry company ICE, validated by invalidQuoteText first.

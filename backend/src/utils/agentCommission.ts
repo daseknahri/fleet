@@ -335,22 +335,100 @@ export interface AgentFigures {
   rentalBrought: number
 }
 
+const emptyAgentFigures = (): AgentFigures => ({
+  gross: 0, accrued: 0, payable: 0, settled: 0, due: 0, rentalBrought: 0,
+})
+
+/**
+ * R28 (gap-hunt #6) - figures for MANY agents in a flat number of
+ * queries, whatever the page size: one bookings read for every
+ * agent on the page, one collected-rent aggregate over those
+ * bookings, one settlement aggregate grouped by agent, one VAT
+ * lookup per distinct supplier set. The list endpoint used to run
+ * getAgentFigures per agent (N+1: bookings + payments + settlements
+ * + supplier per row). Numbers are the getAgentFigures definition
+ * exactly - same counted set (Void/trashed excluded, cancelled at
+ * kept-money), same per-booking re-rate, same rounding - grouped
+ * in memory by agent, with the supplier checked per row so a
+ * booking/settlement of another agency can never leak into an
+ * agent's figures through the $in filters.
+ */
+export const getAgentFiguresBatch = async (
+  agents: Array<{ _id: string | mongoose.Types.ObjectId, supplier: string | mongoose.Types.ObjectId }>,
+): Promise<Map<string, AgentFigures>> => {
+  const result = new Map<string, AgentFigures>()
+  for (const agent of agents) {
+    result.set(agent._id.toString(), emptyAgentFigures())
+  }
+  if (agents.length === 0) {
+    return result
+  }
+  const agentIds = agents.map((agent) => new mongoose.Types.ObjectId(agent._id.toString()))
+  const supplierIds = [...new Set(agents.map((agent) => agent.supplier.toString()))]
+    .map((id) => new mongoose.Types.ObjectId(id))
+  const supplierByAgent = new Map(agents.map((agent) => [agent._id.toString(), agent.supplier.toString()]))
+  const [bookings, suppliers, settlementRows] = await Promise.all([
+    Booking.find({
+      supplier: { $in: supplierIds },
+      'agent.agent': { $in: agentIds },
+      status: { $nin: EXCLUDED_STATUSES },
+      deletedAt: null,
+    }).select(`${BOOKING_SELECT} supplier`).lean() as unknown as Promise<Array<CommissionBookingRow & {
+      supplier: mongoose.Types.ObjectId,
+      agent?: { agent?: mongoose.Types.ObjectId, mode?: bookcarsTypes.CommissionMode, value?: number, amount?: number },
+    }>>,
+    User.find({ _id: { $in: supplierIds } }).select('vatEnabled vatRate').lean(),
+    AgentSettlement.aggregate<{ _id: { agent: mongoose.Types.ObjectId, supplier: mongoose.Types.ObjectId }, total: number }>([
+      { $match: { supplier: { $in: supplierIds }, agent: { $in: agentIds } } },
+      { $group: { _id: { agent: '$agent', supplier: '$supplier' }, total: { $sum: '$amount' } } },
+    ]),
+  ])
+  const vatBySupplier = new Map(suppliers.map((supplier) => [
+    supplier._id.toString(),
+    resolveVatRatePercent(supplier),
+  ]))
+  const counted = bookings.filter((booking) => {
+    const agentId = booking.agent?.agent?.toString()
+    return !!agentId && supplierByAgent.get(agentId) === booking.supplier?.toString()
+  })
+  const collected = await collectedRentByBooking(counted.map((booking) => booking._id))
+  for (const booking of counted) {
+    const agentId = (booking.agent?.agent as mongoose.Types.ObjectId).toString()
+    const figures = result.get(agentId) as AgentFigures
+    const row = commissionForBooking(
+      booking,
+      collected.get(booking._id.toString()) || 0,
+      vatBySupplier.get(booking.supplier.toString()) || 0,
+    )
+    figures.accrued = roundMoney(figures.accrued + row.accrued)
+    figures.payable = roundMoney(figures.payable + row.payable)
+    if (!row.cancelled) {
+      figures.rentalBrought = roundMoney(figures.rentalBrought + row.rentalTotal)
+    }
+  }
+  for (const row of settlementRows) {
+    const agentId = row._id.agent.toString()
+    if (supplierByAgent.get(agentId) !== row._id.supplier.toString()) {
+      continue
+    }
+    const figures = result.get(agentId)
+    if (figures) {
+      figures.settled = roundMoney(figures.settled + Number(row.total || 0))
+    }
+  }
+  for (const figures of result.values()) {
+    figures.gross = figures.accrued
+    figures.due = roundMoney(figures.payable - figures.settled)
+  }
+  return result
+}
+
 export const getAgentFigures = async (
   supplierId: string | mongoose.Types.ObjectId,
   agentId: string | mongoose.Types.ObjectId,
 ): Promise<AgentFigures> => {
-  const [rows, settlements] = await Promise.all([
-    getAgentBookingCommissions(supplierId, agentId),
-    AgentSettlement.find({ supplier: supplierId, agent: agentId }).select('amount').lean() as unknown as Promise<Array<{ amount?: number }>>,
-  ])
-  const accrued = roundMoney(rows.reduce((sum, row) => sum + row.accrued, 0))
-  const payable = roundMoney(rows.reduce((sum, row) => sum + row.payable, 0))
-  const rentalBrought = roundMoney(rows.reduce(
-    (sum, row) => sum + (row.cancelled ? 0 : row.rentalTotal),
-    0,
-  ))
-  const settled = roundMoney(settlements.reduce((sum, settlement) => sum + (settlement.amount || 0), 0))
-  return { gross: accrued, accrued, payable, settled, due: roundMoney(payable - settled), rentalBrought }
+  const batch = await getAgentFiguresBatch([{ _id: agentId, supplier: supplierId }])
+  return batch.get(agentId.toString()) || emptyAgentFigures()
 }
 
 /** UTC instants bounding the current Africa/Casablanca calendar month. */
@@ -413,8 +491,10 @@ export const getAgentKpis = async (supplierId?: string | mongoose.Types.ObjectId
   let totalPayable = 0
   let totalSettled = 0
   let rentalBrought = 0
+  // R28 #6: one batched figures computation, not one per agent.
+  const figuresByAgent = await getAgentFiguresBatch(agents)
   for (const agent of agents) {
-    const figures = await getAgentFigures(agent.supplier as mongoose.Types.ObjectId, agent._id)
+    const figures = figuresByAgent.get(agent._id.toString()) || emptyAgentFigures()
     totalDue += Math.max(0, figures.due)
     totalAccrued += figures.accrued
     totalPayable += figures.payable

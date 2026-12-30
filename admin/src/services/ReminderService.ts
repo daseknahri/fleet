@@ -3,8 +3,22 @@ import axiosInstance from './axiosInstance'
 
 // GA-PAR-13 — reminders API (scorecard #30). Reads are gated server-side
 // by ReadReminders; mutations and the firing history by ManageReminders.
-export const list = (supplier?: string): Promise<bookcarsTypes.Reminder[]> =>
-  axiosInstance.get('/api/reminders', { withCredentials: true, params: supplier ? { supplier } : undefined }).then((res) => res.data)
+// R28 (gap-hunt #6): one bounded server page {rows,total,page,size}.
+export interface ListRemindersParams {
+  page?: number
+  size?: number
+  active?: boolean
+  category?: bookcarsTypes.ReminderCategory
+}
+
+export const list = (
+  supplier?: string,
+  params: ListRemindersParams = {},
+): Promise<bookcarsTypes.PagedResult<bookcarsTypes.Reminder>> =>
+  axiosInstance.get('/api/reminders', {
+    withCredentials: true,
+    params: { ...(supplier ? { supplier } : {}), ...params },
+  }).then((res) => res.data)
 
 export const getOne = (id: string): Promise<bookcarsTypes.Reminder> =>
   axiosInstance.get(`/api/reminders/${encodeURIComponent(id)}`, { withCredentials: true }).then((res) => res.data)
@@ -18,5 +32,8 @@ export const update = (id: string, data: bookcarsTypes.UpdateReminderPayload): P
 export const remove = (id: string): Promise<number> =>
   axiosInstance.delete(`/api/reminders/${encodeURIComponent(id)}`, { withCredentials: true }).then((res) => res.status)
 
-export const firings = (id: string): Promise<bookcarsTypes.ReminderFiring[]> =>
-  axiosInstance.get(`/api/reminders/${encodeURIComponent(id)}/firings`, { withCredentials: true }).then((res) => res.data)
+export const firings = (
+  id: string,
+  params: { page?: number, size?: number } = {},
+): Promise<bookcarsTypes.PagedResult<bookcarsTypes.ReminderFiring>> =>
+  axiosInstance.get(`/api/reminders/${encodeURIComponent(id)}/firings`, { withCredentials: true, params }).then((res) => res.data)

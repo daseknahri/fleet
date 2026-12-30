@@ -39,7 +39,7 @@ import AgentSettlement from '../models/AgentSettlement'
 import CashSession from '../models/CashSession'
 import { supportsTransactions } from '../utils/ledger'
 import { normalizeWhatsAppNumber, whatsappChangeAllowed } from '../utils/whatsappNumber'
-import { phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
+import { normalizePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import { isSeedSupplier } from '../utils/seedGuard'
 import { isSupplierPubliclyListed } from '../utils/publicSupplier'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
@@ -213,9 +213,8 @@ export const update = async (req: Request, res: Response) => {
         return
       }
       supplier.fullName = fullName
-      supplier.phone = typeof phone === 'string' && phone.trim() === supplier.phone?.trim()
-        ? supplier.phone
-        : phone
+      // R28 #7: stored digit-normalised (Arabic-Indic -> ASCII).
+      supplier.phone = typeof phone === 'string' ? normalizePhone(phone) : phone
       supplier.location = location
       supplier.bio = bio
       supplier.payLater = payLater

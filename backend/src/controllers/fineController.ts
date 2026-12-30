@@ -15,6 +15,7 @@ import { exceedsMoneyCeiling, MAX_MONEY_AMOUNT_MAD } from '../utils/moneyCeiling
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 
 /**
  * Car-Pro R2 (P2.1) â€” fines workflow controller.
@@ -76,8 +77,34 @@ return null
 
 export const list = async (req: Request, res: Response) => {
   try {
-    const fines = await Fine.find(scope(req)).sort({ occurredAt: -1 }).populate(populate).lean()
-    res.json(fines.map((f) => withOverdue(f as unknown as Record<string, unknown>)))
+    // R28 (gap-hunt #6) - one bounded server page (house paged shape,
+    // approvals sibling): fines grow monotonically with fleet-years
+    // and never archive, so the whole history must never ship in one
+    // response. Status filter runs in the query; _id breaks
+    // occurredAt ties so pages cannot overlap or skip a row.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error); return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const query: Record<string, unknown> = { ...scope(req) }
+    if (typeof req.query.status === 'string' && req.query.status) {
+      if (!Object.values(bookcarsTypes.FineStatus).includes(req.query.status as bookcarsTypes.FineStatus)) {
+        res.status(400).send('Invalid fine status filter'); return
+      }
+      query.status = req.query.status
+    }
+    const [total, fines] = await Promise.all([
+      Fine.countDocuments(query),
+      Fine.find(query).sort({ occurredAt: -1, _id: -1 })
+        .skip(paginationSkip(pagination)).limit(pagination.size)
+        .populate(populate).lean(),
+    ])
+    res.json(pagedResponse(
+      fines.map((f) => withOverdue(f as unknown as Record<string, unknown>)),
+      total,
+      pagination,
+    ))
   } catch (err) {
     logger.error('[fine.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }

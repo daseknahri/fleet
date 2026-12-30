@@ -23,7 +23,7 @@ import Notification from '../models/Notification'
 import PushToken from '../models/PushToken'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as helper from '../utils/helper'
-import { isPlausiblePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
+import { isPlausiblePhone, normalizePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification, incrementNotificationCounter } from '../utils/reminderNotify'
 import { notifyAgencyStaff } from '../utils/staffNotify'
@@ -2492,7 +2492,7 @@ export const checkout = async (req: Request, res: Response) => {
         const normalizeName = (value?: string | null) => (value || '').replace(/\s+/g, ' ').trim().toLowerCase()
         const submittedName = normalizeName(driver.fullName)
         const storedName = normalizeName(existingUser.fullName)
-        const digits = (value?: string | null) => (value || '').replace(/\D/g, '')
+        const digits = (value?: string | null) => normalizePhone(value).replace(/\D/g, '')
         const submittedPhone = digits(driver.phone)
         const storedPhone = digits(existingUser.phone)
         const nameMatches = !!submittedName && submittedName === storedName
@@ -3623,9 +3623,8 @@ export const update = async (req: Request, res: Response) => {
           }
           additionalDriverRecord.fullName = fullName
           additionalDriverRecord.email = email
-          if (phone.trim() !== additionalDriverRecord.phone?.trim()) {
-            additionalDriverRecord.phone = phone
-          }
+          // R28 #7: stored digit-normalised (Arabic-Indic -> ASCII).
+          additionalDriverRecord.phone = normalizePhone(phone)
           additionalDriverRecord.birthDate = birthDate
           await additionalDriverRecord.save()
         } else {

@@ -25,6 +25,7 @@ import { clientBookableRefusal, insuranceSnapshot, notifyClientBooking, populate
 import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
 import { trashedMessage } from '../utils/trash'
 import { storedDeliveryLeg } from '../utils/bookingDelivery'
+import { isPlausiblePhone, normalizePhone } from '../utils/clientAttention'
 
 /**
  * GA-PAR-11 — contract amendment / extension workflow.
@@ -205,12 +206,12 @@ export const amend = async (req: Request, res: Response) => {
       const birthDate = d.birthDate instanceof Date ? d.birthDate : new Date(d.birthDate as string)
       if (typeof d.fullName !== 'string' || !d.fullName.trim()
         || typeof d.email !== 'string' || !helper.isValidEmail(d.email.trim())
-        || typeof d.phone !== 'string' || !d.phone.trim()
+        || typeof d.phone !== 'string' || !isPlausiblePhone(d.phone)
         || Number.isNaN(birthDate.getTime())) {
         res.status(400).send('AMENDMENT_ADDITIONAL_DRIVER: Additional driver details need a full name, a valid email, a phone number and a birth date.')
         return
       }
-      additionalDriverDetails = { fullName: d.fullName.trim(), email: d.email.trim(), phone: d.phone.trim(), birthDate }
+      additionalDriverDetails = { fullName: d.fullName.trim(), email: d.email.trim(), phone: normalizePhone(d.phone), birthDate }
     }
     if (providedOptions.additionalDriver === true && !oldOptions.additionalDriver && !additionalDriverDetails) {
       res.status(400).send('AMENDMENT_ADDITIONAL_DRIVER: Adding an additional driver requires the driver details.')

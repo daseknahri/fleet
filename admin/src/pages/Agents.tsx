@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControl, FormControlLabel, InputLabel, MenuItem, Select, Switch, TextField, Typography,
@@ -60,6 +60,12 @@ const Agents = () => {
   const [pickedSupplier, setPickedSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
 
   const [agents, setAgents] = useState<Agent[]>([])
+  // R28 #6: one bounded server page + truthful total; keyword
+  // search runs server-side across every page.
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const pageRef = useRef(1)
+  const keywordRef = useRef('')
   const [kpis, setKpis] = useState<bookcarsTypes.AgentKpis>()
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -95,8 +101,13 @@ const Agents = () => {
   const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null)
   const [historyFor, setHistoryFor] = useState<string | null>(null)
   const [settlements, setSettlements] = useState<bookcarsTypes.AgentSettlement[]>([])
+  const [settlementsPage, setSettlementsPage] = useState(1)
+  const [settlementsTotal, setSettlementsTotal] = useState(0)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (
+    targetPage: number = pageRef.current,
+    keywordValue: string = keywordRef.current,
+  ): Promise<void> => {
     if (agentsDenied) {
       setLoading(false)
       return
@@ -104,11 +115,21 @@ const Agents = () => {
     setLoading(true)
     setLoadError(false)
     try {
-      const [list, kpiData] = await Promise.all([
-        AgentService.list(supplierScope),
+      const [result, kpiData] = await Promise.all([
+        AgentService.list(supplierScope, {
+          page: targetPage, size: 50,
+          ...(keywordValue.trim() ? { keyword: keywordValue.trim() } : {}),
+        }),
         AgentService.kpis(supplierScope),
       ])
-      setAgents(list)
+      if (result.rows.length === 0 && result.total > 0 && targetPage > 1) {
+        await load(Math.ceil(result.total / 50), keywordValue)
+        return
+      }
+      pageRef.current = result.page
+      setPage(result.page)
+      setTotal(result.total)
+      setAgents(result.rows)
       setKpis(kpiData)
     } catch {
       setLoadError(true)
@@ -116,6 +137,22 @@ const Agents = () => {
       setLoading(false)
     }
   }, [supplierScope, agentsDenied])
+
+  // Server-side keyword search (debounced): the old client filter
+  // only searched the loaded rows, which pagination would shrink
+  // to one page.
+  const firstKeywordRef = useRef(true)
+  useEffect(() => {
+    if (firstKeywordRef.current) {
+      firstKeywordRef.current = false
+      return undefined
+    }
+    keywordRef.current = keyword
+    const timer = setTimeout(() => {
+      void load(1, keyword)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [keyword, load])
 
   const onLoad = useCallback(() => {
     load()
@@ -143,11 +180,7 @@ const Agents = () => {
     }
   }
 
-  const filtered = useMemo(() => {
-    const needle = keyword.trim().toLowerCase()
-    if (!needle) return agents
-    return agents.filter((agent) => [agent.name, agent.phone || ''].some((value) => value.toLowerCase().includes(needle)))
-  }, [agents, keyword])
+  const filtered = agents
 
   const openCreate = () => {
     setEditId(null)
@@ -251,15 +284,22 @@ const Agents = () => {
     }, strings.DELETED_OK)
   }
 
+  const loadSettlements = async (agentId: string, targetPage: number) => {
+    const full = await AgentService.getOne(agentId, { page: targetPage, size: 50 })
+    setSettlements(full.settlements || [])
+    setSettlementsPage(full.settlementsPage || targetPage)
+    setSettlementsTotal(full.settlementsTotal || 0)
+  }
+
   const toggleHistory = (agent: Agent) => {
     if (historyFor === agent._id) {
       setHistoryFor(null)
       setSettlements([])
+      setSettlementsTotal(0)
       return
     }
     runAction(async () => {
-      const full = await AgentService.getOne(agent._id as string)
-      setSettlements(full.settlements || [])
+      await loadSettlements(agent._id as string, 1)
       setHistoryFor(agent._id || null)
     }, '')
   }
@@ -384,6 +424,21 @@ const Agents = () => {
                     <div className="agency-agents__settlements">
                       <Typography variant="subtitle2">{strings.SETTLEMENTS}</Typography>
                       {settlements.length === 0 && <Typography variant="body2">{strings.NO_SETTLEMENTS}</Typography>}
+                      {settlementsTotal > 0 && (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, justifyContent: 'flex-end', py: 1 }}>
+                          <Typography variant="body2">{`${(settlementsPage - 1) * 50 + 1}-${Math.min(settlementsPage * 50, settlementsTotal)} / ${settlementsTotal}`}</Typography>
+                          <Button variant="outlined" size="small" disabled={busy || settlementsPage <= 1} onClick={() => {
+                            if (historyFor) {
+                              void runAction(() => loadSettlements(historyFor, settlementsPage - 1), '')
+                            }
+                          }}>{commonStrings.PREVIOUS_PAGE}</Button>
+                          <Button variant="outlined" size="small" disabled={busy || settlementsPage * 50 >= settlementsTotal} onClick={() => {
+                            if (historyFor) {
+                              void runAction(() => loadSettlements(historyFor, settlementsPage + 1), '')
+                            }
+                          }}>{commonStrings.NEXT_PAGE}</Button>
+                        </Box>
+                      )}
                       {settlements.map((settlement) => (
                         <div className="agency-agents__settlements-row" key={settlement._id}>
                           <span>{formatDate(settlement.confirmedAt || settlement.createdAt)}</span>
@@ -403,6 +458,14 @@ const Agents = () => {
               </React.Fragment>
             ))}
           </div>
+        )}
+
+        {total > 0 && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, justifyContent: 'flex-end', mt: 2 }}>
+            <Typography variant="body2">{`${(page - 1) * 50 + 1}-${Math.min(page * 50, total)} / ${total}`}</Typography>
+            <Button variant="outlined" size="small" disabled={loading || busy || page <= 1} onClick={() => void load(page - 1)}>{commonStrings.PREVIOUS_PAGE}</Button>
+            <Button variant="outlined" size="small" disabled={loading || busy || page * 50 >= total} onClick={() => void load(page + 1)}>{commonStrings.NEXT_PAGE}</Button>
+          </Box>
         )}
 
         <Typography className="agency-agents__note">{strings.COMMISSION_SNAPSHOT_NOTE}</Typography>

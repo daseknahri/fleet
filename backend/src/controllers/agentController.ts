@@ -9,12 +9,14 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
-import { phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
+import { normalizePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import * as env from '../config/env.config'
 import { assertJournalOutPossible, postJournalOut, JournalOutError } from '../utils/journalOut'
 import {
-  getAgentFigures, getAgentKpis, fifoBookingRefs, isValidCommission, roundMoney,
+  getAgentFigures, getAgentFiguresBatch, getAgentKpis, fifoBookingRefs, isValidCommission, roundMoney,
 } from '../utils/agentCommission'
+import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
+import { normalizeDigits } from '../utils/digits'
 
 /**
  * GA-PAR-07 — Apporteurs (business referrers) controller.
@@ -87,7 +89,9 @@ const validateAgentInput = (body: Record<string, unknown>, partial: boolean, exi
   if (body.phone !== undefined) {
     // Opfix27 B - agent phone follows the plausible rule; an
     // unchanged saved implausible number stays editable.
-    const phone = cleanText(body.phone, 50)
+    const rawPhone = cleanText(body.phone, 50)
+    // R28 #7: Arabic-Indic digits accepted, stored ASCII.
+    const phone = rawPhone ? normalizePhone(rawPhone) : rawPhone
     if (phone && !phoneChangeAllowed(phone, existingPhone)) {
       return { error: INVALID_PHONE_MESSAGE }
     }
@@ -131,15 +135,50 @@ const validateAgentInput = (body: Record<string, unknown>, partial: boolean, exi
 
 export const list = async (req: Request, res: Response) => {
   try {
-    const agents = await Agent.find(scope(req)).sort({ name: 1 }).lean()
-    const enriched = await Promise.all(agents.map(async (agent) => {
-      const figures = await getAgentFigures(agent.supplier, agent._id)
-      return {
-        ...agent, due: figures.due, accrued: figures.accrued, payable: figures.payable,
-        settled: figures.settled, rentalBrought: figures.rentalBrought,
+    // R28 (gap-hunt #6) - one bounded server page (house paged
+    // shape) and ONE batched figures computation for the page
+    // (getAgentFiguresBatch: bookings + collected-rent aggregate +
+    // settlement aggregate + VAT lookup, flat query count - the old
+    // per-agent getAgentFigures was N+1). Keyword (name/phone,
+    // Arabic-Indic digits normalised) and active filters run in the
+    // query so the admin search covers every page, not just the
+    // loaded one; the booking-form picker pages through active
+    // agents with the same endpoint.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error); return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const query: Record<string, unknown> = { ...scope(req) }
+    if (typeof req.query.active === 'string' && req.query.active) {
+      if (req.query.active !== 'true' && req.query.active !== 'false') {
+        res.status(400).send('Invalid agent active filter'); return
       }
-    }))
-    res.json(enriched)
+      query.active = req.query.active === 'true'
+    }
+    if (typeof req.query.keyword === 'string' && req.query.keyword.trim()) {
+      const keyword = normalizeDigits(req.query.keyword.trim()).slice(0, 100)
+      const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      query.$or = [
+        { name: { $regex: escaped, $options: 'i' } },
+        { phone: { $regex: escaped, $options: 'i' } },
+      ]
+    }
+    const [total, agents] = await Promise.all([
+      Agent.countDocuments(query),
+      Agent.find(query).sort({ name: 1, _id: 1 })
+        .skip(paginationSkip(pagination)).limit(pagination.size).lean(),
+    ])
+    const figuresByAgent = await getAgentFiguresBatch(agents)
+    const enriched = agents.map((agent) => {
+      const figures = figuresByAgent.get(agent._id.toString())
+      return {
+        ...agent,
+        due: figures?.due || 0, accrued: figures?.accrued || 0, payable: figures?.payable || 0,
+        settled: figures?.settled || 0, rentalBrought: figures?.rentalBrought || 0,
+      }
+    })
+    res.json(pagedResponse(enriched, total, pagination))
   } catch (err) {
     logger.error('[agent.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
@@ -161,14 +200,26 @@ export const getOne = async (req: Request, res: Response) => {
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) }).lean()
     if (!agent) { res.sendStatus(404); return }
     await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
+    // R28 #6: settlement history is one bounded page (newest
+    // first) with its truthful total, never the whole history.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error); return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
     const figures = await getAgentFigures(agent.supplier, agent._id)
-    const settlements = await AgentSettlement.find({ supplier: agent.supplier, agent: agent._id })
-      .sort({ createdAt: -1 })
-      .populate({ path: 'confirmedBy', select: 'fullName email' })
-      .lean()
+    const [settlementsTotal, settlements] = await Promise.all([
+      AgentSettlement.countDocuments({ supplier: agent.supplier, agent: agent._id }),
+      AgentSettlement.find({ supplier: agent.supplier, agent: agent._id })
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(paginationSkip(pagination)).limit(pagination.size)
+        .populate({ path: 'confirmedBy', select: 'fullName email' })
+        .lean(),
+    ])
     res.json({
       ...agent, due: figures.due, accrued: figures.accrued, payable: figures.payable,
       settled: figures.settled, rentalBrought: figures.rentalBrought, settlements,
+      settlementsTotal, settlementsPage: pagination.page, settlementsSize: pagination.size,
     })
   } catch (err) {
     logger.error('[agent.getOne]', err); sendCaughtError(res, err, i18n.t('ERROR'))

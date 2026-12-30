@@ -1,6 +1,7 @@
 import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
+import { normalizePhone } from '../utils/clientAttention'
 
 /**
  * GA-PAR-07 — Apporteur (business referrer) record.
@@ -17,7 +18,7 @@ import * as env from '../config/env.config'
 const schema = new Schema<env.Agent>({
   supplier: { type: Schema.Types.ObjectId, required: true, ref: 'User', index: true },
   name: { type: String, required: true, trim: true, maxlength: 200 },
-  phone: { type: String, trim: true, maxlength: 50 },
+  phone: { type: String, trim: true, maxlength: 50, set: (value: string) => (typeof value === 'string' ? normalizePhone(value) : value) },
   type: {
     type: String,
     required: true,

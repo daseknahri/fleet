@@ -29,7 +29,8 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as logger from '../utils/logger'
 import { sendApiError } from '../utils/apiError'
-import { clientAttentionMatch, isPlausiblePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
+import { clientAttentionMatch, isPlausiblePhone, normalizePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
+import { normalizeDigits } from '../utils/digits'
 import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { createLicenseCapabilityFilename, isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
@@ -2169,8 +2170,10 @@ export const update = async (req: Request, res: Response) => {
         user.whatsappNumber = resolveClientWhatsApp(undefined, mergedPhone)
       }
     }
-    if (typeof mergedPhone !== 'string' || mergedPhone.trim() !== user.phone?.trim()) {
-      user.phone = mergedPhone
+    // R28 #7: a provided phone is stored digit-normalised (Arabic-
+    // Indic -> ASCII) even when it is the same number as stored.
+    if (phone !== undefined) {
+      user.phone = typeof mergedPhone === 'string' ? normalizePhone(mergedPhone) : mergedPhone
     }
     user.location = location
     user.bio = bio
@@ -3154,7 +3157,7 @@ export const getUsers = async (req: Request, res: Response) => {
     }
     // end of security check
 
-    const keyword = escapeStringRegexp(String(req.query.s || ''))
+    const keyword = escapeStringRegexp(normalizeDigits(String(req.query.s || ''))) // R28 #7: Arabic-Indic search digits match ASCII stored phones
     const options = 'i'
     const page = strictPage(req.params.page)
     const size = strictSize(req.params.size, 2000)
@@ -4633,7 +4636,7 @@ export const getTrashedUsers = async (req: Request, res: Response) => {
       return
     }
 
-    const keyword = escapeStringRegexp(String(req.query.s || ''))
+    const keyword = escapeStringRegexp(normalizeDigits(String(req.query.s || ''))) // R28 #7: Arabic-Indic search digits match ASCII stored phones
     const options = 'i'
     const page = strictPage(req.params.page)
     const size = strictSize(req.params.size, 1000)

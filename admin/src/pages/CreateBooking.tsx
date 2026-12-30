@@ -197,10 +197,10 @@ const CreateBooking = () => {
       setAgents([])
       return undefined
     }
-    AgentService.list(supplierId)
+    AgentService.listActivePicker(supplierId)
       .then((list) => {
         if (!cancelled) {
-          setAgents(list.filter((agent) => agent.active))
+          setAgents(list)
         }
       })
       .catch(() => {

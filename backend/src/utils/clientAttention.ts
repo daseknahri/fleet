@@ -1,3 +1,12 @@
+import { normalizeDigits } from './digits'
+
+// R28 (gap-hunt #7) - Arabic-Indic / Extended / fullwidth digits are
+// the same phone digits as ASCII. Every phone write path stores this
+// normalised form (search/import/WhatsApp already assume ASCII), so
+// an operator pasting from an Arabic keyboard is accepted and the
+// stored value stays diallable/searchable in either digit script.
+export const normalizePhone = (phone?: string | null): string => normalizeDigits((phone || '').trim())
+
 // Opfix26 C (operator gap 12) - backend mirror of the admin
 // clientWarnings phone rule, so the dashboard attention count, the
 // clients attention filter and the per-row phoneInvalid flag all use
@@ -6,7 +15,7 @@ export const isPlausiblePhone = (phone?: string | null): boolean => {
   if (!phone) {
     return false
   }
-  const trimmed = phone.trim()
+  const trimmed = normalizePhone(phone)
   if (!/^\+?[\d\s().-]+$/.test(trimmed)) {
     return false
   }
@@ -33,7 +42,7 @@ export const phoneChangeAllowed = (
   if (next === undefined || next === null || !next.trim()) {
     return true
   }
-  return isPlausiblePhone(next) || next.trim() === existing?.trim()
+  return isPlausiblePhone(next) || normalizePhone(next) === normalizePhone(existing)
 }
 
 /**

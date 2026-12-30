@@ -225,7 +225,7 @@ describe('R27 Arabic invoice/devis PDF', () => {
     expect(resolvePdfLocale('ar')).toBe('ar')
     expect(resolvePdfLocale('en-US')).toBe('en')
     expect(resolvePdfLocale(undefined)).toBe('fr')
-    expect(resolvePdfLocale('es')).toBe('fr')
+    expect(resolvePdfLocale('es')).toBe('es') // R28 #8: Spanish labels exist now
   })
 })
 

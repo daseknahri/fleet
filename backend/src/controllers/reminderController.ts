@@ -9,6 +9,7 @@ import User from '../models/User'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { DEFAULT_PAGE_SIZE, pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 
 /**
  * GA-PAR-13 — reminders controller (scorecard #30).
@@ -194,8 +195,34 @@ const populateReminder = (query: mongoose.Query<any, any>) => query
 
 export const list = async (req: Request, res: Response) => {
   try {
-    const reminders = await populateReminder(Reminder.find(scope(req)).sort({ nextDueAt: 1, createdAt: -1 })).lean()
-    res.json(reminders)
+    // R28 (gap-hunt #6) - one bounded server page (house paged
+    // shape): the list used to return every reminder of the agency.
+    // Active/category filters run in the query; _id breaks
+    // nextDueAt/createdAt ties so pages are stable.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error); return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const query: Record<string, unknown> = { ...scope(req) }
+    if (typeof req.query.active === 'string' && req.query.active) {
+      if (req.query.active !== 'true' && req.query.active !== 'false') {
+        res.status(400).send('Invalid reminder active filter'); return
+      }
+      query.active = req.query.active === 'true'
+    }
+    if (typeof req.query.category === 'string' && req.query.category) {
+      if (!Object.values(bookcarsTypes.ReminderCategory).includes(req.query.category as bookcarsTypes.ReminderCategory)) {
+        res.status(400).send('Invalid reminder category filter'); return
+      }
+      query.category = req.query.category
+    }
+    const [total, reminders] = await Promise.all([
+      Reminder.countDocuments(query),
+      populateReminder(Reminder.find(query).sort({ nextDueAt: 1, createdAt: -1, _id: -1 })
+        .skip(paginationSkip(pagination)).limit(pagination.size)).lean(),
+    ])
+    res.json(pagedResponse(reminders as unknown[], total, pagination))
   } catch (err) {
     logger.error('[reminder.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
@@ -219,8 +246,18 @@ export const firings = async (req: Request, res: Response) => {
     const reminder = await Reminder.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier').lean()
     if (!reminder) { res.sendStatus(404); return }
     await logAdminResourceAccess(req, (reminder.supplier as { _id?: unknown } | undefined)?._id?.toString() || reminder.supplier?.toString(), 'reminder:access')
-    const rows = await ReminderFiring.find({ reminder: req.params.id }).sort({ firedAt: -1 }).lean()
-    res.json(rows)
+    // R28 #6 sibling: firing history is unbounded too - one page.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error); return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const [total, rows] = await Promise.all([
+      ReminderFiring.countDocuments({ reminder: req.params.id }),
+      ReminderFiring.find({ reminder: req.params.id }).sort({ firedAt: -1, _id: -1 })
+        .skip(paginationSkip(pagination)).limit(pagination.size).lean(),
+    ])
+    res.json(pagedResponse(rows, total, pagination))
   } catch (err) {
     logger.error('[reminder.firings]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }

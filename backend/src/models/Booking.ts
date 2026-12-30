@@ -1,6 +1,7 @@
 import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
+import { normalizePhone } from '../utils/clientAttention'
 
 export const BOOKING_EXPIRE_AT_INDEX_NAME = 'expireAt'
 
@@ -205,7 +206,7 @@ const bookingSchema = new Schema<env.Booking>(
     delivery: {
       requested: { type: Boolean, default: false },
       address: { type: String, trim: true, maxlength: 500 },
-      phone: { type: String, trim: true, maxlength: 40 },
+      phone: { type: String, trim: true, maxlength: 40, set: (value: string) => (typeof value === 'string' ? normalizePhone(value) : value) },
       fee: { type: Number, min: 0 },
     },
     // Named returnCollection, not collection: `collection` is
@@ -213,7 +214,7 @@ const bookingSchema = new Schema<env.Booking>(
     returnCollection: {
       requested: { type: Boolean, default: false },
       address: { type: String, trim: true, maxlength: 500 },
-      phone: { type: String, trim: true, maxlength: 40 },
+      phone: { type: String, trim: true, maxlength: 40, set: (value: string) => (typeof value === 'string' ? normalizePhone(value) : value) },
       fee: { type: Number, min: 0 },
     },
     cancelRequest: {

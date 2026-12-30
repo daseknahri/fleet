@@ -1,7 +1,7 @@
 import validator from 'validator'
 import { Schema, model } from 'mongoose'
 import * as env from '../config/env.config'
-import { isPhoneSaveAllowed } from '../utils/clientAttention'
+import { isPhoneSaveAllowed, normalizePhone } from '../utils/clientAttention'
 
 const additionalDriverSchema = new Schema<env.AdditionalDriver>(
   {
@@ -21,6 +21,7 @@ const additionalDriverSchema = new Schema<env.AdditionalDriver>(
     },
     phone: {
       type: String,
+      set: (value: string) => (typeof value === 'string' ? normalizePhone(value) : value),
       validate: {
         // Opfix27 B - required + plausible 9-15 digits for new/changed
         // numbers; untouched legacy value stays editable.

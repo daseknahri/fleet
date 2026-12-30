@@ -1,6 +1,7 @@
 import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
+import { normalizePhone } from '../utils/clientAttention'
 
 /**
  * GA-PAR-05 — Quote (devis) document (Option B: separate model).
@@ -26,7 +27,7 @@ const schema = new Schema<env.Quote>({
   client: { type: Schema.Types.ObjectId, ref: 'User', index: true },
   clientSnapshot: {
     name: { type: String, trim: true, maxlength: 200 },
-    phone: { type: String, trim: true, maxlength: 50 },
+    phone: { type: String, trim: true, maxlength: 50, set: (value: string) => (typeof value === 'string' ? normalizePhone(value) : value) },
     cinNumber: { type: String, trim: true, maxlength: 50 },
     // Car-Pro R2 (P1.6): free-entry company client on a devis.
     companyName: { type: String, trim: true, maxlength: 100 },

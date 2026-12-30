@@ -567,15 +567,16 @@ describe('NEW-05 — Reminders page read path for the platform admin', () => {
     fixtureDeliveryIds.push(delivery._id)
     const reminders = await appRequest(app).get('/api/reminders').set(env.X_ACCESS_TOKEN, admin2Token)
     expect(reminders.status).toBe(200)
-    expect(Array.isArray(reminders.body)).toBe(true)
-    expect((reminders.body as any[]).map((r: any) => String(r._id))).toContain(String(reminder._id))
+    // R28 #6: bounded server page {rows,total,page,size}.
+    expect(Array.isArray(reminders.body.rows)).toBe(true)
+    expect((reminders.body.rows as any[]).map((r: any) => String(r._id))).toContain(String(reminder._id))
     const log = await appRequest(app).get('/api/notification-deliveries').set(env.X_ACCESS_TOKEN, admin2Token)
     expect(log.status).toBe(200)
     expect(JSON.stringify(log.body)).toContain(String(delivery._id))
     // The supplier-scoped read still works too.
     const own = await appRequest(app).get('/api/reminders').set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(own.status).toBe(200)
-    expect((own.body as any[]).map((r: any) => String(r._id))).toContain(String(reminder._id))
+    expect((own.body.rows as any[]).map((r: any) => String(r._id))).toContain(String(reminder._id))
   })
 })
 

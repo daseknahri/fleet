@@ -4,8 +4,15 @@ import axiosInstance from './axiosInstance'
 // Car-Pro R2 (P2.1) — fines (contraventions) API client. Fines live on
 // their own backend resource (/api/fines) gated by the invoices
 // permissions; this service mirrors QuoteService conventions.
-export const list = (): Promise<bookcarsTypes.Fine[]> =>
-  axiosInstance.get('/api/fines', { withCredentials: true }).then((res) => res.data)
+// R28 (gap-hunt #6): one bounded server page {rows,total,page,size}.
+export interface ListFinesParams {
+  page?: number
+  size?: number
+  status?: bookcarsTypes.FineStatus
+}
+
+export const list = (params: ListFinesParams = {}): Promise<bookcarsTypes.PagedResult<bookcarsTypes.Fine>> =>
+  axiosInstance.get('/api/fines', { withCredentials: true, params }).then((res) => res.data)
 
 export const create = (data: bookcarsTypes.CreateFinePayload): Promise<bookcarsTypes.Fine> =>
   axiosInstance.post('/api/fines', data, { withCredentials: true }).then((res) => res.data)

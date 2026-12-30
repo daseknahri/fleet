@@ -25,7 +25,7 @@ import type { ResolvedPrintSettings } from './printSettings'
  * runs, Helvetica for Latin runs — the contract PDF solution), long
  * invoices paginate instead of clipping off one page, 2-copy mode
  * duplicates every page, and labels localize fr/ar/en by agency
- * language (default fr). Arabic label wording is a plain translation
+ * language (default fr; es added R28 #8). Arabic label wording is a plain translation
  * of the fr labels and joins the native-Arabic check already owed;
  * no fiscal wording is invented (ICE/RC/IF/Patente/RIB and the stored
  * figures print byte-identical).
@@ -210,6 +210,37 @@ const LABELS: Record<PdfLocale, Record<string, string>> = {
     amountReceived: 'المبلغ المستلم',
     remaining: 'الباقي',
     review: 'رابط التقييم',
+  },
+  // R28 #8: plain Spanish translations of the fr labels; wording
+  // joins the native check if an es client signs (same rule as ar).
+  es: {
+    invoice: 'Factura',
+    quote: 'PRESUPUESTO',
+    invoiceNumber: 'Número de factura',
+    quoteNumber: 'Número de presupuesto',
+    issued: 'Emitida el',
+    date: 'Fecha',
+    status: 'Estado',
+    agency: 'Agencia',
+    address: 'Dirección',
+    city: 'Ciudad',
+    phone: 'Teléfono',
+    email: 'Correo electrónico',
+    patente: 'Patente',
+    client: 'Cliente',
+    company: 'Empresa',
+    companyIce: 'ICE del cliente',
+    cin: 'CIN',
+    vehicle: 'Vehículo',
+    plate: 'Matrícula',
+    contract: 'Contrato',
+    rentalPeriod: 'Periodo de alquiler',
+    to: 'al',
+    lines: 'Líneas',
+    rental: 'Alquiler',
+    amountReceived: 'Importe recibido',
+    remaining: 'Resto por pagar',
+    review: 'Reseña / Review',
   },
 }
 

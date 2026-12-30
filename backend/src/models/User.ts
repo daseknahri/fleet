@@ -2,7 +2,7 @@ import validator from 'validator'
 import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
-import { isPhoneSaveAllowed } from '../utils/clientAttention'
+import { isPhoneSaveAllowed, normalizePhone } from '../utils/clientAttention'
 
 export const USER_EXPIRE_AT_INDEX_NAME = 'expireAt'
 
@@ -34,6 +34,8 @@ const userSchema = new Schema<env.User>(
     },
     phone: {
       type: String,
+      // R28 #7: Arabic-Indic digits stored as ASCII (see clientAttention).
+      set: (value: string) => (typeof value === 'string' ? normalizePhone(value) : value),
       validate: {
         // Opfix27 B - plausible 9-15 digits for new/changed numbers;
         // an untouched legacy implausible value never blocks saving

@@ -68,13 +68,14 @@ export interface CarPdfInput {
 const money = (amount: number, currency: string): string => `${Number(amount || 0).toFixed(2)} ${currency}`
 const day = (d: Date): string => new Date(d).toISOString().slice(0, 10)
 
-// R27: section/agency labels localized fr/ar/en by agency language;
+// R27/R28: section/agency labels localized fr/ar/en/es by agency language;
 // figure labels keep their established English wording. Arabic
 // wording joins the native-Arabic check already owed.
 const HEADINGS: Record<PdfLocale, Record<string, string>> = {
   fr: { title: 'Rapport par vehicule', agency: 'Agence', address: 'Adresse', city: 'Ville', phone: 'Telephone', vehicle: 'Vehicule', plate: 'Immatriculation', bookings: 'Reservations', expenses: 'Depenses' },
   en: { title: 'Per-car report', agency: 'Agency', address: 'Address', city: 'City', phone: 'Phone', vehicle: 'Vehicle', plate: 'Plate', bookings: 'Bookings', expenses: 'Expenses' },
   ar: { title: 'تقرير السيارة', agency: 'الوكالة', address: 'العنوان', city: 'المدينة', phone: 'الهاتف', vehicle: 'السيارة', plate: 'رقم التسجيل', bookings: 'الحجوزات', expenses: 'المصاريف' },
+  es: { title: 'Informe por vehículo', agency: 'Agencia', address: 'Dirección', city: 'Ciudad', phone: 'Teléfono', vehicle: 'Vehículo', plate: 'Matrícula', bookings: 'Reservas', expenses: 'Gastos' },
 }
 
 export const renderCarPdf = async (input: CarPdfInput): Promise<Buffer> => {

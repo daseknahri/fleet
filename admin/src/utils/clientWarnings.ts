@@ -1,3 +1,20 @@
+/**
+ * R28 (gap-hunt #7) - Arabic-Indic (U+0660-U+0669), Extended
+ * Arabic-Indic (U+06F0-U+06F9) and fullwidth (U+FF10-U+FF19) digits
+ * are the same phone digits as ASCII (backend utils/digits mirror).
+ * Validation accepts them; the API stores the ASCII form.
+ */
+export const normalizeDigits = (value: string): string => value.replace(
+  /[\u0660-\u0669\u06F0-\u06F9\uFF10-\uFF19]/g,
+  (ch) => {
+    const code = ch.codePointAt(0) as number
+    const base = code >= 0xFF10 ? 0xFF10 : code >= 0x06F0 ? 0x06F0 : 0x0660
+    return String(code - base)
+  },
+)
+
+export const normalizePhone = (phone?: string | null): string => normalizeDigits((phone || '').trim())
+
 // Opfix26 C (operator gap 12) - customer contact/document truth.
 // A stored phone like 0521454 (7 digits) was accepted and shown as if
 // usable. Plausible = optional +, separators allowed, 9-15 digits
@@ -7,7 +24,7 @@ export const isPlausiblePhone = (phone?: string | null): boolean => {
   if (!phone) {
     return false
   }
-  const trimmed = phone.trim()
+  const trimmed = normalizePhone(phone)
   if (!/^\+?[\d\s().-]+$/.test(trimmed)) {
     return false
   }
@@ -23,7 +40,7 @@ export const isPlausiblePhone = (phone?: string | null): boolean => {
 // 061234567 (9 digits) is a plausible phone but a dead WhatsApp link,
 // and the API refuses it - the form must refuse it first, clearly.
 export const isAcceptableWhatsAppNumber = (value?: string | null): boolean => {
-  const trimmed = value?.trim() || ''
+  const trimmed = normalizePhone(value)
   if (!trimmed || !/^\+?[0-9][0-9 .()-]*$/.test(trimmed)) {
     return false
   }

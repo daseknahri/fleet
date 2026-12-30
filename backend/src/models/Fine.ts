@@ -1,6 +1,7 @@
 import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
+import { normalizePhone } from '../utils/clientAttention'
 
 /**
  * Car-Pro R2 (P2.1) — traffic fine (contravention) workflow.
@@ -41,7 +42,7 @@ const schema = new Schema<env.Fine>({
   client: { type: Schema.Types.ObjectId, ref: 'User' },
   clientSnapshot: {
     name: { type: String, trim: true, maxlength: 200 },
-    phone: { type: String, trim: true, maxlength: 50 },
+    phone: { type: String, trim: true, maxlength: 50, set: (value: string) => (typeof value === 'string' ? normalizePhone(value) : value) },
     companyName: { type: String, trim: true, maxlength: 100 },
     companyIce: { type: String, trim: true, maxlength: 20 },
   },

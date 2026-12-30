@@ -60,6 +60,10 @@ const contractLabelOf = (fine: bookcarsTypes.Fine): string => {
 
 const FinesPanel = ({ cars, canManage, canRecord }: FinesPanelProps) => {
   const [fines, setFines] = useState<bookcarsTypes.Fine[]>([])
+  // R28 #6: one bounded server page + truthful total.
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const pageRef = useRef(1)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
@@ -83,10 +87,20 @@ const FinesPanel = ({ cars, canManage, canRecord }: FinesPanelProps) => {
   const [dismissTarget, setDismissTarget] = useState<bookcarsTypes.Fine | null>(null)
   const [dismissReason, setDismissReason] = useState('')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (targetPage: number = pageRef.current): Promise<void> => {
     setLoading(true)
     try {
-      setFines(await FineService.list())
+      const result = await FineService.list({ page: targetPage, size: 50 })
+      // Last row of a later page closed/moved: step back to the
+      // last real page instead of showing a false empty list.
+      if (result.rows.length === 0 && result.total > 0 && targetPage > 1) {
+        await load(Math.ceil(result.total / 50))
+        return
+      }
+      pageRef.current = result.page
+      setPage(result.page)
+      setTotal(result.total)
+      setFines(result.rows)
       setError('')
     } catch (err) {
       setError(strings.ERROR)
@@ -234,6 +248,14 @@ return
             </div>
           ))}
         </div>
+      )}
+
+      {total > 0 && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, justifyContent: 'flex-end', mt: 2 }}>
+          <Typography variant="body2">{`${(page - 1) * 50 + 1}-${Math.min(page * 50, total)} / ${total}`}</Typography>
+          <Button variant="outlined" size="small" disabled={loading || busy || page <= 1} onClick={() => void load(page - 1)}>{commonStrings.PREVIOUS_PAGE}</Button>
+          <Button variant="outlined" size="small" disabled={loading || busy || page * 50 >= total} onClick={() => void load(page + 1)}>{commonStrings.NEXT_PAGE}</Button>
+        </Box>
       )}
 
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm">

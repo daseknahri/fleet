@@ -29,6 +29,10 @@ describe('E2E-A strict number parsing (whitespace/hex/exponent never become mone
       expect(frontendForm.isCommissionValueValid(mode, value)).toBe(adminForm.isCommissionValueValid(mode, value))
     }
     expect(frontendForm.isPlausiblePhone('0521454')).toBe(adminForm.isPlausiblePhone('0521454'))
+    // R28 #7: Arabic-Indic phone digits accepted by both copies.
+    expect(adminForm.isPlausiblePhone('٠٦١٢٣٤٥٦٧٨')).toBe(true)
+    expect(frontendForm.isPlausiblePhone('٠٦١٢٣٤٥٦٧٨')).toBe(true)
+    expect(adminForm.normalizePhone('٠٦١٢٣٤٥٦٧٨')).toBe('0612345678')
     expect(frontendForm.parseStrictNumber('0x10')).toBe(adminForm.parseStrictNumber('0x10'))
     expect(read('../admin/src/utils/formValidation.ts')).toBe(read('../frontend/src/utils/formValidation.ts'))
   })
@@ -113,11 +117,11 @@ describe('E2E-A quote / inspection / work-order / reminder guards', () => {
 })
 
 describe('E2E-A phone / email / team / import / error-text guards', () => {
-  it('plausible phone rejects the 7-digit stored number and Arabic-Indic digits clearly', () => {
+  it('plausible phone rejects the 7-digit stored number; Arabic-Indic digits accepted (R28 #7)', () => {
     expect(adminForm.isPlausiblePhone('0521454')).toBe(false)
     expect(adminForm.isPlausiblePhone('0618201196')).toBe(true)
     expect(adminForm.isPlausiblePhone('+212 618-201-196')).toBe(true)
-    expect(adminForm.isPlausiblePhone('٠٦١٨٢٠١١٩٦')).toBe(false)
+    expect(adminForm.isPlausiblePhone('٠٦١٨٢٠١١٩٦')).toBe(true)
     expect(adminForm.isPlausiblePhone('')).toBe(false)
   })
 

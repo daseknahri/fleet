@@ -63,12 +63,12 @@ const money = (amount: number, currency: string): string => `${Number(amount || 
 
 /**
  * Recap lines for the printed document. Amounts are the stored
- * figures, byte-identical. R27: labels localized fr (default, the
- * historical wording byte-identical) / ar / en by agency language.
+ * figures, byte-identical. R27/R28: labels localized fr (default, the
+ * historical wording byte-identical) / ar / en / es by agency language.
  * The ar/en lines are plain translations of the fr statements only —
  * no new fiscal claim; Arabic wording joins the native check owed.
  */
-export const documentRecapLines = (recap: DocumentRecap, currency: string, locale: 'fr' | 'ar' | 'en' = 'fr'): string[] => {
+export const documentRecapLines = (recap: DocumentRecap, currency: string, locale: 'fr' | 'ar' | 'en' | 'es' = 'fr'): string[] => {
   if (locale === 'ar') {
     const lines: string[] = ['الملخص:']
     if (recap.daysLine) {
@@ -97,6 +97,21 @@ export const documentRecapLines = (recap: DocumentRecap, currency: string, local
       lines.push(`VAT (TVA): ${money(0, currency)} - no VAT added on this document, the total is the price to pay.`)
     }
     lines.push(`Total incl. VAT (TTC): ${money(recap.ttc, currency)}`)
+    return lines
+  }
+  if (locale === 'es') {
+    const lines: string[] = ['Resumen:']
+    if (recap.daysLine) {
+      lines.push(`Alquiler: ${recap.daysLine.days} día(s) x ${money(recap.daysLine.dailyRate, currency)} = ${money(recap.daysLine.amount, currency)}`)
+    }
+    lines.push(`Total sin IVA (HT): ${money(recap.ht, currency)}`)
+    if (recap.tvaPresentation === 'added') {
+      lines.push(`IVA (TVA)${recap.taxRate !== null ? ` (${recap.taxRate}%)` : ''}: ${money(recap.tva, currency)}`)
+      lines.push('IVA no incluido en el total sin IVA: se añade al total con IVA siguiente.')
+    } else {
+      lines.push(`IVA (TVA): ${money(0, currency)} - no se añadió IVA en este documento, el total es el precio a pagar.`)
+    }
+    lines.push(`Total con IVA (TTC): ${money(recap.ttc, currency)}`)
     return lines
   }
   const lines: string[] = ['Recapitulatif:']
