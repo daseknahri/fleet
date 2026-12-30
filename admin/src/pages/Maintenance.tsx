@@ -95,6 +95,7 @@ import * as helper from '@/utils/helper'
 
 import { strings } from '@/lang/maintenance'
 import RecurringObligations from '@/components/RecurringObligations'
+import MoneyCard from '@/components/MoneyCard'
 import CarExpensesSection from '@/components/CarExpensesSection'
 import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
 import { strings as simpleStrings } from '@/lang/expense-simple'
@@ -2076,6 +2077,8 @@ return
 
       case bookcarsTypes.RentalPaymentMethod.Card: return strings.CARD
 
+      case bookcarsTypes.RentalPaymentMethod.Cheque: return strings.CHEQUE
+
       case bookcarsTypes.RentalPaymentMethod.Other: return strings.OTHER
 
       default: return strings.CASH
@@ -2380,16 +2383,16 @@ return
               ['agency', simpleStrings.TAB_AGENCY],
               ['history', simpleStrings.TAB_HISTORY],
             ] as const).map(([value, label]) => (
-              <Button
+              <Chip
                 key={value}
                 role="tab"
                 aria-selected={tab === value}
-                variant={tab === value ? 'contained' : 'outlined'}
-                className="agency-maintenance__tab"
+                label={label}
+                color={tab === value ? 'primary' : 'default'}
+                variant={tab === value ? 'filled' : 'outlined'}
                 onClick={() => setTab(value)}
-              >
-                {label}
-              </Button>
+                sx={{ minHeight: 40 }}
+              />
             ))}
           </div>
         )}
@@ -2427,21 +2430,35 @@ return rank(a) - rank(b)
             return (<>
               {dueSchedules.length > 0 && <Typography component="h3" className="agency-maintenance__door-sub">{strings.WORK_DUE} · {dueSchedules.length}</Typography>}
               {dueSchedules.map((schedule) => (
-              <div className="agency-maintenance__schedule-row" key={schedule._id}>
-                <div><strong>{schedule.title}</strong><span><bdi dir="ltr">{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</bdi></span></div>
-                <span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? <> · <bdi dir="ltr">{new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km</bdi></> : ''}</span>
-                <span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}</span>
-                {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" variant="contained" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button></span>}
-              </div>
+              <MoneyCard
+                key={schedule._id}
+                title={schedule.title}
+                statusLabel={scheduleStatusLabel(schedule.status)}
+                status="unpaid"
+                date={schedule.nextDueDate ? `${strings.NEXT_DUE}: ${formatDate(schedule.nextDueDate)}` : undefined}
+                pairs={schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null
+                  ? [{ label: strings.MILEAGE, value: `${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` }]
+                  : []}
+                linked={<bdi dir="ltr">{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</bdi>}
+                primaryLabel={canManageExpenses ? strings.COMPLETE_SERVICE : undefined}
+                onPrimary={canManageExpenses ? () => openCompleteService(schedule) : undefined}
+              />
               ))}
               {billsToPay.length > 0 && <Typography component="h3" className="agency-maintenance__door-sub">{simpleStrings.ONE_OFFS_TO_PAY} · {billsToPay.length}</Typography>}
               {billsToPay.map((expense) => (
-                <div className="agency-maintenance__schedule-row" key={expense._id}>
-                  <div><strong>{expenseCategoryLabel(expense, categories)}</strong><span><bdi dir="ltr">{carName(expense)}</bdi></span></div>
-                  <span>{formatDate(expense.date)}</span>
-                  <span className="agency-maintenance__status agency-maintenance__status--due">{formatAmount(paymentRemainingOf(expense))}</span>
-                  {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" variant="contained" onClick={() => openPayment(expense)}>{strings.RECORD_PAYMENT}</Button></span>}
-                </div>
+                <MoneyCard
+                  key={expense._id}
+                  title={expenseCategoryLabel(expense, categories)}
+                  statusLabel={paymentStatusLabel(paymentStatusOf(expense))}
+                  status="unpaid"
+                  date={formatDate(expense.date)}
+                  pairs={[{ label: strings.AMOUNT, value: formatAmount(expense.amount) }]}
+                  linked={<bdi dir="ltr">{carName(expense)}</bdi>}
+                  money={formatAmount(paymentRemainingOf(expense))}
+                  moneyLabel={strings.PAYMENT_REMAINING.replace('{amount}', '').trim() || strings.AMOUNT}
+                  primaryLabel={canManageExpenses ? strings.RECORD_PAYMENT : undefined}
+                  onPrimary={canManageExpenses ? () => openPayment(expense) : undefined}
+                />
               ))}
             </>)
           })()}
@@ -2533,13 +2550,6 @@ return rank(a) - rank(b)
 
           </div>
 
-          <div className="agency-maintenance__table-head">
-
-            <span>{strings.DATE}</span><span>{strings.CATEGORY}</span><span>{strings.VEHICLE}</span><span>{strings.AMOUNT}</span><span>{strings.MILEAGE}</span><span>{strings.VENDOR}</span><span>{strings.ACTIONS}</span>
-
-          </div>
-
-          {!loading && !loadError && expenses.length > 0 && <div className="agency-maintenance__count">{strings.SHOWING_COUNT.replace('{shown}', String(filtered.length)).replace('{total}', String(expenses.length))}</div>}
           {loading ? (
             <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={52} /><Skeleton height={52} /><Skeleton height={52} /></div>
           ) : loadError && expenses.length === 0 ? null : filtered.length === 0 ? (
@@ -2548,30 +2558,31 @@ return rank(a) - rank(b)
               : <div className="agency-maintenance__empty"><p>{strings.SEARCH_EMPTY}</p><Button size="small" onClick={() => {
  setKeyword(''); setCategoryFilter(''); setBillFilter('all')
 }}>{strings.CLEAR_FILTERS}</Button></div>
-          ) : filtered.map((expense) => (
-
-            <div className="agency-maintenance__row" key={expense._id}>
-
-              <span className="agency-maintenance__date">{formatDate(expense.date)}</span>
-
-              <span><span className="agency-maintenance__type">{expenseCategoryLabel(expense, categories)}</span></span>
-
-              <strong className="agency-maintenance__vehicle"><bdi dir="ltr">{carName(expense)}</bdi></strong>
-
-              <span><strong>{formatAmount(expense.amount)}</strong>{' '}<span className="agency-maintenance__type">{paymentStatusLabel(paymentStatusOf(expense))}</span></span>
-
-              <span>{expense.mileage ? `${new Intl.NumberFormat(uiLocale()).format(expense.mileage)} km` : '—'}</span>
-
-              <span>{expense.vendor || expense.note || '—'}</span>
-
-              {canManageExpenses && <span className="agency-maintenance__actions">
-                <IconButton size="small" aria-label={strings.ACTIONS} onClick={(event) => setRowMenu({ anchor: event.currentTarget, expense })}><MoreVertRoundedIcon /></IconButton>
-              </span>}
-
-            </div>
-
-          ))}
-
+          ) : filtered.map((expense) => {
+            const remaining = paymentRemainingOf(expense)
+            return (
+              <MoneyCard
+                key={expense._id}
+                title={expenseCategoryLabel(expense, categories)}
+                statusLabel={paymentStatusLabel(paymentStatusOf(expense))}
+                status={remaining <= 0 ? 'paid' : 'unpaid'}
+                date={formatDate(expense.date)}
+                pairs={[
+                  { label: strings.VENDOR, value: expense.vendor || expense.note || '—' },
+                  ...(expense.mileage ? [{ label: strings.MILEAGE, value: `${new Intl.NumberFormat(uiLocale()).format(expense.mileage)} km` }] : []),
+                  ...(remaining > 0 ? [{ label: strings.AMOUNT, value: formatAmount(expense.amount) }] : []),
+                ]}
+                linked={<bdi dir="ltr">{carName(expense)}</bdi>}
+                money={formatAmount(remaining > 0 ? remaining : expense.amount)}
+                moneyLabel={remaining > 0 ? strings.PAYMENT_REMAINING.replace('{amount}', '').trim() : strings.AMOUNT}
+                primaryLabel={canManageExpenses ? (remaining > 0 ? strings.RECORD_PAYMENT : strings.EDIT) : undefined}
+                onPrimary={canManageExpenses ? () => (remaining > 0 ? openPayment(expense) : openEdit(expense)) : undefined}
+                actions={canManageExpenses ? (
+                  <IconButton size="small" aria-label={strings.ACTIONS} onClick={(event) => setRowMenu({ anchor: event.currentTarget, expense })} sx={{ width: 44, height: 44 }}><MoreVertRoundedIcon /></IconButton>
+                ) : undefined}
+              />
+            )
+          })}
         </section>
 
         </>)}
@@ -2602,9 +2613,28 @@ return rank(a) - rank(b)
             }
             return activeSchedules.map((schedule) => {
               const dueKm = schedule.effectiveNextDueMileage ?? schedule.nextDueMileage
-              return <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span><bdi dir="ltr">{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</bdi></span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{dueKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` : ''}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button>{canDeleteSchedule && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => {
- setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false)
-}}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>
+              return (
+                <MoneyCard
+                  key={schedule._id}
+                  title={schedule.title}
+                  statusLabel={scheduleStatusLabel(schedule.status)}
+                  status={schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Overdue || schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Due ? 'unpaid' : 'neutral'}
+                  date={schedule.nextDueDate ? `${strings.NEXT_DUE}: ${formatDate(schedule.nextDueDate)}` : undefined}
+                  pairs={[
+                    ...(dueKm ? [{ label: strings.NEXT_MILEAGE, value: `${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` }] : []),
+                    ...(schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null
+                      ? [{ label: strings.MILEAGE, value: `${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` }] : []),
+                  ]}
+                  linked={<bdi dir="ltr">{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</bdi>}
+                  primaryLabel={canManageExpenses ? strings.EDIT : undefined}
+                  onPrimary={canManageExpenses ? () => openScheduleEdit(schedule) : undefined}
+                  actions={canManageExpenses && canDeleteSchedule ? (
+                    <IconButton size="small" color="error" aria-label={strings.DELETE} sx={{ width: 44, height: 44 }} onClick={() => {
+                      setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false)
+                    }}><DeleteOutlineRoundedIcon /></IconButton>
+                  ) : undefined}
+                />
+              )
             })
           })()}
           </AccordionDetails>
@@ -2623,17 +2653,39 @@ return rank(a) - rank(b)
             <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openWorkOrderNew} disabled={cars.length === 0}>{strings.ADD_WORK_ORDER}</Button>
           </div>}
 
-          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span><bdi dir="ltr">{workOrderCarName(workOrder)}</bdi></span></div><span><bdi dir="ltr">{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</bdi></span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETE_JOB}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => {
- setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false)
-}}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
-
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => {
+            const open = workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled
+            return (
+              <MoneyCard
+                key={workOrder._id}
+                title={workOrder.title}
+                statusLabel={`${workOrderStatusLabel(workOrder.status)}${workOrder.stale ? ` · ${strings.STALE}` : ''}`}
+                status={open ? 'unpaid' : 'neutral'}
+                date={<bdi dir="ltr">{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</bdi>}
+                pairs={[{ label: strings.LINKED_EXPENSES, value: String(workOrder.expenseCount || 0) }]}
+                linked={<bdi dir="ltr">{workOrderCarName(workOrder)}</bdi>}
+                money={formatAmount(workOrder.expenseTotal || 0)}
+                moneyLabel={strings.LINKED_EXPENSES}
+                primaryLabel={canManageExpenses ? (open ? strings.COMPLETE_JOB : strings.EDIT) : undefined}
+                onPrimary={canManageExpenses ? () => openWorkOrderEdit(workOrder, open) : undefined}
+                actions={canManageExpenses ? (<>
+                  {open && (
+                    <IconButton size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)} sx={{ width: 44, height: 44 }}><EditRoundedIcon /></IconButton>
+                  )}
+                  <IconButton size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} sx={{ width: 44, height: 44 }} onClick={() => {
+                    setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false)
+                  }}><DeleteOutlineRoundedIcon /></IconButton>
+                </>) : undefined}
+              />
+            )
+          })}
           </AccordionDetails>
         </Accordion>
         </>)}
         {canReadExpenses && tab === 'history' && (<>
         <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
           <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
-            <Typography component="h2">{strings.CLASSIFICATION_TOTALS} · {categories.length}</Typography>
+            <Typography component="h2">{strings.CATEGORIES} · {categories.length}</Typography>
           </AccordionSummary>
           <AccordionDetails className="agency-maintenance__collapse-body">
         <section aria-label={strings.CATEGORIES}>
@@ -2645,19 +2697,23 @@ return rank(a) - rank(b)
 
           </div>
 
-          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : categories.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_CATEGORIES}</div> : sortCategories(categories).map((category) => <div className="agency-maintenance__schedule-row" key={category._id} style={{ opacity: category.active ? 1 : 0.5 }}><div><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: category.color || '#9e9e9e', marginInlineEnd: 8 }} /><strong>{categoryLabel(category)}</strong>{category.active ? null : <span>{strings.CATEGORY_ARCHIVED}</span>}</div>{canManageCategories && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openCategoryEdit(category)}><EditRoundedIcon /></Button>{!category.systemKey && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => {
- setCategoryDeleteTarget(category); setDeleteReason(''); setDeleteError(false)
-}}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>)}
-
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={52} /></div> : categories.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_CATEGORIES}</div> : sortCategories(categories).map((category) => (
+            <MoneyCard
+              key={category._id}
+              title={<><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: category.color || '#9e9e9e', marginInlineEnd: 8 }} />{categoryLabel(category)}</>}
+              statusLabel={category.active ? undefined : strings.CATEGORY_ARCHIVED}
+              status="neutral"
+              primaryLabel={canManageCategories ? strings.EDIT : undefined}
+              onPrimary={canManageCategories ? () => openCategoryEdit(category) : undefined}
+              actions={canManageCategories && !category.systemKey ? (
+                <IconButton size="small" color="error" aria-label={strings.DELETE} sx={{ width: 44, height: 44 }} onClick={() => {
+                  setCategoryDeleteTarget(category); setDeleteReason(''); setDeleteError(false)
+                }}><DeleteOutlineRoundedIcon /></IconButton>
+              ) : undefined}
+            />
+          ))}
         </section>
 
-        {report?.byCategory?.length ? <section aria-label={strings.CATEGORY_REPORT}>
-
-          <div className="agency-maintenance__section-heading"><Typography component="h2">{strings.CATEGORY_REPORT}<HelpIcon text={strings.HELP_REPORT} /></Typography><strong>{formatAmount(report.total)}{!(isAdmin || canManageCategories) ? ` ${simpleStrings.TOTAL_EXCLUDES_CREDIT}` : ''}</strong></div>
-
-          {report.byCategory.map((row) => <div className="agency-maintenance__report-row agency-maintenance__report-row--total" key={row.category || 'none'}><span>{row.systemKey && row.name === row.systemKey ? typeLabel(row.systemKey as bookcarsTypes.MaintenanceExpenseType) : row.name || strings.UNCATEGORISED}</span><span>{row.count} · {row.receipts} {strings.RECEIPTS} · {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>)}
-
-        </section> : null}
           </AccordionDetails>
         </Accordion>
         </>)}
@@ -3473,6 +3529,7 @@ return
               <MenuItem value={bookcarsTypes.RentalPaymentMethod.BankTransfer}>{strings.BANK_TRANSFER}</MenuItem>
 
               <MenuItem value={bookcarsTypes.RentalPaymentMethod.Card}>{strings.CARD}</MenuItem>
+              <MenuItem value={bookcarsTypes.RentalPaymentMethod.Cheque}>{strings.CHEQUE}</MenuItem>
 
               <MenuItem value={bookcarsTypes.RentalPaymentMethod.Other}>{strings.OTHER}</MenuItem>
 

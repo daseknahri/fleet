@@ -33,10 +33,11 @@ for (const file of ['src/lang/expense-simple.ts', 'src/lang/recurring-obligation
 }
 
 const simple = read('src/lang/expense-simple.ts')
-check('Fixed label says one-time (en)', simple.includes("KIND_FIXED: 'Fixed · one-time'"))
-check('Fixed label says one-time (fr)', simple.includes('Fixe · une seule fois'))
-check('Fixed label says one-time (ar)', simple.includes('ثابت · لمرة واحدة'))
-check('Fixed label says one-time (es)', simple.includes('Fijo · una sola vez'))
+// Lane C: operator word only, no Fixed taxonomy in the label.
+check('One-time label, no taxonomy (en)', simple.includes("KIND_FIXED: 'One-time'"))
+check('One-time label, no taxonomy (fr)', simple.includes("KIND_FIXED: 'Une seule fois'"))
+check('One-time label, no taxonomy (ar)', simple.includes("KIND_FIXED: 'مرة واحدة'"))
+check('One-time label, no taxonomy (es)', simple.includes("KIND_FIXED: 'Una sola vez'"))
 
 const wizard = read('src/components/AddExpenseWizard.tsx')
 check('wizard: one car/agency select (Car-Pro shape)', wizard.includes('VEHICLE_OR_AGENCY') && wizard.includes("pickScope('car')") && wizard.includes("pickScope('agency')"))
@@ -70,7 +71,7 @@ check('page: primary + Add expense wizard', maintenance.includes('setWizardIniti
 check('page: unpaid one-offs only without due read (one pay door)',
   maintenance.includes('canReadExpenses && !canReadReports ? unpaidOneOffs(expenses)'))
 check('page: credit balance label lives in groups component (below)', true)
-check('page: accountant total labelled', maintenance.includes('TOTAL_EXCLUDES_CREDIT'))
+check('page: accountant total labelled (due panel cashflow)', read('src/components/RecurringObligations.tsx').includes('TOTAL_EXCLUDES_CREDIT'))
 check('page: guide accordion removed (one memory line)', !maintenance.includes('MaintenanceGuide'))
 
 const cash = read('src/pages/CashJournal.tsx')
@@ -97,8 +98,10 @@ check('due panel: no edit-form rhythm picker (edit lives in groups)',
   !recurring.includes('Object.values(bookcarsTypes.RecurringFrequency)'))
 
 const carSection = read('src/components/CarExpensesSection.tsx')
-check('groups: four kinds, car|agency scope, no add door inside',
-  carSection.includes('visibleKinds.map') && carSection.includes('car?: bookcarsTypes.Car')
+// Lane C: ONE list, no taxonomy group headings; permission filters stay.
+check('groups: one list, car|agency scope, no add door inside',
+  carSection.includes('visibleObligations') && !carSection.includes('kindGroupLabel')
+  && carSection.includes('car?: bookcarsTypes.Car')
   && !carSection.includes('AddExpenseWizard') && !carSection.includes('ADD_EXPENSE'))
 check('groups: once excluded + credit end label',
   carSection.includes('RECURRING_FREQUENCIES.map') && carSection.includes('CREDIT_END_NOT_SET')

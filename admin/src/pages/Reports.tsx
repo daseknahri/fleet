@@ -1,5 +1,6 @@
 import React, { useCallback, useId, useState } from 'react'
-import { Alert, Box, Button, Card, CardContent, Checkbox, CircularProgress, FormControl, FormControlLabel, InputLabel, MenuItem, Select, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material'
+import { Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress, FormControl, FormControlLabel, InputLabel, MenuItem, Select, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material'
+import MoneyCard from '@/components/MoneyCard'
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded'
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded'
 import Layout from '@/components/Layout'
@@ -85,6 +86,7 @@ const Reports = () => {
   // Builder/fleet/monthly live behind Advanced (28 Dec legibility):
   // the first screen is KPIs + formulas + best clients + one PDF door.
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [mainPreset, setMainPreset] = useState<Preset>('month')
 
   const runBuilder = useCallback(async (supplier: string, overrides?: Partial<{ preset: Preset, customFrom: string, customTo: string, carId: string, groupBy: bookcarsTypes.ReportGroupBy, compare: boolean, scope: bookcarsTypes.ReportScope }>) => {
     if (!supplier) {
@@ -144,7 +146,7 @@ const Reports = () => {
   }, [])
 
   const userRef = React.useRef<bookcarsTypes.User | undefined>(undefined)
-  const load = useCallback(async (u?: bookcarsTypes.User) => {
+  const load = useCallback(async (u?: bookcarsTypes.User, range?: { from: string, to: string }) => {
     if (!u) {
       return
     }
@@ -175,7 +177,7 @@ const Reports = () => {
         setReport(null)
         return
       }
-      setReport(await ReportService.summary(from, to, selectedSupplier))
+      setReport(await ReportService.summary(range?.from || from, range?.to || to, selectedSupplier))
       try {
         // R19: walk every page (was: silent 1,000-car cap).
         const carResult = await fetchAllPages((page, size) => CarService.getCars('', { suppliers: [selectedSupplier], includeAlreadyBookedCars: true, includeComingSoonCars: true }, page, size))
@@ -382,9 +384,35 @@ const Reports = () => {
                 </Select>
               </FormControl>
             )}
-            <TextField size="small" type="date" label={strings.FROM} value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-            <TextField size="small" type="date" label={strings.TO} value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-            <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => load(user || undefined)}>{strings.REFRESH}</Button>
+            {([
+              ['month', strings.PRESET_MONTH],
+              ['7', strings.PRESET_7],
+              ['14', strings.PRESET_14],
+              ['28', strings.PRESET_28],
+              ['custom', strings.PRESET_CUSTOM],
+            ] as const).map(([value, label]) => (
+              <Chip
+                key={value}
+                label={label}
+                color={mainPreset === value ? 'primary' : 'default'}
+                variant={mainPreset === value ? 'filled' : 'outlined'}
+                sx={{ minHeight: 40 }}
+                onClick={() => {
+                  setMainPreset(value)
+                  if (value !== 'custom') {
+                    const range = rangeForPreset(value, from, to)
+                    setFrom(range.from)
+                    setTo(range.to)
+                    void load(user || undefined, range)
+                  }
+                }}
+              />
+            ))}
+            {mainPreset === 'custom' && (<>
+              <TextField size="small" type="date" label={strings.FROM} value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+              <TextField size="small" type="date" label={strings.TO} value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+            </>)}
+            <Button variant="text" startIcon={<RefreshRoundedIcon />} onClick={() => load(user || undefined)}>{strings.REFRESH}</Button>
             <Button variant="contained" startIcon={<DownloadRoundedIcon />} onClick={exportPdf} disabled={!report}>{strings.EXPORT_PDF}</Button>
             <Button variant="text" size="small" onClick={exportReport} disabled={!report}>{strings.EXPORT}</Button>
           </Box>
@@ -418,9 +446,13 @@ const Reports = () => {
               {(report.bestClients || []).length === 0
                 ? <Typography sx={{ mt: 1 }}>{strings.BEST_CLIENTS_EMPTY}</Typography>
                 : (report.bestClients || []).map((client, index) => (
-                  <Typography key={client.clientId} sx={{ mt: 0.5 }}>
-                    {index + 1}. <bdi>{client.name || '—'}</bdi> — {money(client.collected)} · {strings.CONTRACTS_COUNT.replace('{count}', String(client.contracts))}
-                  </Typography>
+                  <MoneyCard
+                    key={client.clientId}
+                    title={<>{index + 1}. <bdi>{client.name || '—'}</bdi></>}
+                    pairs={[{ label: strings.CONTRACTS, value: strings.CONTRACTS_COUNT.replace('{count}', String(client.contracts)) }]}
+                    money={money(client.collected)}
+                    moneyLabel={strings.COLLECTED_FORMULA.split('=')[0].trim()}
+                  />
                 ))}
             </Box>
             <Box sx={{ width: '100%' }}>

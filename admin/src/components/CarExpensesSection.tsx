@@ -15,7 +15,6 @@ import * as RecurringObligationService from '@/services/RecurringObligationServi
 import * as MaintenanceExpenseService from '@/services/MaintenanceExpenseService'
 import { strings as simpleStrings } from '@/lang/expense-simple'
 import {
-  EXPENSE_KINDS,
   ExpenseKind,
   RECURRING_FREQUENCIES,
   kindOfObligation,
@@ -28,7 +27,6 @@ import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryServi
 import {
   AddMaintenanceTypeDialog,
   MaintenanceTypeSelect,
-  SUPER_CATEGORIES,
   superCategoryOfCategory,
 } from '@/components/MaintenanceTypeSelect'
 import { categoryDisplayLabel } from '@/utils/maintenanceTypes'
@@ -36,6 +34,9 @@ import { formatAmount, formatDate } from '@/utils/format'
 import { isMoneyValue } from '@/utils/formValidation'
 import { strings } from '@/lang/recurring-obligations'
 import CarMedia from '@/components/CarMedia'
+import MoneyCard from '@/components/MoneyCard'
+import { IconButton } from '@mui/material'
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { strings as maintenanceStrings } from '@/lang/maintenance'
 import * as helper from '@/utils/helper'
 import '@/assets/css/maintenance.css'
@@ -55,14 +56,6 @@ interface Props {
   canSeeCredit: boolean
   /** Mechanic (no recurrent read): Fixed group only. */
   fixedOnly?: boolean
-}
-
-const superLabel = (value: bookcarsTypes.CarExpenseSuperCategory): string => {
-  switch (value) {
-    case bookcarsTypes.CarExpenseSuperCategory.Paper: return strings.SUPER_PAPER
-    case bookcarsTypes.CarExpenseSuperCategory.Credit: return strings.SUPER_CREDIT
-    default: return strings.SUPER_OTHERS
-  }
 }
 
 const systemLabel = (key: bookcarsTypes.MaintenanceExpenseType): string => {
@@ -208,21 +201,6 @@ const CarExpensesSection = ({ car, supplier, canSeeCredit, fixedOnly }: Props) =
  void load() 
 }, [load])
 
-  const visibleSupers = SUPER_CATEGORIES.filter((value) => (
-    canSeeCredit || value !== bookcarsTypes.CarExpenseSuperCategory.Credit
-  ))
-  // Same four groups as everywhere: Paper / Credit / Recurrent /
-  // Fixed · one-time. Credit absent for credit-stripped roles.
-  const visibleKinds = EXPENSE_KINDS.filter((value) => (canSeeCredit || value !== 'credit') && (!fixedOnly || value === 'fixed'))
-  const kindGroupLabel = (value: ExpenseKind): string => {
-    switch (value) {
-      case 'paper': return simpleStrings.KIND_PAPER
-      case 'credit': return simpleStrings.KIND_CREDIT
-      case 'recurrent': return simpleStrings.KIND_RECURRENT
-      default: return simpleStrings.KIND_FIXED
-    }
-  }
-
   const openEdit = (obligation: bookcarsTypes.RecurringObligation) => {
     setForm({
       id: obligation._id,
@@ -318,84 +296,81 @@ return
   return (
     <section aria-label={car ? strings.CAR_EXPENSES : simpleStrings.AGENCY_EXPENSES}>
       {notice && <Alert severity={notice.severity} onClose={() => setNotice(null)}>{notice.text}</Alert>}
-      {visibleKinds.map((groupKind) => {
-        const rows = groupKind === 'fixed'
-          ? []
-          : obligations.filter((row) => kindOfObligation(row) === groupKind)
-        const fixedRows = groupKind === 'fixed' ? oneOffs : []
-        return (
-          <div key={groupKind} className="agency-maintenance__group">
-            <div className="agency-maintenance__group-heading">
-              <Typography component="h4">{kindGroupLabel(groupKind)}</Typography>
-            </div>
-            {!loading && rows.length === 0 && fixedRows.length === 0 && (
-              <p className="agency-maintenance__hint">{simpleStrings.NO_EXPENSES_GROUP}</p>
-            )}
-            {rows.map((obligation) => {
-              const next = obligation.nextDueDate
-                ? new Date(obligation.nextDueDate)
-                : nextOccurrence(
-                  obligation.firstDueDate, obligation.frequency,
-                  obligation.frequencyMonths, new Date(), obligation.endDate,
-                )
-              const left = groupKind === 'credit'
-                ? obligation.paymentsRemaining
-                  ?? paymentsLeft(obligation.firstDueDate, obligation.frequency, obligation.frequencyMonths, obligation.endDate, new Date())
-                : null
-              return (
-                <div key={obligation._id} className="agency-maintenance__expense-row">
-                  <div>
-                    <strong>{obligation.title}</strong>
-                    <div>
-                      {formatAmount(obligation.amount)}
-                      {' · '}{frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
-                      {next ? <> {' · '}{simpleStrings.NEXT_DUE.replace('{date}', formatDate(next))}</> : ''}
-                      {groupKind === 'credit' && (typeof obligation.creditBalance === 'number'
-                        ? <> {' · '}{simpleStrings.CREDIT_BALANCE.replace('{amount}', formatAmount(obligation.creditBalance))}</>
-                        : <> {' · '}{simpleStrings.CREDIT_END_NOT_SET}</>)}
-                      {left !== null && left !== undefined ? <> {' · '}{simpleStrings.PAYMENTS_LEFT.replace('{count}', String(left))}</> : ''}
-                      {obligation.identity ? ` · ${obligation.identity}` : obligation.vendor ? ` · ${obligation.vendor}` : ''}
-                    </div>
-                  </div>
-                  <span>
-                    <Button className="agency-maintenance__recurring-action" onClick={() => openEdit(obligation)}>
-                      {strings.EDIT}
-                    </Button>
-                    <Button
-                      className="agency-maintenance__recurring-action"
-                      color="error"
-                      disabled={saving}
-                      onClick={() => setStopTarget(obligation)}
-                    >
-                      {strings.DEACTIVATE}
-                    </Button>
-                  </span>
-                </div>
+      {(() => {
+        // Lane C: ONE list, no Paper/Credit/Recurrent/Fixed group
+        // headings. Credit rows stay hidden for credit-stripped
+        // roles and recurrent rows for fixed-only roles — the
+        // filter is a permission rule, never a visible taxonomy.
+        const visibleObligations = obligations.filter((row) => {
+          const kind = kindOfObligation(row)
+          return (canSeeCredit || kind !== 'credit') && (!fixedOnly || kind === 'fixed')
+        })
+        if (!loading && visibleObligations.length === 0 && oneOffs.length === 0) {
+          return <p className="agency-maintenance__hint">{simpleStrings.NO_EXPENSES_GROUP}</p>
+        }
+        return (<>
+          {visibleObligations.map((obligation) => {
+            const kind = kindOfObligation(obligation)
+            const next = obligation.nextDueDate
+              ? new Date(obligation.nextDueDate)
+              : nextOccurrence(
+                obligation.firstDueDate, obligation.frequency,
+                obligation.frequencyMonths, new Date(), obligation.endDate,
               )
-            })}
-            {groupKind === 'paper' && car && (
-              <CarMedia car={car} section="documents" filesOnly />
-            )}
-            {fixedRows.map((expense) => (
-              <div key={expense._id} className="agency-maintenance__expense-row">
-                <div>
-                  <strong>{typeof expense.category === 'object' && expense.category
-                    ? categoryDisplayLabel(expense.category, systemLabel)
-                    : systemLabel(expense.type)}</strong>
-                  <div>
-                    {formatAmount(expense.amount)}
-                    {' · '}{formatDate(expense.date)}
-                    {expense.vendor ? ` · ${expense.vendor}` : ''}
-                    {' · '}{(expense.paidAmount ?? 0) >= expense.amount
-                      ? maintenanceStrings.PAID
-                      : maintenanceStrings.UNPAID}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )
-      })}
+            const left = kind === 'credit'
+              ? obligation.paymentsRemaining
+                ?? paymentsLeft(obligation.firstDueDate, obligation.frequency, obligation.frequencyMonths, obligation.endDate, new Date())
+              : null
+            return (
+              <MoneyCard
+                key={obligation._id}
+                title={obligation.title}
+                statusLabel={frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
+                status="neutral"
+                date={next ? simpleStrings.NEXT_DUE.replace('{date}', formatDate(next)) : undefined}
+                pairs={[
+                  ...(kind === 'credit'
+                    ? [{
+                      label: simpleStrings.CREDIT_BALANCE.replace('{amount}', '').trim(),
+                      value: typeof obligation.creditBalance === 'number'
+                        ? formatAmount(obligation.creditBalance)
+                        : simpleStrings.CREDIT_END_NOT_SET,
+                    }] : []),
+                  ...(left !== null && left !== undefined
+                    ? [{ label: simpleStrings.PAYMENTS_LEFT.replace('{count}', '').trim(), value: String(left) }] : []),
+                  ...(obligation.identity || obligation.vendor
+                    ? [{ label: strings.SEARCH_LENDER, value: obligation.identity || obligation.vendor || '' }] : []),
+                ]}
+                money={formatAmount(obligation.amount)}
+                primaryLabel={strings.EDIT}
+                onPrimary={() => openEdit(obligation)}
+                actions={(
+                  <IconButton size="small" color="error" aria-label={strings.DEACTIVATE} disabled={saving} onClick={() => setStopTarget(obligation)} sx={{ width: 44, height: 44 }}>
+                    <DeleteOutlineRoundedIcon />
+                  </IconButton>
+                )}
+              />
+            )
+          })}
+          {car && <CarMedia car={car} section="documents" filesOnly />}
+          {oneOffs.map((expense) => {
+            const paid = (expense.paidAmount ?? 0) >= expense.amount
+            return (
+              <MoneyCard
+                key={expense._id}
+                title={typeof expense.category === 'object' && expense.category
+                  ? categoryDisplayLabel(expense.category, systemLabel)
+                  : systemLabel(expense.type)}
+                statusLabel={paid ? maintenanceStrings.PAID : maintenanceStrings.UNPAID}
+                status={paid ? 'paid' : 'unpaid'}
+                date={formatDate(expense.date)}
+                pairs={expense.vendor ? [{ label: maintenanceStrings.VENDOR, value: expense.vendor }] : []}
+                money={formatAmount(expense.amount)}
+              />
+            )
+          })}
+        </>)
+      })()}
 
       <Dialog open={!!stopTarget} onClose={() => !saving && setStopTarget(null)} fullWidth maxWidth="xs">
         <DialogTitle>{stopTarget ? strings.STOP_TITLE.replace('{title}', stopTarget.title) : ''}</DialogTitle>
@@ -410,20 +385,6 @@ return
         <DialogTitle>{form.id ? strings.FORM_TITLE_EDIT : strings.ADD_CAR_EXPENSE}</DialogTitle>
         <DialogContent className="agency-maintenance__form">
           {notice?.severity === 'error' && <Alert severity="error">{notice.text}</Alert>}
-          <TextField
-            select
-            required
-            label={maintenanceStrings.SUPER_CATEGORY}
-            value={form.superCategory}
-            onChange={(event) => setForm({
-              ...emptyForm(event.target.value as bookcarsTypes.CarExpenseSuperCategory),
-              id: form.id,
-            })}
-          >
-            {visibleSupers.map((value) => (
-              <MenuItem key={value} value={value}>{superLabel(value)}</MenuItem>
-            ))}
-          </TextField>
           <MaintenanceTypeSelect
             categories={pickerCategories}
             value={form.category ? `cat:${form.category}` : form.kind ? `kind:${form.kind}` : ''}

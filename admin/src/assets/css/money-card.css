@@ -1,0 +1,96 @@
+/* Lane C money-card grammar: one card shape for every money list.
+   Logical properties only, so Arabic RTL mirrors without overrides. */
+.money-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  margin-block-end: 10px;
+  border: 1px solid #e3e9e7;
+  border-radius: 14px;
+  background: #fff;
+  min-width: 0;
+}
+.money-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.money-card__title {
+  color: #22302d;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.money-card__chip {
+  flex: 0 0 auto;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+.money-card__chip--paid { background: #e2f2e4; color: #1d6b2a; }
+.money-card__chip--unpaid { background: #fdf0d3; color: #8a5a00; }
+.money-card__chip--neutral { background: #eef2f1; color: #4c5b58; }
+.money-card__date { color: #71807c; font-size: 12px; }
+.money-card__pairs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 16px;
+  margin: 4px 0 0;
+}
+.money-card__pair { min-width: 0; }
+.money-card__pair dt {
+  color: #8a9793;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.money-card__pair dd {
+  margin: 0;
+  color: #35413f;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.money-card__linked {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f4f7f6;
+  color: #4c5b58;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.money-card__foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-start: 6px;
+  min-width: 0;
+}
+.money-card__money { display: flex; flex-direction: column; min-width: 0; }
+.money-card__money small { color: #8a9793; font-size: 11px; text-transform: uppercase; }
+.money-card__money strong {
+  color: #16211f;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.money-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.money-card__primary { min-height: 44px; border-radius: 999px; padding-inline: 20px; }
+.money-card__secondary { font-size: 13px; }
+@media (max-width: 420px) {
+  .money-card { padding: 12px; }
+  .money-card__money strong { font-size: 18px; }
+}

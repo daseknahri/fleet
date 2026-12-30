@@ -1,7 +1,7 @@
 import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from './axiosInstance'
 
-export const list = (params?: { page?: number, size?: number, status?: string, purpose?: string, booking?: string, from?: string, to?: string, trashed?: 'exclude' | 'only' | 'include' }): Promise<bookcarsTypes.RentalPayment[] | bookcarsTypes.PagedResult<bookcarsTypes.RentalPayment>> =>
+export const list = (params?: { page?: number, size?: number, status?: string, purpose?: string, method?: string, booking?: string, from?: string, to?: string, trashed?: 'exclude' | 'only' | 'include' }): Promise<bookcarsTypes.RentalPayment[] | bookcarsTypes.PagedResult<bookcarsTypes.RentalPayment>> =>
   axiosInstance.get('/api/rental-payments', { params, withCredentials: true }).then((res) => res.data)
 
 // F6 / W3 P-8 — edit / delete a stuck Pending entry.

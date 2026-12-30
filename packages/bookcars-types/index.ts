@@ -4265,6 +4265,10 @@ export enum RentalPaymentMethod {
   Cash = 'cash',
   BankTransfer = 'bankTransfer',
   Card = 'card',
+  // Lane C (29 Dec): a cheque received for rent/charges. Bank-scope
+  // money like Card (deposited, clears the bank). A DEPOSIT is still
+  // cash/wire only — the deposit allowlist refuses cheque by name.
+  Cheque = 'cheque',
   Other = 'other',
 }
 

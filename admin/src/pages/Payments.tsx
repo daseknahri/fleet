@@ -30,6 +30,9 @@ import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, MAX
 import { buildWhatsAppUrl, formatTemplate } from '@/utils/whatsapp'
 import { strings as dashboardStrings } from '@/lang/dashboard'
 import BookingPickerAutocomplete from '@/components/BookingPickerAutocomplete'
+import MoneyCard from '@/components/MoneyCard'
+import EditRoundedIcon from '@mui/icons-material/EditRounded'
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { mergePickerRows } from '@/components/bookingPickerSearch'
 
 import '@/assets/css/payments.css'
@@ -204,10 +207,10 @@ const Payments = () => {
   // GH-02 / Wave 3.1 + GH-11 — Payments tabs: the receivables chase
   // ('receivables', the morning view), the ledger ('payments') and
   // the pending refunds ('refunds').
-  type PaymentsTab = 'payments' | 'receivables' | 'refunds' | 'cautions'
+  type PaymentsTab = 'payments' | 'receivables' | 'refunds' | 'cautions' | 'cheques'
   type ReceivablesFilter = 'all' | 'overdue-due-soon' | 'overdue' | 'due-soon' | 'confirmed-unpaid' | 'paid-unconfirmed' | 'holds-expiring' | 'paid-in-full' | 'age-current' | 'age-1-7' | 'age-8-30' | 'age-30-plus'
   const tabParam = searchParams.get('tab')
-  const activeTab: PaymentsTab = tabParam === 'payments' || tabParam === 'refunds' || tabParam === 'cautions' ? tabParam : 'receivables'
+  const activeTab: PaymentsTab = tabParam === 'payments' || tabParam === 'refunds' || tabParam === 'cautions' || tabParam === 'cheques' ? tabParam : 'receivables'
   const setActiveTab = (tab: PaymentsTab) => updateParams({ tab: tab === 'receivables' ? null : tab })
   const filterParam = searchParams.get('filter') || 'overdue-due-soon'
   const receivablesFilter: ReceivablesFilter = ([
@@ -384,6 +387,23 @@ const Payments = () => {
       void refreshCautions()
     }
   }, [refreshCautions, agencyPermissions?.loaded, paymentsDenied, activeTab])
+
+  // Lane C — Cheques list: payments recorded by cheque (rent/charges
+  // only; a deposit is cash/wire by ruling and the server refuses a
+  // cheque deposit). Server-filtered by method, newest page first.
+  const [chequeRows, setChequeRows] = useState<bookcarsTypes.RentalPayment[]>([])
+  const [chequeKeyword, setChequeKeyword] = useState('')
+  const [cautionKeyword, setCautionKeyword] = useState('')
+  useEffect(() => {
+    if (!agencyPermissions?.loaded || paymentsDenied || activeTab !== 'cheques') {
+      return
+    }
+    let cancelled = false
+    RentalPaymentService.list({ page: 1, size: PAGE_SIZE, method: bookcarsTypes.RentalPaymentMethod.Cheque, trashed: 'exclude' })
+      .then((result) => { if (!cancelled) setChequeRows(Array.isArray(result) ? result : result.rows) })
+      .catch(() => { if (!cancelled) setChequeRows([]) })
+    return () => { cancelled = true }
+  }, [agencyPermissions?.loaded, paymentsDenied, activeTab])
 
   // R6-26 — the dialog's Rent/Deposit caps come from the
   // purpose-remaining endpoint (server side, VAT-inclusive cap,
@@ -985,6 +1005,7 @@ const Payments = () => {
     switch (method) {
       case bookcarsTypes.RentalPaymentMethod.BankTransfer: return strings.BANK
       case bookcarsTypes.RentalPaymentMethod.Card: return strings.CARD
+      case bookcarsTypes.RentalPaymentMethod.Cheque: return strings.CHEQUE
       case bookcarsTypes.RentalPaymentMethod.Other: return strings.OTHER
       default: return strings.CASH
     }
@@ -1038,10 +1059,24 @@ const Payments = () => {
           <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : !collections ? '—' : `${formatAmount(collections.collectedTrue ?? collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {typeof (collections.collectionRateTruePct ?? collections.collectionRatePct) !== 'number' || !Number.isFinite(collections.collectionRateTruePct ?? collections.collectionRatePct) ? '—' : `${(collections.collectionRateTruePct ?? collections.collectionRatePct ?? 0).toFixed(0)}%`} · {strings.COLLECTION_FORMULA}{collections.trashedCollected ? ` · ${strings.TRASHED_EXCLUDED.replace('{amount}', formatAmount(collections.trashedCollected))}` : ''}{collections.foreignTotals?.length ? ` · ${strings.FOREIGN_TOTALS.replace('{list}', collections.foreignTotals.map((f) => `${f.currency} ${f.collectedTrue}/${f.contractAmount}`).join(' · '))}` : ''}</small>}</CardContent></Card>
         </div>
         <div className="agency-payments__tabs" role="tablist">
-          <Button variant={activeTab === 'receivables' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('receivables')}>{strings.TAB_RECEIVABLES}</Button>
-          <Button variant={activeTab === 'payments' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('payments')}>{strings.TAB_PAYMENTS}</Button>
-          <Button variant={activeTab === 'refunds' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('refunds')}>{strings.TAB_REFUNDS}{pendingRefunds && pendingRefunds.count > 0 ? ` (${pendingRefunds.count})` : ''}</Button>
-          <Button variant={activeTab === 'cautions' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('cautions')}>{strings.TAB_CAUTIONS}</Button>
+          {([
+            ['receivables', strings.TAB_RECEIVABLES],
+            ['payments', strings.TAB_PAYMENTS],
+            ['cautions', strings.TAB_CAUTIONS],
+            ['cheques', strings.TAB_CHEQUES],
+            ['refunds', `${strings.TAB_REFUNDS}${pendingRefunds && pendingRefunds.count > 0 ? ` (${pendingRefunds.count})` : ''}`],
+          ] as const).map(([value, label]) => (
+            <Chip
+              key={value}
+              role="tab"
+              aria-selected={activeTab === value}
+              label={label}
+              color={activeTab === value ? 'primary' : 'default'}
+              variant={activeTab === value ? 'filled' : 'outlined'}
+              onClick={() => setActiveTab(value)}
+              sx={{ minHeight: 40 }}
+            />
+          ))}
         </div>
         {activeTab === 'receivables' && (
         <section className="agency-payments__panel agency-payments__receivables">
@@ -1070,32 +1105,27 @@ const Payments = () => {
               <MenuItem value="age-30-plus">{strings.FILTER_AGE_30_PLUS}</MenuItem>
             </TextField>
           </div>
-          <div className="agency-payments__table-head agency-payments__receivables-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.OUTSTANDING}</span><span>{strings.PAID}</span><span>{strings.DEPOSIT_DUE}</span><span>{strings.DEPOSIT_HELD}</span><span>{strings.DUE}</span><span>{strings.AGE}</span><span>{strings.LAST_REMINDED}</span><span>{strings.ACTIONS}</span></div>
           {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : visibleReceivableRows.length === 0 ? (
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_OVERDUE}</p></div>
           ) : visibleReceivableRows.map((row) => (
-            <div className="agency-payments__row agency-payments__receivables-row" key={row.booking._id}>
-              <strong data-label={strings.CONTRACT}>{bookingLabel(row.booking)}{row.holdReason && (<><br /><small title={row.holdDetail ? helper.localizeConflictReason(row.holdDetail) : undefined}>{holdReasonLabel(row.holdReason)}</small></>)}</strong>
-              <span data-label={strings.CUSTOMER}>{customerName(row.booking)}</span>
-              <span data-label={strings.VEHICLE}>{carName(row.booking)}</span>
-              <strong data-label={strings.OUTSTANDING}>{formatAmount(row.outstandingBalance)}</strong>
-              <span data-label={strings.PAID}>{formatAmount(row.paidRent)}{row.overpaidAmount ? (<><br /><small>{strings.OVERPAID}: {formatAmount(row.overpaidAmount)}</small></>) : null}</span>
-              <span data-label={strings.DEPOSIT_DUE}>{formatAmount(row.depositDue)}</span>
-              <span data-label={strings.DEPOSIT_HELD}>{formatAmount(row.depositHeld)}</span>
-              <span data-label={strings.DUE}>{formatDate(new Date(row.paymentDueAt || row.dueAt || row.booking.to))}</span>
-              <span data-label={strings.AGE}>{ageLabel(row)}</span>
-              {/* R9-25 — the parenthetical counts delivery rows, not reminders
-    (R9-34 owns the count fix in Wave 4): until then the UI shows
-    the last-reminded date only, never the polluted number. */}
-              <span data-label={strings.LAST_REMINDED}>{row.lastRemindedAt ? formatDate(new Date(row.lastRemindedAt)) : '—'}</span>
-              <span data-label={strings.ACTIONS}>
-                {row.actions.canTakePayment && canRecordPayments && (
-                  <Button size="small" variant="outlined" onClick={() => openNew(row.booking._id)}>{strings.TAKE_PAYMENT}</Button>
-                )}
-                {/* R10-B-03 — the secondary actions live in an
-                    overflow menu: every row shows one primary
-                    action (Take payment), row heights stay
-                    consistent. */}
+            <MoneyCard
+              key={row.booking._id}
+              title={bookingLabel(row.booking)}
+              statusLabel={row.paidInFull ? strings.PAID : ageLabel(row)}
+              status={row.paidInFull ? 'paid' : 'unpaid'}
+              date={`${strings.DUE}: ${formatDate(new Date(row.paymentDueAt || row.dueAt || row.booking.to))}${row.holdReason ? ` · ${holdReasonLabel(row.holdReason)}` : ''}`}
+              pairs={[
+                { label: strings.PAID, value: `${formatAmount(row.paidRent)}${row.overpaidAmount ? ` · ${strings.OVERPAID}: ${formatAmount(row.overpaidAmount)}` : ''}` },
+                { label: strings.DEPOSIT_DUE, value: formatAmount(row.depositDue) },
+                { label: strings.DEPOSIT_HELD, value: formatAmount(row.depositHeld) },
+                { label: strings.LAST_REMINDED, value: row.lastRemindedAt ? formatDate(new Date(row.lastRemindedAt)) : '—' },
+              ]}
+              linked={<><bdi>{customerName(row.booking)}</bdi>{' · '}<bdi dir="ltr">{carName(row.booking)}</bdi></>}
+              money={formatAmount(row.outstandingBalance)}
+              moneyLabel={strings.OUTSTANDING}
+              primaryLabel={row.actions.canTakePayment && canRecordPayments ? strings.TAKE_PAYMENT : undefined}
+              onPrimary={row.actions.canTakePayment && canRecordPayments ? () => openNew(row.booking._id) : undefined}
+              actions={<>
                 {(row.outstandingBalance > 0 || row.depositDue > 0) && (
                   <IconButton
                     size="small"
@@ -1109,71 +1139,129 @@ const Payments = () => {
                   </IconButton>
                 )}
                 {hasSecondaryActions(row) && (
-                  <IconButton size="small" aria-label={strings.MORE_ACTIONS} onClick={(e) => { setActionsMenuAnchor(e.currentTarget); setActionsMenuRow(row) }}>
+                  <IconButton size="small" aria-label={strings.MORE_ACTIONS} onClick={(e) => { setActionsMenuAnchor(e.currentTarget); setActionsMenuRow(row) }} sx={{ width: 44, height: 44 }}>
                     <MoreVertIcon />
                   </IconButton>
                 )}
-              </span>
-            </div>
+              </>}
+            />
           ))}
         </section>
         )}
         {activeTab === 'cautions' && (
         <section className="agency-payments__panel agency-payments__receivables">
           <div className="agency-payments__panel-title">{strings.CAUTIONS_TITLE}<HelpIcon text={strings.CAUTIONS_HELP} /></div>
-          <div className="agency-payments__table-head agency-payments__cautions-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.STATUS}</span><span>{strings.DEPOSIT_AMOUNT}</span><span>{strings.DEPOSIT_DUE}</span><span>{strings.DEPOSIT_STILL_HELD}</span><span>{strings.DEPOSIT_RETURNED}</span><span>{strings.DEPOSIT_KEPT}</span><span>{strings.ACTIONS}</span></div>
+          <div className="agency-payments__toolbar">
+            <TextField size="small" fullWidth placeholder={strings.SEARCH} value={cautionKeyword} onChange={(event) => setCautionKeyword(event.target.value)} />
+          </div>
           {!cautionsData || cautionsData.rows.length === 0 ? (
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_CAUTIONS}</p></div>
-          ) : cautionsData.rows.map((row) => (
-            <div className="agency-payments__row agency-payments__cautions-row" key={row.booking._id}>
-              <strong data-label={strings.CONTRACT}>{bookingLabel(row.booking)}</strong>
-              <span data-label={strings.CUSTOMER}>{customerName(row.booking)}</span>
-              <span data-label={strings.VEHICLE}>{carName(row.booking)}</span>
-              <span data-label={strings.STATUS}><Chip size="small" label={cautionChipLabel(row.statusChip)} color={row.statusChip === 'late' ? 'warning' : row.statusChip === 'active' ? 'success' : 'default'} variant="outlined" /></span>
-              <span data-label={strings.DEPOSIT_AMOUNT}>{formatAmount(row.depositAmount)}</span>
-              <span data-label={strings.DEPOSIT_DUE}>{formatAmount(row.depositDue)}</span>
-              <strong data-label={strings.DEPOSIT_STILL_HELD}>{formatAmount(row.depositStillHeld)}</strong>
-              <span data-label={strings.DEPOSIT_RETURNED}>{formatAmount(row.depositReturned)}</span>
-              <span data-label={strings.DEPOSIT_KEPT}>{formatAmount(row.depositKept)}</span>
-              <span data-label={strings.ACTIONS}>
-                <Button size="small" variant="outlined" sx={{ minHeight: 44 }} onClick={() => void openContractCosts(row.booking)}>{strings.CONTRACT_COSTS}</Button>
-              </span>
-            </div>
+          ) : cautionsData.rows
+            .filter((row) => !cautionKeyword.trim() || `${bookingLabel(row.booking)} ${customerName(row.booking)} ${carName(row.booking)}`.toLowerCase().includes(cautionKeyword.trim().toLowerCase()))
+            .map((row) => (
+            <MoneyCard
+              key={row.booking._id}
+              title={bookingLabel(row.booking)}
+              statusLabel={cautionChipLabel(row.statusChip)}
+              status={row.depositDue > 0 ? 'unpaid' : 'paid'}
+              pairs={[
+                { label: strings.DEPOSIT_AMOUNT, value: formatAmount(row.depositAmount) },
+                { label: strings.DEPOSIT_DUE, value: formatAmount(row.depositDue) },
+                { label: strings.DEPOSIT_RETURNED, value: formatAmount(row.depositReturned) },
+                { label: strings.DEPOSIT_KEPT, value: formatAmount(row.depositKept) },
+              ]}
+              linked={<><bdi>{customerName(row.booking)}</bdi>{' · '}<bdi dir="ltr">{carName(row.booking)}</bdi></>}
+              money={formatAmount(row.depositStillHeld)}
+              moneyLabel={strings.DEPOSIT_STILL_HELD}
+              primaryLabel={row.depositDue > 0 && canRecordPayments ? strings.TAKE_PAYMENT : strings.CONTRACT_COSTS}
+              onPrimary={row.depositDue > 0 && canRecordPayments ? () => openNew(row.booking._id) : () => void openContractCosts(row.booking)}
+              secondary={row.depositDue > 0 && canRecordPayments
+                ? <Button size="small" variant="text" onClick={() => void openContractCosts(row.booking)}>{strings.CONTRACT_COSTS}</Button>
+                : undefined}
+            />
           ))}
           {cautionsData && cautionsData.rows.length > 0 && (
-            <div className="agency-payments__row agency-payments__cautions-row agency-payments__cautions-totals">
-              <strong>{strings.CAUTIONS_TOTAL}</strong><span /><span /><span /><span />
-              <strong data-label={strings.DEPOSIT_DUE}>{formatAmount(cautionsData.totals.depositDue)}</strong>
-              <strong data-label={strings.DEPOSIT_STILL_HELD}>{formatAmount(cautionsData.totals.depositStillHeld)}</strong>
-              <strong data-label={strings.DEPOSIT_RETURNED}>{formatAmount(cautionsData.totals.depositReturned)}</strong>
-              <strong data-label={strings.DEPOSIT_KEPT}>{formatAmount(cautionsData.totals.depositKept)}</strong>
-              <span />
-            </div>
+            <MoneyCard
+              title={strings.CAUTIONS_TOTAL}
+              pairs={[
+                { label: strings.DEPOSIT_DUE, value: formatAmount(cautionsData.totals.depositDue) },
+                { label: strings.DEPOSIT_RETURNED, value: formatAmount(cautionsData.totals.depositReturned) },
+                { label: strings.DEPOSIT_KEPT, value: formatAmount(cautionsData.totals.depositKept) },
+              ]}
+              money={formatAmount(cautionsData.totals.depositStillHeld)}
+              moneyLabel={strings.DEPOSIT_STILL_HELD}
+            />
           )}
+        </section>
+        )}
+        {activeTab === 'cheques' && (
+        <section className="agency-payments__panel agency-payments__receivables">
+          <div className="agency-payments__panel-title">{strings.CHEQUES_TITLE}<HelpIcon text={strings.CHEQUES_HELP} /></div>
+          <div className="agency-payments__toolbar">
+            <TextField size="small" fullWidth placeholder={strings.SEARCH} value={chequeKeyword} onChange={(event) => setChequeKeyword(event.target.value)} />
+          </div>
+          {chequeRows.length === 0 ? (
+            <div className="agency-payments__empty"><PaymentsRoundedIcon /><p>{strings.NO_CHEQUES}</p></div>
+          ) : chequeRows
+            .filter((payment) => {
+              const booking = getBooking(payment)
+              return !chequeKeyword.trim() || `${bookingLabel(booking)} ${customerName(booking)} ${carName(booking)} ${payment.reference || ''}`.toLowerCase().includes(chequeKeyword.trim().toLowerCase())
+            })
+            .map((payment) => {
+              const booking = getBooking(payment)
+              const pending = payment.status === bookcarsTypes.RentalPaymentStatus.Pending && canRecordPayments
+              return (
+                <MoneyCard
+                  key={payment._id}
+                  title={bookingLabel(booking)}
+                  statusLabel={statusLabel(payment.status)}
+                  status={payment.status === bookcarsTypes.RentalPaymentStatus.Posted ? 'paid' : 'unpaid'}
+                  date={formatDate(payment.date)}
+                  pairs={[
+                    { label: strings.PURPOSE, value: purposeLabel(payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) },
+                    { label: strings.REFERENCE, value: payment.reference || payment.note || '—' },
+                  ]}
+                  linked={<><bdi>{customerName(booking)}</bdi>{' · '}<bdi dir="ltr">{carName(booking)}</bdi></>}
+                  money={formatAmount(payment.amount)}
+                  moneyLabel={strings.CHEQUE}
+                  primaryLabel={pending ? strings.EDIT : undefined}
+                  onPrimary={pending ? () => openEdit(payment) : undefined}
+                  actions={pending ? (
+                    <IconButton size="small" color="error" aria-label={strings.DELETE} onClick={() => handleDelete(payment)} sx={{ width: 44, height: 44 }}>
+                      <DeleteOutlineRoundedIcon />
+                    </IconButton>
+                  ) : undefined}
+                />
+              )
+            })}
         </section>
         )}
         {activeTab === 'refunds' && (
         <section className="agency-payments__panel agency-payments__receivables">
           <div className="agency-payments__panel-title">{strings.REFUNDS_TITLE}</div>
-          <div className="agency-payments__table-head agency-payments__receivables-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.AMOUNT}</span><span>{strings.REFUND_METHOD}</span><span>{strings.REFUND_REASON}</span><span>{strings.REFUND_SINCE}</span><span>{strings.ACTIONS}</span></div>
           {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : !pendingRefunds || pendingRefunds.rows.length === 0 ? (
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_REFUNDS}</p></div>
           ) : pendingRefunds.rows.map((refund) => (
-            <div className="agency-payments__row agency-payments__receivables-row" key={refund.booking._id}>
-              <strong data-label={strings.CONTRACT}><Button size="small" variant="text" onClick={() => navigate(`/update-booking?b=${refund.booking._id}`)}>{bookingLabel(refund.booking)}</Button></strong>
-              <span data-label={strings.CUSTOMER}>{customerName(refund.booking)}</span>
-              <span data-label={strings.VEHICLE}>{carName(refund.booking)}</span>
-              <strong data-label={strings.AMOUNT}>{formatAmount(refund.amount)}</strong>
-              <span data-label={strings.REFUND_METHOD}>{refund.method ? methodLabel(refund.method) : '—'}{refund.wireRefundPending ? ` · ${strings.WIRE_PENDING}` : ''}</span>
-              <span data-label={strings.REFUND_REASON}>{refund.reason || '—'}</span>
-              <span data-label={strings.REFUND_SINCE}>{refund.since ? formatDate(new Date(refund.since)) : '—'}</span>
-              <span data-label={strings.ACTIONS}>
-                <Button size="small" variant="outlined" onClick={() => openRefund(refund)}>{strings.RECORD_REFUND}</Button>
-                {canDecideRefunds && (
-                  <Button size="small" variant="contained" disabled={markingRefundId === refund.booking._id} onClick={() => void handleMarkRefundDone(refund)}>{strings.MARK_REFUND_DONE}</Button>
-                )}
-              </span>
-            </div>
+            <MoneyCard
+              key={refund.booking._id}
+              title={<Button size="small" variant="text" onClick={() => navigate(`/update-booking?b=${refund.booking._id}`)}>{bookingLabel(refund.booking)}</Button>}
+              statusLabel={strings.REFUND_OWED}
+              status="unpaid"
+              date={refund.since ? `${strings.REFUND_SINCE}: ${formatDate(new Date(refund.since))}` : undefined}
+              pairs={[
+                { label: strings.REFUND_METHOD, value: `${refund.method ? methodLabel(refund.method) : '—'}${refund.wireRefundPending ? ` · ${strings.WIRE_PENDING}` : ''}` },
+                { label: strings.REFUND_REASON, value: refund.reason || '—' },
+              ]}
+              linked={<><bdi>{customerName(refund.booking)}</bdi>{' · '}<bdi dir="ltr">{carName(refund.booking)}</bdi></>}
+              money={formatAmount(refund.amount)}
+              moneyLabel={strings.AMOUNT}
+              primaryLabel={canDecideRefunds ? strings.MARK_REFUND_DONE : strings.RECORD_REFUND}
+              primaryDisabled={canDecideRefunds && markingRefundId === refund.booking._id}
+              onPrimary={canDecideRefunds ? () => void handleMarkRefundDone(refund) : () => openRefund(refund)}
+              secondary={canDecideRefunds
+                ? <Button size="small" variant="text" onClick={() => openRefund(refund)}>{strings.RECORD_REFUND}</Button>
+                : undefined}
+            />
           ))}
         </section>
         )}
@@ -1188,7 +1276,6 @@ const Payments = () => {
             </TextField>
             <Button variant="outlined" startIcon={<DownloadRoundedIcon />} onClick={handleExportCsv}>{strings.EXPORT_CSV}</Button>
           </div>
-          <div className="agency-payments__table-head agency-payments__payments-head"><span>{strings.DATE}</span><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.METHOD}</span><span>{strings.PURPOSE}</span><span>{strings.AMOUNT}</span><span>{strings.STATUS}</span><span>{strings.REFERENCE}</span><span>{strings.ACTIONS}</span></div>
           {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : filtered.length === 0 ? (
             <div className="agency-payments__empty"><PaymentsRoundedIcon /><p>{strings.EMPTY}</p></div>
           ) : filtered.map((payment) => {
@@ -1200,36 +1287,36 @@ const Payments = () => {
               && payment.status === bookcarsTypes.RentalPaymentStatus.Posted
               && payment.direction !== bookcarsTypes.RentalPaymentDirection.Debit
               && canRecordPayments
-            return <div className="agency-payments__row agency-payments__payments-row" key={payment._id}>
-              <span data-label={strings.DATE}>{formatDate(payment.date)}</span>
-              <strong>{bookingLabel(booking)}{payment.bookingTrashed && (<><br /><Chip size="small" color="warning" label={strings.TRASHED_BOOKING} /></>)}</strong>
-              <span data-label={strings.CUSTOMER}>{customerName(booking)}</span>
-              <span data-label={strings.VEHICLE}>{carName(booking)}</span>
-              <span data-label={strings.METHOD}>{methodLabel(payment.method)}</span>
-              <span data-label={strings.PURPOSE}>{purposeLabel(payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent)}</span>
-              <strong data-label={strings.AMOUNT}>{formatAmount(payment.amount)}</strong>
-              <span data-label={strings.STATUS}>{statusLabel(payment.status)}</span>
-              <span>{payment.reference || payment.note || '—'}</span>
-              <span data-label={strings.ACTIONS}>
-                {canReverse && (
-                  <Button
-                    size="small"
-                    color="error"
-                    variant="outlined"
-                    disabled={reversingId === payment._id}
-                    onClick={() => handleReverse(payment)}
-                  >
+            const pending = payment.status === bookcarsTypes.RentalPaymentStatus.Pending && canRecordPayments
+            return (
+              <MoneyCard
+                key={payment._id}
+                title={bookingLabel(booking)}
+                statusLabel={payment.bookingTrashed ? strings.TRASHED_BOOKING : statusLabel(payment.status)}
+                status={payment.status === bookcarsTypes.RentalPaymentStatus.Posted && !payment.bookingTrashed ? 'paid' : 'unpaid'}
+                date={formatDate(payment.date)}
+                pairs={[
+                  { label: strings.PURPOSE, value: purposeLabel(payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) },
+                  { label: strings.METHOD, value: methodLabel(payment.method) },
+                  { label: strings.REFERENCE, value: payment.reference || payment.note || '—' },
+                ]}
+                linked={<><bdi>{customerName(booking)}</bdi>{' · '}<bdi dir="ltr">{carName(booking)}</bdi></>}
+                money={formatAmount(payment.amount)}
+                moneyLabel={strings.AMOUNT}
+                primaryLabel={pending ? strings.EDIT : undefined}
+                onPrimary={pending ? () => openEdit(payment) : undefined}
+                actions={pending ? (
+                  <IconButton size="small" color="error" aria-label={strings.DELETE} onClick={() => handleDelete(payment)} sx={{ width: 44, height: 44 }}>
+                    <DeleteOutlineRoundedIcon />
+                  </IconButton>
+                ) : undefined}
+                secondary={canReverse ? (
+                  <Button size="small" color="error" variant="text" disabled={reversingId === payment._id} onClick={() => handleReverse(payment)}>
                     {payment.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? strings.REVERSE_DEPOSIT : strings.REVERSE}
                   </Button>
-                )}
-                {payment.status === bookcarsTypes.RentalPaymentStatus.Pending && canRecordPayments && (
-                  <>
-                    <Button size="small" variant="outlined" onClick={() => openEdit(payment)}>{strings.EDIT}</Button>
-                    <Button size="small" color="error" variant="outlined" onClick={() => handleDelete(payment)}>{strings.DELETE}</Button>
-                  </>
-                )}
-              </span>
-            </div>
+                ) : undefined}
+              />
+            )
           })}
           {paymentsTotal > 0 && (
             <div className="agency-payments__pager">

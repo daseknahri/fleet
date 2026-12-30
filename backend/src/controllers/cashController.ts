@@ -516,7 +516,8 @@ export const createMovement = async (req: Request, res: Response) => {
       || (session.account === bookcarsTypes.CashAccountType.Cash
         ? method === bookcarsTypes.RentalPaymentMethod.Cash
         : method === bookcarsTypes.RentalPaymentMethod.BankTransfer
-          || method === bookcarsTypes.RentalPaymentMethod.Card)
+          || method === bookcarsTypes.RentalPaymentMethod.Card
+          || method === bookcarsTypes.RentalPaymentMethod.Cheque)
     const classificationInvalid = (!isManualIn && (incomeCategory || carId || method))
       || (incomeCategory !== undefined && !Object.values(bookcarsTypes.OtherIncomeCategory).includes(incomeCategory))
       || (method !== undefined && !Object.values(bookcarsTypes.RentalPaymentMethod).includes(method))

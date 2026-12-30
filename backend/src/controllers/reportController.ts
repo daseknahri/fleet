@@ -679,7 +679,7 @@ type ReportScope = 'all' | 'cash' | 'bank'
 const SCOPES: ReportScope[] = ['all', 'cash', 'bank']
 const SCOPE_METHODS: Record<Exclude<ReportScope, 'all'>, types.RentalPaymentMethod[]> = {
   cash: [types.RentalPaymentMethod.Cash],
-  bank: [types.RentalPaymentMethod.BankTransfer, types.RentalPaymentMethod.Card],
+  bank: [types.RentalPaymentMethod.BankTransfer, types.RentalPaymentMethod.Card, types.RentalPaymentMethod.Cheque],
 }
 
 const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: Date, carId?: string, scope: ReportScope = 'all', excludeLiveHolds = false): Promise<PeriodData> => {
