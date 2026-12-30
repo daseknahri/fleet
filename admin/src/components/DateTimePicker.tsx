@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns'
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider'
 import { DateTimePicker as MuiDateTimePicker } from '@mui/x-date-pickers/DateTimePicker'
@@ -6,6 +6,7 @@ import { fr, enUS, es } from 'date-fns/locale'
 import { TextFieldVariants } from '@mui/material'
 import { DateTimeValidationError, PickersActionBarAction } from '@mui/x-date-pickers'
 import { strings as commonStrings } from '@/lang/common'
+import { fieldA11yProps } from '@/utils/fieldA11yCore'
 
 interface DateTimePickerProps {
   value?: Date
@@ -13,6 +14,12 @@ interface DateTimePickerProps {
   minDate?: Date
   maxDate?: Date
   required?: boolean
+  // R35 (gap-hunt #2): caller error/helper wiring
+  // (fieldA11yCore); the built-in required error stays as the
+  // fallback when the caller passes neither.
+  error?: boolean
+  helperText?: React.ReactNode
+  id?: string
   language?: string
   variant?: TextFieldVariants
   readOnly?: boolean
@@ -29,6 +36,9 @@ const DateTimePicker = ({
   minDate,
   maxDate,
   required,
+  error,
+  helperText,
+  id,
   variant,
   language,
   readOnly,
@@ -39,6 +49,12 @@ const DateTimePicker = ({
 }: DateTimePickerProps) => {
   const [value, setValue] = useState<Date | null>(null)
   const [showRequiredError, setShowRequiredError] = useState(false)
+  const autoId = useId().replace(/:/g, '')
+  const inputId = id || `date-time-picker-${autoId}`
+  const requiredError = !!(required && showRequiredError && !value)
+  const effectiveError = error || requiredError
+  const effectiveHelperText = helperText ?? (requiredError ? commonStrings.REQUIRED : undefined)
+  const a11y = fieldA11yProps(inputId, { error: effectiveError, helperText: effectiveHelperText })
 
   useEffect(() => {
     setValue(dateTimeValue || null)
@@ -87,12 +103,15 @@ const DateTimePicker = ({
         desktopModeMediaQuery="@media (min-width: 601px)"
         slotProps={{
           textField: {
+            id: inputId,
             variant: variant || 'standard',
             required,
-            error: !!(required && showRequiredError && !value),
-            helperText: required && showRequiredError && !value ? commonStrings.REQUIRED : undefined,
+            error: effectiveError,
+            helperText: effectiveHelperText,
             slotProps: {
+              formHelperText: { id: effectiveHelperText ? a11y.helperId : undefined },
               htmlInput: {
+                ...a11y.inputProps,
                 onInvalid: (e: React.InvalidEvent<HTMLInputElement>) => {
                   e.preventDefault()
                   if (required) {

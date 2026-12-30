@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns'
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider'
 import { DateTimePicker as MuiDateTimePicker } from '@mui/x-date-pickers/DateTimePicker'
 import { fr, enUS, es, arMA } from 'date-fns/locale'
 import { TextFieldVariants } from '@mui/material'
 import { DateTimeValidationError, PickersActionBarAction } from '@mui/x-date-pickers'
+import { fieldA11yProps } from '@/utils/fieldA11yCore'
 
 interface DateTimePickerProps {
   value?: Date
@@ -14,6 +15,10 @@ interface DateTimePickerProps {
   minTime?: Date
   maxTime?: Date
   required?: boolean
+  // R35 (gap-hunt #2): error/helper wiring (fieldA11yCore).
+  error?: boolean
+  helperText?: React.ReactNode
+  id?: string
   language?: string
   variant?: TextFieldVariants
   readOnly?: boolean
@@ -30,6 +35,9 @@ const DateTimePicker = ({
   minTime,
   maxTime,
   required,
+  error,
+  helperText,
+  id,
   variant,
   language,
   readOnly,
@@ -38,6 +46,9 @@ const DateTimePicker = ({
   onError
 }: DateTimePickerProps) => {
   const [value, setValue] = useState<Date | null>(null)
+  const autoId = useId().replace(/:/g, '')
+  const inputId = id || `date-time-picker-${autoId}`
+  const a11y = fieldA11yProps(inputId, { error, helperText })
 
   useEffect(() => {
     setValue(dateTimeValue || null)
@@ -84,8 +95,15 @@ const DateTimePicker = ({
         desktopModeMediaQuery="@media (min-width: 601px)"
         slotProps={{
           textField: {
+            id: inputId,
             variant: variant || 'standard',
             required,
+            error,
+            helperText,
+            slotProps: {
+              htmlInput: { ...a11y.inputProps },
+              formHelperText: { id: helperText ? a11y.helperId : undefined },
+            },
           },
           actionBar: {
             actions,

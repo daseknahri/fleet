@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useId } from 'react'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
@@ -24,6 +24,13 @@ const AvailabilityFilter = ({
 
   const availableRef = useRef<HTMLInputElement>(null)
   const unavailableRef = useRef<HTMLInputElement>(null)
+  // R35 (gap-hunt #2): label ids so the text is a real <label>
+  // for its checkbox (one tab stop: the checkbox itself). The
+  // old span role=button tabIndex=0 stops had no key handler -
+  // dead stops a keyboard user could focus but never activate.
+  const uid = useId().replace(/:/g, '')
+  const availableId = `availability-available-${uid}`
+  const unavailableId = `availability-unavailable-${uid}`
 
   useEffect(() => {
     if (allChecked && availableRef.current && unavailableRef.current) {
@@ -65,13 +72,6 @@ const AvailabilityFilter = ({
     }
   }
 
-  const handleAvailableClick = (e: React.MouseEvent<HTMLElement>) => {
-    const checkbox = e.currentTarget.previousSibling as HTMLInputElement
-    checkbox.checked = !checkbox.checked
-    const event = e
-    event.currentTarget = checkbox
-    handleAvailableChange(event)
-  }
 
   const handleUnavailableChange = (e: React.ChangeEvent<HTMLInputElement> | React.MouseEvent<HTMLElement>) => {
     if (e.currentTarget instanceof HTMLInputElement) {
@@ -100,13 +100,6 @@ const AvailabilityFilter = ({
     }
   }
 
-  const handleUnavailableClick = (e: React.MouseEvent<HTMLElement>) => {
-    const checkbox = e.currentTarget.previousSibling as HTMLInputElement
-    checkbox.checked = !checkbox.checked
-    const event = e
-    event.currentTarget = checkbox
-    handleUnavailableChange(event)
-  }
 
   const handleUncheckAllChange = () => {
     if (availableRef.current && unavailableRef.current) {
@@ -140,17 +133,17 @@ const AvailabilityFilter = ({
     <Accordion title={strings.AVAILABILITY} className={`${className ? `${className} ` : ''}availability-filter`}>
       <div className="filter-elements">
         <div className="filter-element">
-          <input ref={availableRef} type="checkbox" className="availability-checkbox" onChange={handleAvailableChange} aria-label={strings.AVAILABLE} />
-          <span role="button" tabIndex={0} onClick={handleAvailableClick}>{strings.AVAILABLE}</span>
+          <input id={availableId} ref={availableRef} type="checkbox" className="availability-checkbox" onChange={handleAvailableChange} />
+          <label htmlFor={availableId}>{strings.AVAILABLE}</label>
         </div>
         <div className="filter-element">
-          <input ref={unavailableRef} type="checkbox" className="availability-checkbox" onChange={handleUnavailableChange} aria-label={strings.UNAVAILABLE} />
-          <span role="button" tabIndex={0} onClick={handleUnavailableClick}>{strings.UNAVAILABLE}</span>
+          <input id={unavailableId} ref={unavailableRef} type="checkbox" className="availability-checkbox" onChange={handleUnavailableChange} />
+          <label htmlFor={unavailableId}>{strings.UNAVAILABLE}</label>
         </div>
         <div className="filter-actions">
-          <span role="button" tabIndex={0} onClick={handleUncheckAllChange} className="uncheckall">
+          <button type="button" onClick={handleUncheckAllChange} className="uncheckall">
             {allChecked ? commonStrings.UNCHECK_ALL : commonStrings.CHECK_ALL}
-          </span>
+          </button>
         </div>
       </div>
     </Accordion>

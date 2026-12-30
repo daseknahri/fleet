@@ -23,6 +23,9 @@ import {
   stripLanguagePrefix,
 } from '@/config/seoCore'
 import OfflineBanner from '@/components/OfflineBanner'
+import SkipLink from '@/components/SkipLink'
+import { buildRouteMeta } from '@/utils/routeMetaCore'
+import { applyRouteMeta } from '@/utils/applyRouteMeta'
 
 if (env.GOOGLE_ANALYTICS_ENABLED) {
   initGA()
@@ -60,6 +63,7 @@ const CookiePolicy = lazy(() => import('@/pages/CookiePolicy'))
 const SignContract = lazy(() => import('@/pages/SignContract'))
 const InspectUpload = lazy(() => import('@/pages/InspectUpload'))
 const Pricing = lazy(() => import('@/pages/Pricing'))
+const CarPage = lazy(() => import('@/pages/CarPage'))
 const SaasTerms = lazy(() => import('@/pages/SaasTerms'))
 
 /**
@@ -74,7 +78,11 @@ const syncSeoLinks = (pathname: string) => {
   const head = document.head
   const alternates = [...head.querySelectorAll('link[rel="alternate"][hreflang]')]
   let canonical = head.querySelector('link[rel="canonical"]')
-  if (!isSitemapPath(pathname)) {
+  // R35 (gap-hunt #4): the per-car page is public/shareable too,
+  // so it keeps canonical + hreflang (it is not in the static
+  // sitemap - the fleet is dynamic, no build-time car list).
+  const isCarPath = /^\/(fr|en|ar|es)\/car\/[^/]+$/.test(pathname) || /^\/car\/[^/]+$/.test(pathname)
+  if (!isSitemapPath(pathname) && !isCarPath) {
     alternates.forEach((link) => link.remove())
     canonical?.remove()
     return
@@ -117,6 +125,11 @@ const AppLayout = () => {
   useEffect(() => {
     setRefreshKey((prev) => prev + 1)
     syncSeoLinks(location.pathname)
+    // R35 (gap-hunt #4): per-route title/meta/OG (client-side
+    // only). The car page overwrites this with car name/price/
+    // photo once its fetch resolves; navigating away restores
+    // the route meta here.
+    applyRouteMeta(buildRouteMeta(location.pathname, brand, document.documentElement.lang))
   }, [location.pathname])
 
   return (
@@ -129,9 +142,12 @@ const AppLayout = () => {
                 <OfflineBanner />
                 <ScrollToTop />
                 <div className="app">
+                  <SkipLink />
                   <Suspense fallback={<NProgressIndicator />}>
                     <Header />
-                    <Outlet />
+                    <div id="main-content" tabIndex={-1} className="skip-target">
+                      <Outlet />
+                    </div>
                   </Suspense>
                 </div>
               </PayPalProvider>
@@ -156,6 +172,8 @@ const appChildren: RouteObject[] = [
   { path: 'forgot-password', element: <ForgotPassword /> },
   { path: 'reset-password', element: <ResetPassword /> },
   { path: 'search', element: <Search /> },
+  // R35 (gap-hunt #4): shareable per-car page (/<lang>/car/<id>).
+  { path: 'car/:carId', element: <CarPage /> },
   // R13-FE-10: /fleet is a legacy/typed alias for the search page -
   // redirect instead of 404ing (NoMatch).
   { path: 'fleet', element: <Navigate to="/search" replace /> },

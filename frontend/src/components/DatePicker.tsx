@@ -1,10 +1,11 @@
-import React, { useEffect, useState, Ref } from 'react'
+import React, { useEffect, useId, useState, Ref } from 'react'
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns'
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider'
 import { DatePicker as MuiDatePicker } from '@mui/x-date-pickers/DatePicker'
 import { fr, enUS, es, arMA } from 'date-fns/locale'
 import { TextFieldVariants } from '@mui/material'
 import { DateValidationError } from '@mui/x-date-pickers'
+import { fieldA11yProps } from '@/utils/fieldA11yCore'
 
 interface DatePickerProps {
   ref?: Ref<HTMLInputElement>
@@ -13,6 +14,11 @@ interface DatePickerProps {
   minDate?: Date
   maxDate?: Date
   required?: boolean
+  // R35 (gap-hunt #2): error/helper wiring (aria-describedby/
+  // invalid/errormessage via fieldA11yCore).
+  error?: boolean
+  helperText?: React.ReactNode
+  id?: string
   language?: string
   variant?: TextFieldVariants
   readOnly?: boolean
@@ -27,6 +33,9 @@ const DatePicker = ({
   minDate: minDateValue,
   maxDate,
   required,
+  error,
+  helperText,
+  id,
   language,
   variant,
   readOnly,
@@ -34,6 +43,9 @@ const DatePicker = ({
   onError
 }: DatePickerProps) => {
   const [value, setValue] = useState<Date | null>(null)
+  const autoId = useId().replace(/:/g, '')
+  const inputId = id || `date-picker-${autoId}`
+  const a11y = fieldA11yProps(inputId, { error, helperText })
   const [minDate, setMinDate] = useState<Date>()
 
   useEffect(() => {
@@ -79,8 +91,15 @@ const DatePicker = ({
         maxDate={maxDate}
         slotProps={{
           textField: {
+            id: inputId,
             variant: variant || 'standard',
             required,
+            error,
+            helperText,
+            slotProps: {
+              htmlInput: { ...a11y.inputProps },
+              formHelperText: { id: helperText ? a11y.helperId : undefined },
+            },
           },
           actionBar: {
             actions: ['accept', 'cancel', 'clear'],

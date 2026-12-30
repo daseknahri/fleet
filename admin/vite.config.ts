@@ -1,15 +1,43 @@
 import path from 'node:path'
 import { defineConfig, loadEnv } from 'vite'
+import type { Plugin } from 'vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { createHtmlPlugin } from 'vite-plugin-html'
 import babelPlugin from '@rolldown/plugin-babel'
+import { buildAdminManifest, resolveAdminBrandName } from './src/config/manifestCore'
 
 // https://vitejs.dev/config/
 export default ({ mode }: { mode: string }) => {
   process.env = { ...process.env, ...loadEnv(mode, process.cwd(), '') }
 
+  // R35 (gap-hunt #3): brand-templated admin manifest,
+  // generated at build like the storefront robots/sitemap.
+  // The static public/manifest.json named the platform in
+  // every copy; the name now follows VITE_BC_WEBSITE_NAME
+  // (provision writes the agency brand there), same source as
+  // the shell title below. deploy-verify asserts it.
+  const brandName = resolveAdminBrandName(process.env)
+  const manifestJson = JSON.stringify(buildAdminManifest(brandName))
+  const manifestPlugin: Plugin = {
+    name: 'ga-admin-manifest',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'manifest.json', source: manifestJson })
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if ((req.url || '').split('?')[0] === '/manifest.json') {
+          res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8')
+          res.end(manifestJson)
+          return
+        }
+        next()
+      })
+    },
+  }
+
   return defineConfig({
     plugins: [
+      manifestPlugin,
       react(),
       babelPlugin({
         plugins: [
@@ -22,7 +50,7 @@ export default ({ mode }: { mode: string }) => {
       createHtmlPlugin({
         inject: {
           data: {
-            WEBSITE_NAME: process.env.VITE_BC_WEBSITE_NAME || 'Gestion Auto',
+            WEBSITE_NAME: brandName,
           },
         },
       }),

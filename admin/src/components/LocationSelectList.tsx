@@ -13,6 +13,9 @@ interface LocationSelectListProps {
   excludeId?: string
   label?: string
   required?: boolean
+  // R35 (gap-hunt #2): error/helper passthrough to MultipleSelect.
+  error?: boolean
+  helperText?: React.ReactNode
   variant?: TextFieldVariants
   // CreateBooking 400 fix: agency scope — only locations this agency
   // can book with are offered (backend ?supplier= filter).
@@ -29,6 +32,8 @@ const LocationSelectList = ({
   excludeId,
   label,
   required,
+  error,
+  helperText,
   variant,
   supplierId,
   allowedIds,
@@ -107,6 +112,8 @@ const LocationSelectList = ({
       options={rows}
       selectedOptions={selectedOptions}
       required={required || false}
+      error={error}
+      helperText={helperText}
       multiple={multiple}
       type={bookcarsTypes.RecordType.Location}
       variant={variant || 'standard'}

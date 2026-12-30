@@ -726,3 +726,29 @@ textarea:focus-visible,
 .MuiPickersSectionList-root {
   padding-block: 11px;
 }
+
+/* R35 (gap-hunt #2) - skip-to-content: visually hidden until
+   keyboard focus, then a visible link with the standard
+   focus-visible ring above. The skip target itself takes
+   programmatic focus only, so it gets no ring. */
+.skip-link {
+  position: absolute;
+  inset-inline-start: 8px;
+  top: -48px;
+  z-index: 2000;
+  padding: 10px 16px;
+  background: #1a1a1a;
+  color: #fff;
+  border-radius: 0 0 6px 6px;
+  text-decoration: none;
+  transition: top 0.15s ease-in-out;
+}
+
+.skip-link:focus-visible {
+  top: 0;
+  color: #fff;
+}
+
+.skip-target:focus {
+  outline: none;
+}

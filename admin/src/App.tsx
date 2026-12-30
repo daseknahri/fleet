@@ -9,6 +9,7 @@ import OfflineBanner from '@/components/OfflineBanner'
 import NProgressIndicator from '@/components/NProgressIndicator'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import PermissionGuard from '@/components/PermissionGuard'
+import SkipLink from '@/components/SkipLink'
 import { AgencyPermission } from '@/context/AgencyPermissionContext'
 
 const Header = lazy(() => import('@/components/Header'))
@@ -85,10 +86,13 @@ const AppLayout = () => {
           <RecaptchaProvider>
             <ScrollToTop />
             <div className="app">
+              <SkipLink />
               <OfflineBanner />
               <Suspense fallback={<NProgressIndicator />}>
                 <Header />
-                <Outlet />
+                <div id="main-content" tabIndex={-1} className="skip-target">
+                  <Outlet />
+                </div>
               </Suspense>
             </div>
           </RecaptchaProvider>

@@ -12,6 +12,9 @@ interface LocationSelectListProps {
   multiple?: boolean
   label?: string
   required?: boolean
+  // R35 (gap-hunt #2): error/helper passthrough to MultipleSelect.
+  error?: boolean
+  helperText?: React.ReactNode
   variant?: TextFieldVariants
   hidePopupIcon?: boolean
   customOpen?: boolean
@@ -25,6 +28,8 @@ const LocationSelectList = ({
   multiple,
   label,
   required,
+  error,
+  helperText,
   variant,
   hidePopupIcon,
   customOpen,
@@ -87,6 +92,8 @@ const LocationSelectList = ({
       options={rows}
       selectedOptions={selectedOptions}
       required={required || false}
+      error={error}
+      helperText={helperText}
       multiple={multiple}
       type={bookcarsTypes.RecordType.Location}
       variant={variant || 'standard'}

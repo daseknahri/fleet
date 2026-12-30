@@ -7,7 +7,6 @@ import {
   Button,
   FormControlLabel,
   Checkbox,
-  FormHelperText,
 } from '@mui/material'
 import { addHours } from 'date-fns'
 import * as bookcarsTypes from ':bookcars-types'
@@ -354,8 +353,11 @@ const SearchForm = ({
           variant="outlined"
           value={pickupLocation as bookcarsTypes.Location}
           onChange={handlePickupLocationChange}
+          // R35 (gap-hunt #2): error text inside the field,
+          // associated via aria-describedby/errormessage.
+          error={!!errors.pickupLocation}
+          helperText={errors.pickupLocation?.message || (errors.pickupLocation ? strings.PICK_UP_LOCATION_REQUIRED : undefined)}
         />
-        <FormHelperText error={!!errors.pickupLocation}>{errors.pickupLocation?.message || (errors.pickupLocation ? strings.PICK_UP_LOCATION_REQUIRED : '')}</FormHelperText>
       </FormControl>
       <FormControl fullWidth className="from">
         <Controller
@@ -374,10 +376,11 @@ const SearchForm = ({
                 field.onChange(date)
               }}
               language={UserService.getLanguage()}
+              error={!!errors.from}
+              helperText={errors.from?.message}
             />
           )}
         />
-        <FormHelperText error={!!errors.from}>{errors.from?.message}</FormHelperText>
       </FormControl>
       <FormControl fullWidth className="to">
         <Controller
@@ -396,10 +399,11 @@ const SearchForm = ({
                 field.onChange(date)
               }}
               language={UserService.getLanguage()}
+              error={!!errors.to}
+              helperText={errors.to?.message}
             />
           )}
         />
-        <FormHelperText error={!!errors.to}>{errors.to?.message}</FormHelperText>
       </FormControl>
       {!sameLocation && (
         <FormControl className="drop-off-location">
@@ -414,8 +418,9 @@ const SearchForm = ({
             required
             variant="outlined"
             onChange={handleDropOffLocationChange}
+            error={!!errors.dropOffLocation}
+            helperText={errors.dropOffLocation?.message || (errors.dropOffLocation ? strings.DROP_OFF_LOCATION_REQUIRED : undefined)}
           />
-          <FormHelperText error={!!errors.dropOffLocation}>{errors.dropOffLocation?.message || (errors.dropOffLocation ? strings.DROP_OFF_LOCATION_REQUIRED : '')}</FormHelperText>
         </FormControl>
       )}
       <FormControl className="chk-same-location">

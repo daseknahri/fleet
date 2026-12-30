@@ -116,7 +116,7 @@ const args = process.argv.slice(2)
 if (args.includes('--help') || args.includes('-h')) {
   console.log('Usage: node scripts/deploy-verify.mjs --base-url <url> [--deploy --expect-commit <sha> --admin-url <url> --frontend-url <url> --env-file <file>...] [--backup-env-file <file>...] [--allow-catcher-ack] [--allow-unknown-commit] [--backup-max-age-hours N] [--health-path /health] [--timeout-ms N]')
   console.log('   or: node scripts/deploy-verify.mjs --env-only --env-file <file>... [--backup-env-file <file>...] [--expect-commit <sha>]')
-  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + frontend private-CDN 404 + robots/sitemap/hreflang/previous-client-asset surface (R31/R33) + AutoRental JSON-LD identity (R32) + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
+  console.log('Asserts /health states (db/redis/indexes/mail/backup/disk/baked commit) + admin/frontend baked /version.json commits + frontend private-CDN 404 + robots/sitemap/hreflang/previous-client-asset surface (R31/R33) + AutoRental JSON-LD identity (R32) + admin/frontend brand manifest names (R35) + env value shapes (brand23 non-TODO/price/SMTP-or-ack/backup stamp+paths absolute/GIT_COMMIT hex build arg). Env assertions run BEFORE any fetch; --env-only is that preflight alone. Exit 0 pass / 1 assertion fail / 2 usage-transport. No secret values printed (fail by key name).')
   process.exit(0)
 }
 const opt = { envFiles: [], backupEnvFiles: [], healthPath: '/health', backupMaxAgeHours: 36, timeoutMs: 10000 }
@@ -613,5 +613,46 @@ const assertFrontendSeo = async (origin) => {
   }
 }
 await assertFrontendSeo(opt.frontendUrl)
+
+// R35 (gap-hunt #3): both manifests are brand-templated at
+// build time. The admin manifest used to be a static file
+// naming the platform in every copy, and the storefront had
+// none. Assert each served manifest parses, carries the env
+// brand name, and - for a non-platform brand - never carries
+// the platform name. Values are not printed on failure.
+const assertManifest = async (component, origin) => {
+  const name = `${component}.manifest`
+  if (!origin) {
+    skip(name, `no --${component}-url given; ${component} manifest brand unchecked`)
+    return
+  }
+  const manifestUrl = origin.replace(/\/+$/, '') + '/manifest.json'
+  let status = null; let manifest = null
+  try {
+    const res = await fetch(manifestUrl, { method: 'GET', signal: AbortSignal.timeout(opt.timeoutMs), headers: { accept: 'application/manifest+json, application/json' } })
+    status = res.status
+    const text = await res.text()
+    try { manifest = JSON.parse(text) } catch { manifest = null }
+  } catch (e) {
+    fail(name, `GET ${manifestUrl} failed (${e.cause?.message || e.message}) - ${component} manifest unverifiable`)
+    return
+  }
+  const manifestName = typeof manifest?.name === 'string' ? manifest.name.trim() : ''
+  const shortName = typeof manifest?.short_name === 'string' ? manifest.short_name.trim() : ''
+  if (status !== 200 || !manifest || !manifestName) {
+    fail(name, `GET ${manifestUrl} HTTP ${status}${manifest ? '' : ' non-JSON'} - no brand-templated manifest (pre-R35 image?); rebuild the ${component}`)
+  } else if (envBrand.name && !manifestName.includes(envBrand.name)) {
+    fail(name, `${component} manifest name does not carry the env brand name (values not printed) - static/platform manifest or stale build; rebuild the ${component} from the brand env`)
+  } else if (envBrand.name && !/gestion auto/i.test(envBrand.name)
+    && (/gestion auto/i.test(manifestName) || /gestion auto/i.test(shortName))) {
+    fail(name, `${component} manifest still names the platform for a non-platform brand (values not printed) - rebuild the ${component} from the brand env`)
+  } else if (!Array.isArray(manifest.icons) || manifest.icons.length === 0) {
+    fail(name, `${component} manifest carries no icons - not installable; rebuild the ${component}`)
+  } else {
+    pass(name, `${component} manifest parses, name carries the brand${envBrand.name ? ' env' : ''}, icons present`)
+  }
+}
+await assertManifest('admin', opt.adminUrl)
+await assertManifest('frontend', opt.frontendUrl)
 
 printSummaryAndExit({ url, httpStatus, body, versionCommits })

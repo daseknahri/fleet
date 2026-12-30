@@ -34,6 +34,11 @@ div.toast div.toast-content span.title {
   background-color: #B00020;
 }
 
-div.toast div.close {
+div.toast button.close {
   cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  display: flex;
+  align-items: center;
 }

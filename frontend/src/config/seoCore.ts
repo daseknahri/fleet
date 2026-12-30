@@ -5,8 +5,9 @@
  * Before this, frontend/public/robots.txt was allow-all with no
  * Sitemap line and there was no sitemap at all, while the storefront
  * is the agency's Google-rank surface. The catalogue is
- * client-rendered and there is no per-car route (cars live behind
- * /search), so the sitemap honestly lists only the public static
+ * client-rendered; since R35 a per-car page exists
+ * (/<lang>/car/<id>) but the fleet is dynamic with no build-time
+ * car list, so the sitemap honestly lists only the public static
  * pages - no invented car URLs, no fake lastmod freshness.
  *
  * Indexing is a per-client call: VITE_BC_ROBOTS_INDEXABLE=false

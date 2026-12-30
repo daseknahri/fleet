@@ -7,6 +7,7 @@ import { createHtmlPlugin } from 'vite-plugin-html'
 import babelPlugin from '@rolldown/plugin-babel'
 import { brandAssetPlan, missingBrandEnv, resolveBrand, ZHO_BRAND_ASSETS } from './src/config/brandCore'
 import { buildHreflangLinkTags, buildLocalBusinessJsonLd, buildRobotsTxt, buildSitemapXml, robotsIndexable } from './src/config/seoCore'
+import { buildStorefrontManifest } from './src/config/manifestCore'
 
 // https://vitejs.dev/config/
 export default ({ mode }: { mode: string }) => {
@@ -52,6 +53,10 @@ export default ({ mode }: { mode: string }) => {
   // App.tsx keeps canonical/alternates current per route.
   const brandHreflangLinks = buildHreflangLinkTags(brand.siteUrl, '/', indexable)
   const sitemapXml = buildSitemapXml(brand.siteUrl)
+  // R35 (gap-hunt #3): brand-templated storefront manifest,
+  // generated like robots/sitemap (manifestCore.ts) - the
+  // storefront shipped none before.
+  const manifestJson = JSON.stringify(buildStorefrontManifest(brand))
   const brandSeoPlugin: Plugin = {
     name: 'ga-brand-assets-seo',
     generateBundle() {
@@ -63,15 +68,16 @@ export default ({ mode }: { mode: string }) => {
       }
       emit('robots.txt', robotsTxt)
       emit('sitemap.xml', sitemapXml)
+      emit('manifest.json', manifestJson)
     },
     configureServer(server) {
       // Dev parity: serve the generated files (and gated assets)
       // exactly as the production build emits them.
       server.middlewares.use((req, res, next) => {
         const url = (req.url || '').split('?')[0]
-        if (url === '/robots.txt' || url === '/sitemap.xml') {
-          res.setHeader('Content-Type', url.endsWith('.txt') ? 'text/plain; charset=utf-8' : 'application/xml; charset=utf-8')
-          res.end(url === '/robots.txt' ? robotsTxt : sitemapXml)
+        if (url === '/robots.txt' || url === '/sitemap.xml' || url === '/manifest.json') {
+          res.setHeader('Content-Type', url.endsWith('.txt') ? 'text/plain; charset=utf-8' : url.endsWith('.json') ? 'application/manifest+json; charset=utf-8' : 'application/xml; charset=utf-8')
+          res.end(url === '/robots.txt' ? robotsTxt : url === '/manifest.json' ? manifestJson : sitemapXml)
           return
         }
         if (assetPlan.emit.includes(url)) {
