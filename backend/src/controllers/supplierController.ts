@@ -43,7 +43,7 @@ import { normalizePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../ut
 import { isSeedSupplier } from '../utils/seedGuard'
 import { isSupplierPubliclyListed } from '../utils/publicSupplier'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
-import { carImageStoredPaths } from '../utils/carImageDerivatives'
+import { avatarImageStoredPaths, carImageStoredPaths, locationImageStoredPaths } from '../utils/carImageDerivatives'
 import CashMovement from '../models/CashMovement'
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
@@ -384,11 +384,18 @@ export const cascadeSupplierOwnedRows = async (
   supplierId: string,
   cars: Array<{ dateBasedPrices?: unknown[] }>,
   opts: { session?: mongoose.ClientSession } = {},
-) => {
+): Promise<string[]> => {
   await BankDetails.deleteMany({ supplier: supplierId }, opts)
   await AgencyReturnSettings.deleteMany({ supplier: supplierId }, opts)
   await ReportView.deleteMany({ supplier: supplierId }, opts)
-  const locations = await Location.find({ supplier: supplierId }).select('_id values parkingSpots').lean()
+  const locations = await Location.find({ supplier: supplierId }).select('_id values parkingSpots image').lean()
+  // R34 (gap-hunt #1): owned location images (private original +
+  // derivatives + legacy public original) are returned for the
+  // caller to unlink AFTER its transaction commits — files are
+  // not transactional, and these used to orphan on purge.
+  const locationImageFiles = locations.flatMap((location) => (location.image
+    ? locationImageStoredPaths(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, location.image)
+    : []))
   const countries = await Country.find({ supplier: supplierId }).select('_id values').lean()
   const parkingSpotIds = locations.flatMap((location) => location.parkingSpots || [])
   const parkingSpots = parkingSpotIds.length
@@ -412,6 +419,7 @@ export const cascadeSupplierOwnedRows = async (
       await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices as mongoose.Types.ObjectId[] } }, opts)
     }
   }
+  return locationImageFiles
 }
 
 /**
@@ -476,7 +484,13 @@ export const deleteSupplier = async (req: Request, res: Response) => {
           filesToDelete.push(resolved)
         }
       }
-      collectStored(env.CDN_USERS, supplier.avatar)
+      // R34: private original + derivatives + legacy public
+      // original (shared defaults own no deletable path).
+      if (supplier.avatar) {
+        for (const file of avatarImageStoredPaths(env.CDN_USERS, env.CDN_USERS_PRIVATE, supplier.avatar)) {
+          filesToDelete.push(file)
+        }
+      }
       if (supplier.contracts && supplier.contracts.length > 0) {
         for (const contract of supplier.contracts) {
           collectStored(env.CDN_CONTRACTS, contract.file)
@@ -543,7 +557,7 @@ export const deleteSupplier = async (req: Request, res: Response) => {
         await AdditionalDriver.deleteMany({ _id: { $in: additionalDrivers } }, opts)
         await Booking.deleteMany({ supplier: id }, opts)
         await Car.deleteMany({ supplier: id }, opts)
-        await cascadeSupplierOwnedRows(id, cars, opts)
+        filesToDelete.push(...await cascadeSupplierOwnedRows(id, cars, opts))
       }
 
       const dbSession = await mongoose.startSession()

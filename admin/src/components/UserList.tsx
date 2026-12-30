@@ -38,6 +38,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/user-list'
 import { strings as trashStrings } from '@/lang/trash'
 import * as helper from '@/utils/helper'
+import { avatarImageUrls } from '@/utils/publicImage'
 import * as UserService from '@/services/UserService'
 import { clientStatusLabel, clientTypeLabel } from '@/components/ClientDocuments'
 import { isPlausiblePhone } from '@/utils/clientWarnings'
@@ -200,13 +201,13 @@ const UserList = ({
 
           if (__user.avatar) {
             if (__user.type === bookcarsTypes.RecordType.Supplier) {
-              userAvatar = <img src={bookcarsHelper.joinURL(env.CDN_USERS, row.avatar) || undefined} alt="" />
+              // R34 (gap-hunt #1): bounded WebP derivative; the original is private.
+              userAvatar = <img src={avatarImageUrls(env.CDN_USERS, row.avatar)?.src} srcSet={avatarImageUrls(env.CDN_USERS, row.avatar)?.srcSet} sizes="60px" alt="" />
             } else {
-              const userAvatarUrl = __user.avatar
-                ? ((__user.avatar.startsWith('https://') || __user.avatar.startsWith('http://')) ? __user.avatar : bookcarsHelper.joinURL(env.CDN_USERS, __user.avatar))
-                : ''
+              const userAvatarUrls = avatarImageUrls(env.CDN_USERS, __user.avatar)
+              const userAvatarUrl = userAvatarUrls?.src || ''
 
-              const avatar = <Avatar src={userAvatarUrl} alt="" className="avatar-small" />
+              const avatar = <Avatar src={userAvatarUrl} slotProps={{ img: { srcSet: userAvatarUrls?.srcSet, sizes: '32px' } }} alt="" className="avatar-small" />
               if (__user.verified) {
                 userAvatar = (
                   <Badge

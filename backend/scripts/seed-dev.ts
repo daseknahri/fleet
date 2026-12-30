@@ -10,7 +10,7 @@ import * as databaseHelper from '../src/utils/databaseHelper'
 import * as authHelper from '../src/utils/authHelper'
 import * as helper from '../src/utils/helper'
 import * as logger from '../src/utils/logger'
-import { generateCarImageDerivatives } from '../src/utils/carImageDerivatives'
+import { generateCarImageDerivatives, generateLocationImageDerivatives } from '../src/utils/carImageDerivatives'
 import Car from '../src/models/Car'
 import Country from '../src/models/Country'
 import User from '../src/models/User'
@@ -90,13 +90,15 @@ const copyLocationImage = async (locationId: string | mongoose.Types.ObjectId, s
     return null
   }
 
-  await helper.mkdir(env.CDN_LOCATIONS)
+  // R34: originals are private, bounded WebP derivatives public.
+  await helper.mkdir(env.CDN_LOCATIONS_PRIVATE)
 
   const ext = path.extname(sourceFilename) || '.jpg'
   const targetFilename = `${locationId.toString()}${ext}`
-  const targetPath = path.join(env.CDN_LOCATIONS, targetFilename)
+  const targetPath = path.join(env.CDN_LOCATIONS_PRIVATE, targetFilename)
 
   await asyncFs.copyFile(sourcePath, targetPath)
+  await generateLocationImageDerivatives(targetPath, env.CDN_LOCATIONS, targetFilename)
   return targetFilename
 }
 
@@ -507,7 +509,7 @@ async function main(): Promise<void> {
     const primaryLocationImage = await copyLocationImage(location._id, 'airport-pickup.jpg')
     if (primaryLocationImage && location.image !== primaryLocationImage) {
       const primaryImageMissing = !location.image
-        || !(await helper.pathExists(path.join(env.CDN_LOCATIONS, location.image)))
+        || !(await helper.pathExists(path.join(env.CDN_LOCATIONS_PRIVATE, location.image)))
       if (primaryImageMissing) {
         location.image = primaryLocationImage
         await location.save()

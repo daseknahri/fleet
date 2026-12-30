@@ -15,8 +15,8 @@ import {
   BrokenImageTwoTone as DeleteIcon
 } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
-import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
+import { avatarImageUrls } from '@/utils/publicImage'
 import * as helper from '@/utils/helper'
 import { strings as commonStrings } from '@/lang/common'
 import * as UserService from '@/services/UserService'
@@ -166,9 +166,27 @@ const Avatar = ({
     }
   }, [avatarUser])
 
-  const avatarUrl = user?.avatar
-    ? (((user.avatar.startsWith('https://') || user.avatar.startsWith('http://'))) ? user.avatar : bookcarsHelper.joinURL(env.CDN_USERS, user.avatar))
-    : ''
+  // R34 (gap-hunt #1): the avatar original is private; render its
+  // bounded WebP derivative + srcset. A legacy row whose
+  // derivatives do not exist yet (pre-backfill) falls back to the
+  // public original once on error.
+  const avatarUrls = avatarImageUrls(env.CDN_USERS, user?.avatar)
+  const [avatarFallback, setAvatarFallback] = useState(false)
+
+  useEffect(() => {
+    setAvatarFallback(false)
+  }, [user?.avatar])
+
+  const avatarUrl = avatarFallback ? (avatarUrls?.originalUrl || '') : (avatarUrls?.src || '')
+  const avatarImgProps = {
+    srcSet: avatarFallback ? undefined : avatarUrls?.srcSet,
+    sizes: '170px',
+    onError: () => {
+      if (!avatarFallback && avatarUrls?.srcSet) {
+        setAvatarFallback(true)
+      }
+    },
+  }
 
   return !error && loggedUser && user ? (
     <div className={className}>
@@ -230,7 +248,7 @@ const Avatar = ({
                   </Box>
                 )}
               >
-                <MaterialAvatar src={avatarUrl} alt={user.fullName || ''} className="avatar" />
+                <MaterialAvatar src={avatarUrl} slotProps={{ img: avatarImgProps }} alt={user.fullName || ''} className="avatar" />
               </Badge>
             </Badge>
           ) : (
@@ -271,7 +289,7 @@ const Avatar = ({
         </div>
       ) : avatarUrl ? (
         <>
-          <MaterialAvatar src={avatarUrl} alt={user.fullName || ''} className={size ? `avatar-${size}` : 'avatar'} />
+          <MaterialAvatar src={avatarUrl} slotProps={{ img: avatarImgProps }} alt={user.fullName || ''} className={size ? `avatar-${size}` : 'avatar'} />
         </>
       ) : (
         <AccountCircle className={size ? `avatar-${size}` : 'avatar'} color={color || 'inherit'} />

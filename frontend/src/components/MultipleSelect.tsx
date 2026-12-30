@@ -17,6 +17,7 @@ import env from '@/config/env.config'
 
 import SupplierLogo from '@/components/SupplierLogo'
 import { carImageUrls } from '@/utils/carImage'
+import { avatarImageUrls } from '@/utils/publicImage'
 import '@/assets/css/multiple-select.css'
 
 interface MultipleSelectProps {
@@ -207,7 +208,7 @@ const MultipleSelect = ({
                       <>
                         <InputAdornment position="start">
                           {option.image ? (
-                            <Avatar src={bookcarsHelper.joinURL(env.CDN_USERS, option.image)} className="avatar-small suo" />
+                            <Avatar src={avatarImageUrls(env.CDN_USERS, option.image)?.src} slotProps={{ img: { srcSet: avatarImageUrls(env.CDN_USERS, option.image)?.srcSet, sizes: '32px' } }} className="avatar-small suo" />
                           ) : (
                             <AccountCircle className="avatar-small suo" color="disabled" />
                           )}
@@ -331,7 +332,7 @@ const MultipleSelect = ({
             return (
               <li {..._props} key={option._id} className={`${props.className} ms-option`}>
                 <span className="option-image">
-                  {option.image ? <Avatar src={bookcarsHelper.joinURL(env.CDN_USERS, option.image)} className="avatar-medium" /> : <AccountCircle className="avatar-medium" color="disabled" />}
+                  {option.image ? <Avatar src={avatarImageUrls(env.CDN_USERS, option.image)?.src} slotProps={{ img: { srcSet: avatarImageUrls(env.CDN_USERS, option.image)?.srcSet, sizes: '64px' } }} className="avatar-medium" /> : <AccountCircle className="avatar-medium" color="disabled" />}
                 </span>
                 <span className="option-name">{option.name}</span>
               </li>

@@ -50,7 +50,13 @@ import { isSeedSupplier } from '../utils/seedGuard'
 import { newSupplierPubliclyListed } from '../utils/publicSupplier'
 import { supportsTransactions } from '../utils/ledger'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
-import { carImageStoredPaths } from '../utils/carImageDerivatives'
+import {
+  assertDecodableImage,
+  avatarImageStoredPaths,
+  carImageStoredPaths,
+  generateAvatarImageDerivatives,
+  removeAvatarImageFiles,
+} from '../utils/carImageDerivatives'
 import { issueAccountToken, peekAccountToken, consumeAccountToken, revokeAccountTokens, hashAccountToken } from '../utils/accountToken'
 import { contactMailGate } from '../utils/commercial'
 import { normalizeWhatsAppNumber, whatsappChangeAllowed } from '../utils/whatsappNumber'
@@ -377,7 +383,9 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       }
 
       const tempDir = path.resolve(env.CDN_TEMP_USERS)
-      const usersDir = path.resolve(env.CDN_USERS)
+      // R34 (gap-hunt #1): the original goes to the PRIVATE users
+      // store; only bounded WebP derivatives are public.
+      const usersDir = path.resolve(env.CDN_USERS_PRIVATE)
 
       const avatarPath = path.resolve(tempDir, safeAvatar)
 
@@ -411,7 +419,18 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
           return
         }
 
+        await asyncFs.mkdir(usersDir, { recursive: true })
         await asyncFs.rename(avatarPath, newPath)
+        try {
+          await generateAvatarImageDerivatives(newPath, env.CDN_USERS, filename)
+        } catch (derivativeErr) {
+          // Corrupt/oversize avatar: 400 before the record ever
+          // references it, and no orphan file is left behind.
+          logger.warn('[user.signup] Avatar derivative generation failed', derivativeErr)
+          await removeAvatarImageFiles(env.CDN_USERS, env.CDN_USERS_PRIVATE, filename)
+          res.status(400).send('Invalid avatar file type')
+          return
+        }
 
         user.avatar = filename
         await user.save()
@@ -883,7 +902,9 @@ export const create = async (req: Request, res: Response) => {
       }
 
       const tempDir = path.resolve(env.CDN_TEMP_USERS)
-      const usersDir = path.resolve(env.CDN_USERS)
+      // R34 (gap-hunt #1): the original goes to the PRIVATE users
+      // store; only bounded WebP derivatives are public.
+      const usersDir = path.resolve(env.CDN_USERS_PRIVATE)
 
       const avatarPath = path.resolve(tempDir, safeAvatar)
 
@@ -917,7 +938,18 @@ export const create = async (req: Request, res: Response) => {
           return
         }
 
+        await asyncFs.mkdir(usersDir, { recursive: true })
         await asyncFs.rename(avatarPath, newPath)
+        try {
+          await generateAvatarImageDerivatives(newPath, env.CDN_USERS, filename)
+        } catch (derivativeErr) {
+          // Corrupt/oversize avatar: 400 before the record ever
+          // references it, and no orphan file is left behind.
+          logger.warn('[user.create] Avatar derivative generation failed', derivativeErr)
+          await removeAvatarImageFiles(env.CDN_USERS, env.CDN_USERS_PRIVATE, filename)
+          res.status(400).send('Invalid avatar file type')
+          return
+        }
 
         user.avatar = filename
         await user.save()
@@ -2684,6 +2716,16 @@ export const createAvatar = async (req: Request, res: Response) => {
       return
     }
 
+    // R34 (gap-hunt #1): bounded decode at the temp door too — a
+    // corrupt/oversize image is a 400 before it is stored, so it
+    // can never be promoted into a referenced avatar later.
+    try {
+      await assertDecodableImage(req.file.buffer)
+    } catch {
+      res.status(400).send('Invalid avatar file type')
+      return
+    }
+
     await asyncFs.writeFile(filepath, req.file.buffer)
     res.json(filename)
   } catch (err) {
@@ -2735,7 +2777,9 @@ export const updateAvatar = async (req: Request, res: Response) => {
 
     const previousAvatar = user.avatar
     const filename = `${user._id}_${Date.now()}${path.extname(req.file.originalname)}`
-    const filepath = path.join(env.CDN_USERS, filename)
+    // R34 (gap-hunt #1): original to the PRIVATE users store,
+    // bounded WebP derivatives public (like car photos, R33).
+    const filepath = path.join(env.CDN_USERS_PRIVATE, filename)
 
     // Validate BEFORE touching the stored file: a rejected upload
     // must leave the current avatar file and record intact.
@@ -2751,18 +2795,31 @@ export const updateAvatar = async (req: Request, res: Response) => {
       return
     }
 
+    await asyncFs.mkdir(env.CDN_USERS_PRIVATE, { recursive: true })
     await asyncFs.writeFile(filepath, req.file.buffer)
+    try {
+      await generateAvatarImageDerivatives(filepath, env.CDN_USERS, filename)
+    } catch (derivativeErr) {
+      // Corrupt/oversize replacement: 400, previous avatar and
+      // record intact, no orphan private/public file.
+      logger.warn('[user.updateAvatar] Avatar derivative generation failed', derivativeErr)
+      await removeAvatarImageFiles(env.CDN_USERS, env.CDN_USERS_PRIVATE, filename).catch(() => undefined)
+      res.status(400).send('Invalid avatar file type')
+      return
+    }
     try {
       user.avatar = filename
       await user.save()
     } catch (saveErr) {
       // The record still points at the previous avatar; do not
-      // leave the unreferenced new file behind.
-      await unlinkStoredFile(env.CDN_USERS, filename).catch(() => undefined)
+      // leave the unreferenced new files behind.
+      await removeAvatarImageFiles(env.CDN_USERS, env.CDN_USERS_PRIVATE, filename).catch(() => undefined)
       throw saveErr
     }
     if (previousAvatar && previousAvatar !== filename) {
-      await unlinkStoredFile(env.CDN_USERS, previousAvatar).catch((unlinkErr) => {
+      // Private original + derivatives + any legacy public
+      // original; shared default avatars are never removed.
+      await removeAvatarImageFiles(env.CDN_USERS, env.CDN_USERS_PRIVATE, previousAvatar).catch((unlinkErr) => {
         logger.warn(`[user.updateAvatar] Failed to delete previous avatar for user ${userId}`, unlinkErr)
       })
     }
@@ -2807,7 +2864,9 @@ export const deleteAvatar = async (req: Request, res: Response) => {
       return
     }
     if (user.avatar) {
-      await unlinkStoredFile(env.CDN_USERS, user.avatar)
+      // R34: private original + derivatives + legacy public
+      // original (shared defaults are kept).
+      await removeAvatarImageFiles(env.CDN_USERS, env.CDN_USERS_PRIVATE, user.avatar)
     }
     await User.updateOne({ _id: user._id }, { $unset: { avatar: '' } })
     res.sendStatus(200)
@@ -3649,7 +3708,13 @@ export const deleteUsers = async (req: Request, res: Response) => {
           const resolved = resolveStoredFilePath(dir, name)
           if (resolved) filesToDelete.push(resolved)
         }
-        collectStored(env.CDN_USERS, user.avatar)
+        // R34: private original + derivatives + legacy public
+        // original (shared defaults own no deletable path).
+        if (user.avatar) {
+          for (const file of avatarImageStoredPaths(env.CDN_USERS, env.CDN_USERS_PRIVATE, user.avatar)) {
+            filesToDelete.push(file)
+          }
+        }
         if (user.contracts && user.contracts.length > 0) {
           for (const contract of user.contracts) {
             collectStored(env.CDN_CONTRACTS, contract.file)
@@ -3691,7 +3756,7 @@ export const deleteUsers = async (req: Request, res: Response) => {
             // Wave D (R14 #11 + auth P3-8) — seasonal prices, bank
             // details, return settings, report views and owned
             // locations/countries cascade with the agency.
-            await cascadeSupplierOwnedRows(id.toString(), supplierCars, opts)
+            filesToDelete.push(...await cascadeSupplierOwnedRows(id.toString(), supplierCars, opts))
           }
           await NotificationCounter.deleteMany({ user: id }, opts)
           await Notification.deleteMany({ user: id }, opts)

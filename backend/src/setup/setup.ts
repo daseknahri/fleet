@@ -11,8 +11,14 @@ import * as helper from '../utils/helper'
 import User from '../models/User'
 import * as logger from '../utils/logger'
 import * as authHelper from '../utils/authHelper'
+import {
+  DEFAULT_AVATAR_FILENAMES,
+  generateAvatarImageDerivatives,
+  imageDerivativeFilename,
+  AVATAR_IMAGE_DERIVATIVE_WIDTHS,
+} from '../utils/carImageDerivatives'
 
-const DEFAULT_USER_AVATARS = ['avatar.jpg', 'customer.png', 'supplier.png']
+const DEFAULT_USER_AVATARS = [...DEFAULT_AVATAR_FILENAMES]
 
 const resolveSeedImage = (filename: string): string | null => {
   const currentDir = path.dirname(url.fileURLToPath(import.meta.url))
@@ -34,20 +40,40 @@ const resolveSeedImage = (filename: string): string | null => {
 // The CDN users directory is a Docker volume and starts empty, so the default supplier.png,
 // customer.png and avatar.jpg images referenced by seeded accounts would otherwise return 404
 // and be blocked by browsers. Install the shared defaults once, without overwriting uploads.
+// R34 (gap-hunt #1): like uploaded avatars, the default originals live in the PRIVATE
+// users store and only bounded WebP derivatives are public. A legacy public original
+// (pre-R34 volume) is privatized the same way the backfill script does it: derivatives
+// first, then the original moves private (never overwriting a private original).
 //
 const ensureDefaultUserAvatars = async () => {
   await helper.mkdir(env.CDN_USERS)
+  await helper.mkdir(env.CDN_USERS_PRIVATE)
   for (const filename of DEFAULT_USER_AVATARS) {
-    const target = path.join(env.CDN_USERS, filename)
-    if (await helper.pathExists(target)) {
+    const derivative = path.join(
+      env.CDN_USERS,
+      imageDerivativeFilename(filename, AVATAR_IMAGE_DERIVATIVE_WIDTHS[1]),
+    )
+    const privateTarget = path.join(env.CDN_USERS_PRIVATE, filename)
+    const legacyPublic = path.join(env.CDN_USERS, filename)
+    if (await helper.pathExists(derivative)) {
       continue
     }
-    const source = resolveSeedImage(filename)
+    const source = (await helper.pathExists(privateTarget))
+      ? privateTarget
+      : (await helper.pathExists(legacyPublic))
+        ? legacyPublic
+        : resolveSeedImage(filename)
     if (!source) {
       logger.warn(`Default user avatar ${filename} source not found.`)
       continue
     }
-    await asyncFs.copyFile(source, target)
+    if (source !== privateTarget && !(await helper.pathExists(privateTarget))) {
+      await asyncFs.copyFile(source, privateTarget)
+    }
+    await generateAvatarImageDerivatives(privateTarget, env.CDN_USERS, filename)
+    if (await helper.pathExists(legacyPublic)) {
+      await asyncFs.unlink(legacyPublic)
+    }
     logger.info(`Installed default user avatar: ${filename}`)
   }
 }

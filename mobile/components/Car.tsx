@@ -10,6 +10,7 @@ import Button from './Button'
 import * as helper from '@/utils/helper'
 import { carImageUrls } from '@/utils/carImage'
 import * as env from '@/config/env.config'
+import { avatarImageUrls } from '@/utils/publicImage'
 import i18n from '@/lang/i18n'
 import * as StripeService from '@/services/StripeService'
 
@@ -394,7 +395,7 @@ const Car = ({
               <Image
                 style={styles.supplierImg}
                 source={{
-                  uri: bookcarsHelper.joinURL(env.CDN_USERS, car.supplier.avatar),
+                  uri: avatarImageUrls(env.CDN_USERS, car.supplier.avatar)?.src,
                 }}
               />
               <Text style={styles.supplierText} numberOfLines={2} ellipsizeMode="tail">{car.supplier.fullName}</Text>

@@ -9,6 +9,7 @@ import BookingStatus from './BookingStatus'
 import Button from './Button'
 import * as helper from '@/utils/helper'
 import * as env from '@/config/env.config'
+import { avatarImageUrls } from '@/utils/publicImage'
 import i18n from '@/lang/i18n'
 import * as StripeService from '@/services/StripeService'
 
@@ -105,7 +106,7 @@ const Booking = ({
           <Image
             style={styles.supplierImg}
             source={{
-              uri: bookcarsHelper.joinURL(env.CDN_USERS, supplier.avatar),
+              uri: avatarImageUrls(env.CDN_USERS, supplier.avatar)?.src,
             }}
           />
           <Text style={styles.supplierText}>{supplier.fullName}</Text>

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
+import { avatarImageUrls } from '@/utils/publicImage'
 
 import '@/assets/css/supplier-logo.css'
 
@@ -32,16 +32,20 @@ const supplierInitials = (name?: string | null): string => {
 // and a deleted CDN file renders the same broken state. Both now
 // show clean initials instead; a real logo is unchanged.
 const SupplierLogo = ({ name, avatar, title, style }: SupplierLogoProps) => {
-  const src = avatar
-    ? ((avatar.startsWith('https://') || avatar.startsWith('http://')) ? avatar : bookcarsHelper.joinURL(env.CDN_USERS, avatar))
-    : ''
-  const [failed, setFailed] = useState(false)
+  // R34 (gap-hunt #1): the avatar original is private; render its
+  // bounded WebP derivative. A legacy row whose derivatives do not
+  // exist yet (pre-backfill) falls back to the public original
+  // once, then to initials.
+  const urls = avatarImageUrls(env.CDN_USERS, avatar)
+  const [stage, setStage] = useState(0)
 
   useEffect(() => {
-    setFailed(false)
-  }, [src])
+    setStage(0)
+  }, [avatar])
 
-  if (!src || failed) {
+  const src = stage === 0 ? urls?.src : stage === 1 ? urls?.originalUrl : undefined
+
+  if (!src) {
     return (
       <span
         className="supplier-logo-fallback"
@@ -58,10 +62,12 @@ const SupplierLogo = ({ name, avatar, title, style }: SupplierLogoProps) => {
   return (
     <img
       src={src}
+      srcSet={stage === 0 ? urls?.srcSet : undefined}
+      sizes="60px"
       alt={name || ''}
       title={title}
       style={style}
-      onError={() => setFailed(true)}
+      onError={() => setStage((current) => (urls?.srcSet && current === 0 ? 1 : 2))}
     />
   )
 }

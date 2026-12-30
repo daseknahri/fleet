@@ -105,7 +105,10 @@ app.use(allowedMethods)
 // and never overwritten, so they cache immutably for a year
 // (publicCdnStatic). Car-photo ORIGINALS live in the private
 // CDN_CARS_PRIVATE store and are not mounted at all; only their
-// bounded WebP derivatives are public.
+// bounded WebP derivatives are public. R34 (gap-hunt #1): avatar
+// and location originals likewise live in the private
+// CDN_USERS_PRIVATE / CDN_LOCATIONS_PRIVATE stores, unmounted;
+// only their bounded WebP derivatives are public.
 app.use('/cdn/bookcars/users', publicCdnStatic(env.CDN_USERS))
 app.use('/cdn/bookcars/cars', publicCdnStatic(env.CDN_CARS))
 app.use('/cdn/bookcars/locations', publicCdnStatic(env.CDN_LOCATIONS))
@@ -215,11 +218,13 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
 })
 
 await helper.mkdir(env.CDN_USERS)
+await helper.mkdir(env.CDN_USERS_PRIVATE)
 await helper.mkdir(env.CDN_TEMP_USERS)
 await helper.mkdir(env.CDN_CARS)
 await helper.mkdir(env.CDN_CARS_PRIVATE)
 await helper.mkdir(env.CDN_TEMP_CARS)
 await helper.mkdir(env.CDN_LOCATIONS)
+await helper.mkdir(env.CDN_LOCATIONS_PRIVATE)
 await helper.mkdir(env.CDN_TEMP_LOCATIONS)
 await helper.mkdir(env.CDN_CONTRACTS)
 await helper.mkdir(env.CDN_TEMP_CONTRACTS)

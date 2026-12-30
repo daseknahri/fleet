@@ -7,6 +7,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 
 import * as UserService from '@/services/UserService'
 import * as env from '@/config/env.config'
+import { avatarImageUrls } from '@/utils/publicImage'
 import { useGlobalContext, GlobalContextType } from '@/context/GlobalContext'
 import * as NotificationService from '@/services/NotificationService'
 import CurrencyMenu from '@/components/CurrencyMenu'
@@ -43,7 +44,7 @@ const Header = ({
         if (user.avatar) {
           setAvatar((user.avatar.startsWith('https://') || user.avatar.startsWith('http://')) 
             ? user.avatar 
-            : bookcarsHelper.joinURL(env.CDN_USERS, user.avatar))
+            : avatarImageUrls(env.CDN_USERS, user.avatar)?.src)
         } else {
           setAvatar('')
         }

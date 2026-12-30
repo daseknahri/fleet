@@ -6,8 +6,8 @@ import {
   ArrowLeft,
   LocationOn as LocationIcon,
 } from '@mui/icons-material'
-import * as bookcarsHelper from ':bookcars-helper'
 import SafeImage from '@/components/SafeImage'
+import { locationImageUrls } from '@/utils/publicImage'
 import * as bookcarsTypes from ':bookcars-types'
 import env from '@/config/env.config'
 import { strings } from '@/lang/location-carrousel'
@@ -103,7 +103,16 @@ const LocationCarrousel = ({
             <div className="location-image">
               {
                 location.image ? (
-                  <SafeImage alt="" src={bookcarsHelper.joinURL(env.CDN_LOCATIONS, location.image)} />
+                  // R34 (gap-hunt #1): bounded WebP derivative +
+                  // srcset; the original is private (SafeImage
+                  // falls back to it only for pre-backfill rows).
+                  <SafeImage
+                    alt=""
+                    src={locationImageUrls(env.CDN_LOCATIONS, location.image)?.src}
+                    srcSet={locationImageUrls(env.CDN_LOCATIONS, location.image)?.srcSet}
+                    sizes="(max-width: 960px) 100vw, 346px"
+                    fallbackSrc={locationImageUrls(env.CDN_LOCATIONS, location.image)?.originalUrl}
+                  />
                 )
                   : <LocationIcon className="location-icon" />
               }

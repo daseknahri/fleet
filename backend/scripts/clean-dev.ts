@@ -3,7 +3,7 @@ import mongoose from 'mongoose'
 import * as env from '../src/config/env.config'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import * as logger from '../src/utils/logger'
-import { removeCarImageFiles } from '../src/utils/carImageDerivatives'
+import { removeCarImageFiles, removeLocationImageFiles } from '../src/utils/carImageDerivatives'
 import Booking from '../src/models/Booking'
 import Car from '../src/models/Car'
 import Country from '../src/models/Country'
@@ -125,7 +125,12 @@ async function main(): Promise<void> {
       ])
 
       if (remainingCars === 0 && bookings === 0) {
+        const seededLocation = await Location.findById(locationId).select('image').lean()
         await Location.deleteOne({ _id: locationId })
+        if (seededLocation?.image) {
+          // R34: private original + derivatives + legacy public original.
+          await removeLocationImageFiles(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, seededLocation.image)
+        }
         if (manifest.locationValueIds?.length) {
           await LocationValue.deleteMany({ _id: { $in: manifest.locationValueIds } })
         }
@@ -144,7 +149,11 @@ async function main(): Promise<void> {
         ])
 
         if (remainingCars === 0 && bookings === 0) {
+          const extraLocation = await Location.findById(extraLocationId).select('image').lean()
           await Location.deleteOne({ _id: extraLocationId })
+          if (extraLocation?.image) {
+            await removeLocationImageFiles(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, extraLocation.image)
+          }
         }
       }
       if (manifest.extraLocationValueIds?.length) {

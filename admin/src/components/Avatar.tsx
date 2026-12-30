@@ -23,6 +23,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
 import { carImageUrls } from '@/utils/carImage'
+import { avatarImageUrls, locationImageUrls } from '@/utils/publicImage'
 import { strings as commonStrings } from '@/lang/common'
 import * as helper from '@/utils/helper'
 import * as UserService from '@/services/UserService'
@@ -511,12 +512,25 @@ const Avatar = ({
     ? carImageUrls(env.CDN_CARS, avatar)
     : undefined
 
-  const userAvatarUrl = avatar
-    ? (((avatar.startsWith('https://') || avatar.startsWith('http://'))) ? avatar : bookcarsHelper.joinURL(cdn(), avatar))
-    : ''
+  // R34 (gap-hunt #1): existing avatar/location originals are
+  // private; preview their bounded WebP derivatives. Create-mode
+  // temp previews keep the temp URL (like cars, R33).
+  const existingAvatarUrls = mode !== 'create' && avatar
+    && !avatar.startsWith('https://') && !avatar.startsWith('http://')
+    ? avatarImageUrls(env.CDN_USERS, avatar)
+    : undefined
+  const existingLocationUrls = type === bookcarsTypes.RecordType.Location && mode !== 'create' && avatar
+    && !avatar.startsWith('https://') && !avatar.startsWith('http://')
+    ? locationImageUrls(env.CDN_LOCATIONS, avatar)
+    : undefined
+
+  const userAvatarUrl = existingAvatarUrls?.src
+    || (avatar
+      ? (((avatar.startsWith('https://') || avatar.startsWith('http://'))) ? avatar : bookcarsHelper.joinURL(cdn(), avatar))
+      : '')
 
   const userAvatar = avatar
-    ? <MaterialAvatar src={userAvatarUrl} alt={(avatarRecord as bookcarsTypes.User)?.fullName || ''} className={size ? `avatar-${size}` : 'avatar'} />
+    ? <MaterialAvatar src={userAvatarUrl} slotProps={{ img: { srcSet: existingAvatarUrls?.srcSet, sizes: '170px' } }} alt={(avatarRecord as bookcarsTypes.User)?.fullName || ''} className={size ? `avatar-${size}` : 'avatar'} />
     : <></>
 
   const emptyAvatar = <AccountCircle className={size ? `avatar-${size}` : 'avatar'} color={color || 'inherit'} />
@@ -529,11 +543,11 @@ const Avatar = ({
             <img style={carImageStyle} src={carAvatarUrls?.src || bookcarsHelper.joinURL(cdn(), avatar) || undefined} srcSet={carAvatarUrls?.srcSet} sizes="640px" alt={avatarRecord && (avatarRecord as bookcarsTypes.Car).name} />
           )
             : type === bookcarsTypes.RecordType.Location ? (
-              <img style={locationImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
+              <img style={locationImageStyle} src={existingLocationUrls?.src || bookcarsHelper.joinURL(cdn(), avatar) || undefined} srcSet={existingLocationUrls?.srcSet} sizes="640px" alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
             )
               : type === bookcarsTypes.RecordType.Supplier ? (
                 <div className="supplier-avatar-readonly">
-                  <img src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.User).fullName} />
+                  <img src={existingAvatarUrls?.src || bookcarsHelper.joinURL(cdn(), avatar) || undefined} srcSet={existingAvatarUrls?.srcSet} sizes="170px" alt={avatarRecord && (avatarRecord as bookcarsTypes.User).fullName} />
                 </div>
               ) : verified && avatarRecord && (avatarRecord as bookcarsTypes.User).verified ? (
                 <Badge
@@ -630,13 +644,13 @@ const Avatar = ({
               )
                 : type === bookcarsTypes.RecordType.Location ? (
                   <div className="car-avatar">
-                    <img src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
+                    <img src={existingLocationUrls?.src || bookcarsHelper.joinURL(cdn(), avatar) || undefined} srcSet={existingLocationUrls?.srcSet} sizes="640px" alt={avatarRecord && (avatarRecord as bookcarsTypes.Location).name} />
                   </div>
                 )
                   : type === bookcarsTypes.RecordType.Supplier ? (
-                    <img style={supplierImageStyle} src={bookcarsHelper.joinURL(cdn(), avatar) || undefined} alt={avatarRecord && (avatarRecord as bookcarsTypes.User).fullName} />
+                    <img style={supplierImageStyle} src={existingAvatarUrls?.src || bookcarsHelper.joinURL(cdn(), avatar) || undefined} srcSet={existingAvatarUrls?.srcSet} sizes="170px" alt={avatarRecord && (avatarRecord as bookcarsTypes.User).fullName} />
                   ) : (
-                    <MaterialAvatar src={userAvatarUrl} alt={(avatarRecord as bookcarsTypes.User)?.fullName || ''} className={size ? `avatar-${size}` : 'avatar'} />
+                    <MaterialAvatar src={userAvatarUrl} slotProps={{ img: { srcSet: existingAvatarUrls?.srcSet, sizes: '170px' } }} alt={(avatarRecord as bookcarsTypes.User)?.fullName || ''} className={size ? `avatar-${size}` : 'avatar'} />
                   )}
             </Badge>
           </Badge>

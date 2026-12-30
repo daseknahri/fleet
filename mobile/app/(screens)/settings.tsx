@@ -20,6 +20,7 @@ import Switch from '@/components/Switch'
 import Button from '@/components/Button'
 import * as helper from '@/utils/helper'
 import * as env from '@/config/env.config'
+import { avatarImageUrls } from '@/utils/publicImage'
 import DriverLicense from '@/components/DriverLicense'
 
 const SettingsScreen = () => {
@@ -67,7 +68,8 @@ const SettingsScreen = () => {
 
       setUser(_user)
       if (_user.avatar) {
-        setAvatar((_user.avatar.startsWith('https://') || _user.avatar.startsWith('http://')) ? _user.avatar : bookcarsHelper.joinURL(env.CDN_USERS, _user.avatar))
+        // R34 (gap-hunt #1): avatar original is private; render the derivative.
+        setAvatar(avatarImageUrls(env.CDN_USERS, _user.avatar)?.src ?? null)
       } else {
         setAvatar(null)
       }
@@ -263,7 +265,7 @@ const SettingsScreen = () => {
       if (status === 200) {
         const _user = await UserService.getUser(user._id)
         setUser(_user)
-        const _avatar = bookcarsHelper.joinURL(env.CDN_USERS, _user.avatar)
+        const _avatar = avatarImageUrls(env.CDN_USERS, _user.avatar)?.src ?? null
         setAvatar(_avatar)
       } else {
         helper.error()

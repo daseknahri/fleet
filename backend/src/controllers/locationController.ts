@@ -23,7 +23,11 @@ import { invalidCoordinateField } from '../utils/locationHelper'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
-import { unlinkStoredFile } from '../utils/storedFile'
+import {
+  assertDecodableImage,
+  generateLocationImageDerivatives,
+  removeLocationImageFiles,
+} from '../utils/carImageDerivatives'
 import { valuesIncludeTestName } from '../utils/seedGuard'
 
 const canAccessAgencyLocation = (req: Request, supplierId?: string | mongoose.Types.ObjectId) => {
@@ -315,6 +319,15 @@ export const create = async (req: Request, res: Response) => {
           res.status(400).send('Invalid image type')
           return
         }
+        // R34 (gap-hunt #1): bounded decode in the pre-check too —
+        // a corrupt/oversize image is a 400 before the location
+        // (or its values) is persisted or references it.
+        try {
+          await assertDecodableImage(sourcePathPreCheck)
+        } catch {
+          res.status(400).send('Invalid image type')
+          return
+        }
       }
     }
 
@@ -369,7 +382,9 @@ export const create = async (req: Request, res: Response) => {
       }
 
       const tempDir = path.resolve(env.CDN_TEMP_LOCATIONS)
-      const locationsDir = path.resolve(env.CDN_LOCATIONS)
+      // R34 (gap-hunt #1): the original goes to the PRIVATE
+      // locations store; only bounded WebP derivatives are public.
+      const locationsDir = path.resolve(env.CDN_LOCATIONS_PRIVATE)
 
       const sourcePath = path.resolve(tempDir, safeImage)
 
@@ -405,7 +420,16 @@ export const create = async (req: Request, res: Response) => {
           return
         }
 
+        await asyncFs.mkdir(locationsDir, { recursive: true })
         await asyncFs.rename(sourcePath, newPath)
+        try {
+          await generateLocationImageDerivatives(newPath, env.CDN_LOCATIONS, filename)
+        } catch (derivativeErr) {
+          logger.warn('[location.create] Location image derivative generation failed', derivativeErr)
+          await removeLocationImageFiles(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, filename)
+          res.status(400).send('Invalid image type')
+          return
+        }
 
         location.image = filename
         await location.save()
@@ -719,7 +743,8 @@ export const deleteLocation = async (req: Request, res: Response) => {
     }
 
     if (location.image) {
-      await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
+      // R34: private original + derivatives + legacy public original.
+      await removeLocationImageFiles(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, location.image)
     }
 
     res.sendStatus(200)
@@ -1145,6 +1170,15 @@ export const createImage = async (req: Request, res: Response) => {
       return
     }
 
+    // R34 (gap-hunt #1): bounded decode at the temp door too — a
+    // corrupt/oversize image is a 400 before it is stored.
+    try {
+      await assertDecodableImage(req.file.buffer)
+    } catch {
+      res.status(400).send('Invalid location image file type')
+      return
+    }
+
     await asyncFs.writeFile(filepath, req.file.buffer)
     res.json(filename)
   } catch (err) {
@@ -1201,12 +1235,14 @@ export const updateImage = async (req: Request, res: Response) => {
 
 
     if (location) {
-      if (location.image) {
-        await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
-      }
-
+      const previousImage = location.image
       const filename = `${location._id}_${Date.now()}${path.extname(file.originalname)}`
-      const filepath = path.join(env.CDN_LOCATIONS, filename)
+      // R34 (gap-hunt #1): original to the PRIVATE locations
+      // store, bounded WebP derivatives public. The old image is
+      // only removed after the new one is stored, derivable and
+      // referenced, so a rejected replacement never leaves the
+      // location imageless (the car/avatar shape).
+      const filepath = path.join(env.CDN_LOCATIONS_PRIVATE, filename)
 
       // security check: restrict allowed extensions
       const ext = path.extname(filename)
@@ -1220,9 +1256,28 @@ export const updateImage = async (req: Request, res: Response) => {
         return
       }
 
+      await asyncFs.mkdir(env.CDN_LOCATIONS_PRIVATE, { recursive: true })
       await asyncFs.writeFile(filepath, file.buffer)
-      location.image = filename
-      await location.save()
+      try {
+        await generateLocationImageDerivatives(filepath, env.CDN_LOCATIONS, filename)
+      } catch (derivativeErr) {
+        logger.warn('[location.updateImage] Location image derivative generation failed', derivativeErr)
+        await removeLocationImageFiles(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, filename).catch(() => undefined)
+        res.status(400).send('Invalid location image file type')
+        return
+      }
+      try {
+        location.image = filename
+        await location.save()
+      } catch (saveErr) {
+        await removeLocationImageFiles(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, filename).catch(() => undefined)
+        throw saveErr
+      }
+      if (previousImage && previousImage !== filename) {
+        await removeLocationImageFiles(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, previousImage).catch((unlinkErr) => {
+          logger.warn(`[location.updateImage] Failed to delete previous image for location ${id}`, unlinkErr)
+        })
+      }
       res.json(filename)
       return
     }
@@ -1274,7 +1329,8 @@ export const deleteImage = async (req: Request, res: Response) => {
 
     if (location) {
       if (location.image) {
-        await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
+        // R34: private original + derivatives + legacy public original.
+        await removeLocationImageFiles(env.CDN_LOCATIONS, env.CDN_LOCATIONS_PRIVATE, location.image)
       }
       await Location.updateOne({ _id: location._id }, { $set: { image: null } })
       res.sendStatus(200)

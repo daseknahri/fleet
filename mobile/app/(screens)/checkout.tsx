@@ -29,6 +29,7 @@ import * as LocationService from '@/services/LocationService'
 import * as BookingService from '@/services/BookingService'
 import * as StripeService from '@/services/StripeService'
 import * as env from '@/config/env.config'
+import { avatarImageUrls } from '@/utils/publicImage'
 import Backdrop from '@/components/Backdrop'
 import Indicator from '@/components/Indicator'
 import DriverLicense from '@/components/DriverLicense'
@@ -890,7 +891,7 @@ const CheckoutScreen = () => {
                       <Image
                         style={styles.supplierImg}
                         source={{
-                          uri: bookcarsHelper.joinURL(env.CDN_USERS, __car.supplier.avatar),
+                          uri: avatarImageUrls(env.CDN_USERS, __car.supplier.avatar)?.src,
                         }}
                       />
                       <Text style={styles.supplierText} numberOfLines={2} ellipsizeMode="tail">{__car.supplier.fullName}</Text>

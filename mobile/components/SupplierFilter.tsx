@@ -4,6 +4,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 
 import * as env from '@/config/env.config'
+import { avatarImageUrls } from '@/utils/publicImage'
 import i18n from '@/lang/i18n'
 import Link from './Link'
 import Switch from './Switch'
@@ -70,7 +71,7 @@ const SupplierFilter = ({
                       <Image
                         style={styles.image}
                         source={{
-                          uri: bookcarsHelper.joinURL(env.CDN_USERS, supplier.avatar),
+                          uri: avatarImageUrls(env.CDN_USERS, supplier.avatar)?.src,
                         }}
                       />
                       {supplier.carCount && <Text style={styles.text}>{`(${supplier.carCount})`}</Text>}

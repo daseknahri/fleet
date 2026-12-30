@@ -402,9 +402,12 @@ describe('POST /api/update-location-image/:id', () => {
       .attach('image', IMAGE2_PATH)
     expect(res.statusCode).toBe(200)
     const filename = res.body as string
-    const imageFile = path.join(env.CDN_LOCATIONS, filename)
+    // R34: original private, derivative public, no public original.
+    const imageFile = path.join(env.CDN_LOCATIONS_PRIVATE, filename)
     const imageExists = await helper.pathExists(imageFile)
     expect(imageExists).toBeTruthy()
+    expect(await helper.pathExists(path.join(env.CDN_LOCATIONS, filename.replace(/\.[^.]+$/, '_w640.webp')))).toBeTruthy()
+    expect(await helper.pathExists(path.join(env.CDN_LOCATIONS, filename))).toBeFalsy()
     const location = await Location.findById(LOCATION_ID)
     expect(location).not.toBeNull()
     expect(location?.image).toBe(filename)
@@ -470,14 +473,16 @@ describe('POST /api/delete-location-image/:id', () => {
     expect(location).not.toBeNull()
     expect(location?.image).toBeDefined()
     const filename = location?.image as string
-    let imageExists = await helper.pathExists(path.join(env.CDN_LOCATIONS, filename))
+    let imageExists = await helper.pathExists(path.join(env.CDN_LOCATIONS_PRIVATE, filename))
     expect(imageExists).toBeTruthy()
+    expect(await helper.pathExists(path.join(env.CDN_LOCATIONS, filename.replace(/\.[^.]+$/, '_w640.webp')))).toBeTruthy()
     let res = await appRequest(app)
       .post(`/api/delete-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
-    imageExists = await helper.pathExists(path.join(env.CDN_LOCATIONS, filename))
+    imageExists = await helper.pathExists(path.join(env.CDN_LOCATIONS_PRIVATE, filename))
     expect(imageExists).toBeFalsy()
+    expect(await helper.pathExists(path.join(env.CDN_LOCATIONS, filename.replace(/\.[^.]+$/, '_w640.webp')))).toBeFalsy()
     location = await Location.findById(LOCATION_ID)
     expect(location?.image).toBeNull()
 
