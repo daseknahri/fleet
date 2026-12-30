@@ -972,12 +972,13 @@
   }
 }
 
-/* Car-Pro R2 operator resume: Flotte / Disponibles / En location /
-   Charges a payer. 4 across on desktop, 2x2 on a 390px phone.
+/* App-shape resume: Flotte / Disponibles / En location / Charges
+   a payer - four plain cards. 4 across on desktop (3 stretching
+   when the charges card is role-hidden), 2x2 on a 390px phone.
    Cards are real buttons (one door each), 44px+ targets. */
 .agency-dashboard__resume {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }

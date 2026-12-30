@@ -1142,10 +1142,18 @@ const UpdateBooking = () => {
                   {strings.MONEY_PAID.split('{amount}')[0]}
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language)}</bdi>
                 </span>
+                {/* Outstanding once: the rent-due chip above already
+                    carries this amount while money is owed on a live
+                    contract; the plain remaining chip shows only
+                    when that warning chip does not. */}
+                {!(moneyRow.outstanding > 0.005
+                  && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
+                  && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled) && (
                 <span className="booking-state-strip__chip">
                   {strings.MONEY_REMAINING.split('{amount}')[0]}
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language)}</bdi>
                 </span>
+                )}
                 {/* Deposit once: held and still-due in the same chip. */}
                 <span className="booking-state-strip__chip" data-testid="booking-deposit-chip">
                   {(moneyRow.depositHeld <= 0.005 && moneyRow.depositDue > 0.005 ? strings.MONEY_DEPOSIT_NOT_COLLECTED : strings.MONEY_DEPOSIT_HELD).split('{amount}')[0]}

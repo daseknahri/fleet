@@ -245,7 +245,7 @@ const CreateCar = () => {
   const [showBuybackFields, setShowBuybackFields] = useState(false)
   const hasGarage = !!(garageNameWatch || garageSince || garageExpectedBack)
   // More opens itself only to reveal a validation error inside it.
-  const moreHasErrors = !!(errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate || errors.co2 || errors.tankCapacityLitres || errors.rating)
+  const moreHasErrors = !!(errors.garageExpectedBack || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate || errors.co2 || errors.tankCapacityLitres || errors.rating)
 
   const handleBeforeUpload = () => {
     setLoading(true)
@@ -880,6 +880,37 @@ const CreateCar = () => {
               />
             </FormControl>
 
+            {/* App-shape essential-first: available + fleet status stay
+                visible with the essentials; garage, rare switches and
+                spec selects live in the More fold below. */}
+            <FormControl fullWidth margin="dense" className="checkbox-fc">
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={available}
+                    onChange={(e) => setValue('available', e.target.checked)}
+                    color="primary"
+                  />
+                }
+                label={<>{strings.AVAILABLE}<HelpIcon text={helpStrings.CAR_C26} /></>}
+                className="checkbox-fcl"
+              />
+            </FormControl>
+
+            {/* Fleet statuses (scorecard #15): operator-set state of the car. */}
+            <FormControl fullWidth margin="dense">
+              <InputLabel>{csStrings.FLEET_STATUS}</InputLabel>
+              <Select
+                value={operationalStatus}
+                label={csStrings.FLEET_STATUS}
+                onChange={(e) => setValue('operationalStatus', e.target.value as bookcarsTypes.CarOperationalStatus)}
+              >
+                <MenuItem value={bookcarsTypes.CarOperationalStatus.InService}>{csStrings.FLEET_STATUS_IN_SERVICE}</MenuItem>
+                <MenuItem value={bookcarsTypes.CarOperationalStatus.Maintenance}>{csStrings.FLEET_STATUS_MAINTENANCE}</MenuItem>
+                <MenuItem value={bookcarsTypes.CarOperationalStatus.Stopped}>{csStrings.FLEET_STATUS_STOPPED}</MenuItem>
+              </Select>
+            </FormControl>
+
             {/* 27 Dec 2026 dedup: car form = car identity + rental
                 terms only. Papers/credit/expenses are created in
                 Expenses (one door); existing values round-trip
@@ -1021,8 +1052,6 @@ const CreateCar = () => {
             <DepositFranchiseGuide />
 
 
-            </details>
-
             {/* Scorecard #17: garage block — informational only; it never
                 changes booking behaviour (that rides on the fleet status). */}
             <div className="info">
@@ -1074,33 +1103,6 @@ const CreateCar = () => {
                 form: maintenance schedules are the source of truth.
                 Stored car.service data is left untouched (the payload
                 omits `service`, which the backend reads as no-change). */}
-            <FormControl fullWidth margin="dense" className="checkbox-fc">
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={available}
-                    onChange={(e) => setValue('available', e.target.checked)}
-                    color="primary"
-                  />
-                }
-                label={<>{strings.AVAILABLE}<HelpIcon text={helpStrings.CAR_C26} /></>}
-                className="checkbox-fcl"
-              />
-            </FormControl>
-
-            {/* Fleet statuses (scorecard #15): operator-set state of the car. */}
-            <FormControl fullWidth margin="dense">
-              <InputLabel>{csStrings.FLEET_STATUS}</InputLabel>
-              <Select
-                value={operationalStatus}
-                label={csStrings.FLEET_STATUS}
-                onChange={(e) => setValue('operationalStatus', e.target.value as bookcarsTypes.CarOperationalStatus)}
-              >
-                <MenuItem value={bookcarsTypes.CarOperationalStatus.InService}>{csStrings.FLEET_STATUS_IN_SERVICE}</MenuItem>
-                <MenuItem value={bookcarsTypes.CarOperationalStatus.Maintenance}>{csStrings.FLEET_STATUS_MAINTENANCE}</MenuItem>
-                <MenuItem value={bookcarsTypes.CarOperationalStatus.Stopped}>{csStrings.FLEET_STATUS_STOPPED}</MenuItem>
-              </Select>
-            </FormControl>
 
             <FormControl fullWidth margin="dense" className="checkbox-fc">
               <FormControlLabel
@@ -1198,6 +1200,8 @@ const CreateCar = () => {
                 onChange={(value) => setValue('fuelPolicy', value)}
               />
             </FormControl>
+
+            </details>
 
             <details>
               <summary>{helpStrings.ADVANCED_SECTION}</summary>

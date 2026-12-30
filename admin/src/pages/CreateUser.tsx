@@ -457,6 +457,16 @@ const CreateUser = () => {
                     </Select>
                   </FormControl>
 
+                  {/* App-shape simple client: name/contact/identity
+                      first; status, company papers, consent, address
+                      and bio behind one More fold. It force-opens
+                      when company/consent/non-active state needs it,
+                      so required company fields never hide. */}
+                  <CompactSection
+                    id="create-client-more"
+                    title={strings.MORE_OPTIONAL}
+                    forceOpen={clientType === bookcarsTypes.ClientType.Company || consentGiven || (!!clientStatus && clientStatus !== bookcarsTypes.ClientStatus.Active)}
+                  >
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.CLIENT_STATUS}<HelpIcon text={helpStrings.USER_U8} /></InputLabel>
                     <Select
@@ -545,6 +555,26 @@ const CreateUser = () => {
                       </FormControl>
                     </>
                   )}
+
+              <p className="form-help">{helpStrings.USER_U13}</p>
+                  <FormControl fullWidth margin="dense">
+                    <InputLabel>{commonStrings.LOCATION}</InputLabel>
+                    <Input
+                      {...register('location')}
+                      type="text"
+                      autoComplete="off"
+                    />
+                  </FormControl>
+
+                  <FormControl fullWidth margin="dense">
+                    <InputLabel>{commonStrings.BIO}</InputLabel>
+                    <Input
+                      {...register('bio')}
+                      type="text"
+                      autoComplete="off"
+                    />
+                  </FormControl>
+                  </CompactSection>
 
                   <CompactSection id="create-client-identity" title={commonStrings.IDENTITY}>
                   <FormControl fullWidth margin="dense">
@@ -646,24 +676,6 @@ const CreateUser = () => {
                 </FormControl>
               )}
 
-              <p className="form-help">{helpStrings.USER_U13}</p>
-                  <FormControl fullWidth margin="dense">
-                <InputLabel>{commonStrings.LOCATION}</InputLabel>
-                <Input
-                  {...register('location')}
-                  type="text"
-                  autoComplete="off"
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <InputLabel>{commonStrings.BIO}</InputLabel>
-                <Input
-                  {...register('bio')}
-                  type="text"
-                  autoComplete="off"
-                />
-              </FormControl>
 
               {supplier && (
                 <>

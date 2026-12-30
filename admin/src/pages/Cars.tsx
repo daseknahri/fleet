@@ -10,7 +10,6 @@ import env from '@/config/env.config'
 import { strings } from '@/lang/cars'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
-import { strings as trashStrings } from '@/lang/trash'
 import { strings as commonStrings } from '@/lang/common'
 import * as SupplierService from '@/services/SupplierService'
 import Layout from '@/components/Layout'
@@ -217,15 +216,9 @@ const Cars = () => {
             <div className="col-1-container">
               <Search onSubmit={handleSearch} className="search" />
 
-              {canManageFleet && (
-                <Button variant="text" size="small" onClick={() => navigate('/trash')}>
-                  {trashStrings.VIEW_TRASH}
-                </Button>
-              )}
-
               {/* Operator test 25 Dec 2026 (gap 13): the filter
                   wall is collapsed by default at every width;
-                  search, trash and the car count stay visible. */}
+                  search and the car count stay visible (Trash lives in the nav). */}
               <div className="cars-filters">
               {admin && (
                 loadingSuppliers ? (

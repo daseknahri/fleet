@@ -1138,7 +1138,10 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
         <ConfirmActionDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} onSuccess={(m) => setSuccess(m)} successMessage={confirmSuccess} />
         {loading ? <Typography>{strings.LOADING}</Typography> : (
           <>
-            <details open={currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
+            {/* App-shape: inspections open only while an inspection is
+                the next job (handover from Draft/Confirmed, return
+                from Active); closed fold in every other state. */}
+            <details open={currentLifecycle === bookcarsTypes.ContractLifecycle.Draft || currentLifecycle === bookcarsTypes.ContractLifecycle.Confirmed || currentLifecycle === bookcarsTypes.ContractLifecycle.Active ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.INSPECTIONS}</summary>
             <HelpIcon text={`${strings.HELP_INSPECTIONS} ${helpStrings.BK_H22} ${helpStrings.BK_H23} ${helpStrings.BK_H24}`} />
             {!inspections.length && <Typography color="text.secondary">{strings.EMPTY_INSPECTIONS}</Typography>}
@@ -1553,7 +1556,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               {currentLifecycle === bookcarsTypes.ContractLifecycle.Completed ? (
                 <Typography variant="body2">{strings.COMPLETED_NOTE}</Typography>
               ) : (
-                <Button variant="contained" disabled={busy || loading || !moneyKnown || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview || !!completeBlockedReason} onClick={askComplete}>{strings.COMPLETE}</Button>
+                <Button variant={currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? 'contained' : 'outlined'} disabled={busy || loading || !moneyKnown || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview || !!completeBlockedReason} onClick={askComplete}>{strings.COMPLETE}</Button>
               )}
               <HelpIcon text={`${strings.HELP_COMPLETE} ${helpStrings.BK_H28}`} />
               {currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary">{strings.COMPLETE_DISABLED_REASON}</Typography>}

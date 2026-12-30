@@ -1425,7 +1425,14 @@ const Dashboard = () => {
         resumeBody(fleetStatus, (
           <>
             <Typography component="p" className="agency-dashboard__metric-value">{String(fleetTotal)}</Typography>
-            <Typography className="agency-dashboard__metric-detail">{fleetTotal === 0 ? strings.FLEET_EMPTY : `${fleetAvailable} ${strings.AVAILABLE_CARS}`}</Typography>
+            <Typography className="agency-dashboard__metric-detail">{fleetTotal === 0 ? strings.FLEET_EMPTY : strings.FLEET_DETAIL}</Typography>
+          </>
+        )))}
+      {resumeCard('available', strings.AVAILABLE_CARS, <EventAvailableRoundedIcon />, 'green', '/cars',
+        resumeBody(fleetStatus, (
+          <>
+            <Typography component="p" className="agency-dashboard__metric-value">{String(fleetAvailable)}</Typography>
+            <Typography className="agency-dashboard__metric-detail">{strings.READY_TO_RENT}</Typography>
           </>
         )))}
       {resumeCard('on-rent', strings.ON_RENT, <KeyRoundedIcon />, 'amber', '/bookings',

@@ -23,7 +23,6 @@ import {
 import {
   Delete as TrashIcon,
   Menu as MenuIcon,
-  Mail as MailIcon,
   Notifications as NotificationsIcon,
   More as MoreIcon,
   Language as LanguageIcon,
@@ -37,7 +36,6 @@ import {
   People as UsersIcon,
   Contacts as ClientsIcon,
   InfoTwoTone as AboutIcon,
-  DescriptionTwoTone as TosIcon,
   ExitToApp as SignoutIcon,
   Flag as CountriesIcon,
   CalendarMonth as SchedulerIcon,
@@ -412,43 +410,47 @@ globalThis.clearTimeout(timer)
   // (B-A-09). About / ToS / Contact live inside the System section
   // (B-A-07). No navigation logic changed: every item still navigates
   // and then closes the drawer.
-  // Nav rethink 19 Dec (user: nav too long, with friend testing):
-  // a small agency (Owner/Manager) lives in ~8 screens daily. Those
-  // stay open at the top; money/follow-up next; fleet/people and
-  // settings/help start COLLAPSED (one tap, remembered per session,
-  // filter finds everything). Nothing was deleted: every route is
-  // still here except Notifications, which already has the header
-  // bell (duplicate entry removed). Visible rows for an owner:
-  // 29 -> 11 + 2 collapsed headers.
+  // Nav rethink 19 Dec, app-shape round 29 Dec (user: transform GA
+  // to the plain one-list shape - daily operator jobs first, depth
+  // behind More): the open Daily section is exactly the screens an
+  // operator opens every day, in job order (home, contracts, cars,
+  // clients, planning, maintenance, payments, reports, settings).
+  // Money queues (approvals / WhatsApp claims / cash journal /
+  // invoices), fleet-people and settings-help start COLLAPSED (one
+  // tap, remembered per session, filter finds everything). About /
+  // ToS / Contact left the drawer (routes unchanged, Help stays);
+  // Notifications already has the header bell. Visible rows for an
+  // owner: 9 daily + 3 collapsed headers; 29 routes in the drawer.
   const navSections: DrawerNavSection[] = [
     {
       key: 'daily',
       label: strings.SECTION_DAILY,
       items: [
         { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
-        { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true },
         { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
-        { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: showApprovals },
         { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
         { path: '/clients', label: strings.CLIENTS, icon: <ClientsIcon />, visible: showClients },
-        { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
-        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
+        { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true },
+        { path: '/maintenance', label: strings.MAINTENANCE, icon: <MaintenanceIcon />, visible: showMaintenance },
+        { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
+        { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
+        { path: '/settings', label: strings.SETTINGS, icon: <SettingsIcon />, visible: true },
       ],
     },
     {
       key: 'finance',
       label: strings.SECTION_FINANCE,
       items: [
-        { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
+        { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: showApprovals },
+        { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
+        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
-        { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
       ],
     },
     {
       key: 'fleet-people',
       label: strings.SECTION_FLEET_PEOPLE,
       items: [
-        { path: '/maintenance', label: strings.MAINTENANCE, icon: <MaintenanceIcon />, visible: showMaintenance },
         { path: '/reminders', label: strings.REMINDERS, icon: <RemindersIcon />, visible: showReminders },
         { path: '/agents', label: strings.AGENTS, icon: <AgentsIcon />, visible: showAgents },
         { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: showTeam },
@@ -463,7 +465,6 @@ globalThis.clearTimeout(timer)
       key: 'settings-help',
       label: strings.SECTION_SETTINGS_HELP,
       items: [
-        { path: '/settings', label: strings.SETTINGS, icon: <SettingsIcon />, visible: true },
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
         { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: showCommercial },
         { path: '/pricing', label: strings.PRICING, icon: <PricingIcon />, visible: !showCommercial },
@@ -472,9 +473,6 @@ globalThis.clearTimeout(timer)
         { path: '/trash', label: strings.TRASH, icon: <TrashIcon />, visible: showTrash },
         { path: '/admin-access-log', label: strings.ADMIN_ACCESS_LOG, icon: <AuditLogIcon />, visible: showAuditLog },
         { path: '/help', label: strings.HELP, icon: <AboutIcon />, visible: true },
-        { path: '/about', label: strings.ABOUT, icon: <AboutIcon />, visible: true },
-        { path: '/tos', label: strings.TOS, icon: <TosIcon />, visible: true },
-        { path: '/contact', label: strings.CONTACT, icon: <MailIcon />, visible: true },
       ],
     },
   ]
@@ -732,9 +730,9 @@ globalThis.clearTimeout(timer)
         <nav className="ga-bottom-nav" aria-label={strings.MAIN_NAVIGATION}>
           {[
             { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
-            { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true , badge: 0 },
             { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
             { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
+            { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true , badge: 0 },
           ].filter((item) => item.visible).map((item) => {
             const active = item.path === '/'
               ? location.pathname === '/' || location.pathname === '/dashboard'
