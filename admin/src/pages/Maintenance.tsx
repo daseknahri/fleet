@@ -681,7 +681,7 @@ dueParts.push(`${new Intl.NumberFormat(uiLocale()).format(dueKm)} km`)
 
   const [workOrderDialogOpen, setWorkOrderDialogOpen] = useState(false)
 
-  const [selectedWorkOrder, setSelectedWorkOrder] = useState<bookcarsTypes.MaintenanceWorkOrder | null>(null)
+  const [selectedWorkOrder] = useState<bookcarsTypes.MaintenanceWorkOrder | null>(null)
 
   const [workOrderSaving, setWorkOrderSaving] = useState(false)
 
@@ -1834,85 +1834,12 @@ return
   }
 
 
-  const workOrderStatusLabel = (status: bookcarsTypes.WorkOrderStatus) => {
-    switch (status) {
-      case bookcarsTypes.WorkOrderStatus.InProgress: return strings.WO_IN_PROGRESS
-
-      case bookcarsTypes.WorkOrderStatus.Completed: return strings.COMPLETED
-
-      case bookcarsTypes.WorkOrderStatus.Cancelled: return strings.WO_CANCELLED
-
-      default: return strings.WO_SCHEDULED
-    }
-  }
-
-
   const workOrderCarName = (workOrder: bookcarsTypes.MaintenanceWorkOrder) => {
     if (!workOrder.car || typeof workOrder.car === 'string') {
 return '—'
 }
 
     return `${workOrder.car.name || '—'}${workOrder.car.licensePlate ? ` · ${workOrder.car.licensePlate}` : ''}`
-  }
-
-
-  const openWorkOrderNew = () => {
-    setSelectedWorkOrder(null)
-
-    const defaultCategory = categories.find((category) => category.systemKey === bookcarsTypes.MaintenanceExpenseType.Maintenance && category.active)
-    setWorkOrderForm({
-      ...emptyWorkOrderForm(''),
-      category: defaultCategory?._id || '',
-      title: defaultCategory ? categoryLabel(defaultCategory) : '',
-    })
-
-    setWorkOrderFormError(false)
-
-    setWorkOrderFormErrorMessage('')
-
-    setWorkOrderDialogOpen(true)
-  }
-
-
-  const openWorkOrderEdit = (workOrder: bookcarsTypes.MaintenanceWorkOrder, complete = false) => {
-    setSelectedWorkOrder(workOrder)
-
-    setWorkOrderForm({
-
-      car: typeof workOrder.car === 'string' ? workOrder.car : workOrder.car?._id || '',
-
-      schedule: !workOrder.schedule ? '' : typeof workOrder.schedule === 'string' ? workOrder.schedule : workOrder.schedule._id || '',
-
-      title: workOrder.title,
-
-      type: workOrder.type,
-
-      category: !workOrder.category
-        ? categories.find((category) => category.systemKey === workOrder.type)?._id || ''
-        : typeof workOrder.category === 'string' ? workOrder.category : workOrder.category._id || '',
-
-      // Complete button in the row (fullproc C): same form, status
-      // already Completed - check dates/odometer, Save closes the
-      // job + schedule and opens the bill form as before.
-      status: complete ? bookcarsTypes.WorkOrderStatus.Completed : workOrder.status,
-
-      scheduledStart: new Date(workOrder.scheduledStart).toISOString().slice(0, 10),
-
-      scheduledEnd: new Date(workOrder.scheduledEnd).toISOString().slice(0, 10),
-
-      odometer: workOrder.odometer === undefined ? '' : String(workOrder.odometer),
-
-      vendor: workOrder.vendor || '',
-
-      note: workOrder.note || '',
-
-    })
-
-    setWorkOrderFormError(false)
-
-    setWorkOrderFormErrorMessage('')
-
-    setWorkOrderDialogOpen(true)
   }
 
 
@@ -2641,47 +2568,11 @@ return rank(a) - rank(b)
         </Accordion>
         )}
 
-        {canReadExpenses && tab === 'to-pay' && (<>
-        <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
-          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
-            <Typography component="h2">{strings.WORK_ORDERS} · {workOrders.length}</Typography>
-          </AccordionSummary>
-          <AccordionDetails className="agency-maintenance__collapse-body">
-          <p className="agency-maintenance__hint">{strings.GARAGE_JOBS_HINT}</p>
-
-          {canManageExpenses && <div className="agency-maintenance__collapse-actions">
-            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openWorkOrderNew} disabled={cars.length === 0}>{strings.ADD_WORK_ORDER}</Button>
-          </div>}
-
-          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => {
-            const open = workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled
-            return (
-              <MoneyCard
-                key={workOrder._id}
-                title={workOrder.title}
-                statusLabel={`${workOrderStatusLabel(workOrder.status)}${workOrder.stale ? ` · ${strings.STALE}` : ''}`}
-                status={open ? 'unpaid' : 'neutral'}
-                date={<bdi dir="ltr">{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</bdi>}
-                pairs={[{ label: strings.LINKED_EXPENSES, value: String(workOrder.expenseCount || 0) }]}
-                linked={<bdi dir="ltr">{workOrderCarName(workOrder)}</bdi>}
-                money={formatAmount(workOrder.expenseTotal || 0)}
-                moneyLabel={strings.LINKED_EXPENSES}
-                primaryLabel={canManageExpenses ? (open ? strings.COMPLETE_JOB : strings.EDIT) : undefined}
-                onPrimary={canManageExpenses ? () => openWorkOrderEdit(workOrder, open) : undefined}
-                actions={canManageExpenses ? (<>
-                  {open && (
-                    <IconButton size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)} sx={{ width: 44, height: 44 }}><EditRoundedIcon /></IconButton>
-                  )}
-                  <IconButton size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} sx={{ width: 44, height: 44 }} onClick={() => {
-                    setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false)
-                  }}><DeleteOutlineRoundedIcon /></IconButton>
-                </>) : undefined}
-              />
-            )
-          })}
-          </AccordionDetails>
-        </Accordion>
-        </>)}
+        {/* Exact shell (29 Dec): work orders are removed from the
+            operator surface - a rental agency does not run garage
+            job cards here. Existing work-order records, the API and
+            expense linking stay untouched (money truth); maintenance
+            is plan + expense, nothing else. */}
         {canReadExpenses && tab === 'history' && (<>
         <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
           <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>

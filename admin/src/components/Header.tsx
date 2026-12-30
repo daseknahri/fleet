@@ -27,11 +27,9 @@ import {
   More as MoreIcon,
   Language as LanguageIcon,
   Settings as SettingsIcon,
-  Dashboard as DashboardIcon,
   CorporateFare as SuppliersIcon,
   LocationOn as LocationsIcon,
   DirectionsCar as CarsIcon,
-  EventNote as BookingsIcon,
   Build as MaintenanceIcon,
   People as UsersIcon,
   Contacts as ClientsIcon,
@@ -42,10 +40,8 @@ import {
   AccountBalance as BankDetailsIcon,
   MonetizationOn as PricingIcon,
   Payments as PaymentsIcon,
-  AccountBalanceWallet as CashJournalIcon,
   FactCheck as ApprovalsIcon,
   Receipt as InvoicesIcon,
-  SupportAgent as AgentsIcon,
   NotificationsActive as RemindersIcon,
   UploadFile as ImportsIcon,
   History as AuditLogIcon,
@@ -57,6 +53,15 @@ import {
   ExpandLess as ExpandLessIcon,
   ExpandMore as ExpandMoreIcon,
   Checklist as SetupIcon,
+  Home as HomeIcon,
+  FolderOpen as ManagementIcon,
+  Handshake as PartnersIcon,
+  Description as ContractsIcon,
+  ReceiptLong as ExpensesIcon,
+  TrendingUp as RevenuesIcon,
+  Shield as DepositsIcon,
+  CarRental as VehiclePaymentsIcon,
+  RequestQuote as RecoveryIcon,
 } from '@mui/icons-material'
 import { useNavigate, useLocation } from 'react-router-dom'
 import * as bookcarsTypes from ':bookcars-types'
@@ -83,7 +88,7 @@ interface HeaderProps {
 }
 
 // B-C1 (B-A-04): session key for the collapsed drawer sections.
-const DRAWER_COLLAPSED_KEY = 'ga:drawer-collapsed'
+const DRAWER_COLLAPSED_KEY = 'ga:drawer-collapsed-v2'
 
 // B-C1 (B-A-08): accent-insensitive match so typing "parametres" finds
 // "Paramètres" (and Arabic / case variants match as-is).
@@ -95,6 +100,8 @@ interface DrawerNavItem {
   icon: React.ReactNode
   visible: boolean
   badge?: number
+  // Exact shell (29 Dec): Logout is an action, not a route.
+  action?: () => void
 }
 
 interface DrawerNavSection {
@@ -156,6 +163,8 @@ const Header = ({
   const [bankDetails, setBankDetails] = useState<bookcarsTypes.BankDetails | null>(null)
   // B-C1 (B-A-13): mobile search row toggle.
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
+  // Exact shell: floating Search panel (desktop + mobile).
+  const [floatingSearchOpen, setFloatingSearchOpen] = useState(false)
   // B-C1 (B-A-08): in-drawer filter over the nav items.
   const [drawerFilter, setDrawerFilter] = useState('')
   const [moneyBadge, setMoneyBadge] = useState(0)
@@ -163,10 +172,10 @@ const Header = ({
   const [collapsedSections, setCollapsedSections] = useState<string[]>(() => {
     try {
       const saved = window.sessionStorage.getItem(DRAWER_COLLAPSED_KEY)
-      return saved ? (JSON.parse(saved) as string[]) : ['finance', 'fleet-people', 'settings-help']
+      return saved ? (JSON.parse(saved) as string[]) : ['more-tools']
     } catch {
       // Session storage unavailable — rare sections start collapsed.
-      return ['finance', 'fleet-people', 'settings-help']
+      return ['more-tools']
     }
   })
 
@@ -347,6 +356,7 @@ const Header = ({
   // mobile search row again.
   useEffect(() => {
     setMobileSearchOpen(false)
+    setFloatingSearchOpen(false)
   }, [location.pathname])
 
   // R18 — bottom-nav money badge: WhatsApp claims + pending refunds.
@@ -403,68 +413,64 @@ globalThis.clearTimeout(timer)
     return () => document.body.classList.remove('ga-has-bottom-nav')
   }, [isSignedIn])
 
-  // B-C1 (B-A-01/02/04/05/07/09): the drawer is now data-driven —
-  // ListItemButton items (keyboard-operable, with a `selected` active
-  // state), grouped into collapsible sections, with distinct icons for
-  // Imports (B-A-03) and Clients (B-A-05) and a Notifications entry
-  // (B-A-09). About / ToS / Contact live inside the System section
-  // (B-A-07). No navigation logic changed: every item still navigates
-  // and then closes the drawer.
-  // Nav rethink 19 Dec, app-shape round 29 Dec (user: transform GA
-  // to the plain one-list shape - daily operator jobs first, depth
-  // behind More): the open Daily section is exactly the screens an
-  // operator opens every day, in job order (home, contracts, cars,
-  // clients, planning, maintenance, payments, reports, settings).
-  // Money queues (approvals / WhatsApp claims / cash journal /
-  // invoices), fleet-people and settings-help start COLLAPSED (one
-  // tap, remembered per session, filter finds everything). About /
-  // ToS / Contact left the drawer (routes unchanged, Help stays);
-  // Notifications already has the header bell. Visible rows for an
-  // owner: 9 daily + 3 collapsed headers; 29 routes in the drawer.
+  // Exact shell (29 Dec, Car-Pro-shaped, our own words/code): the
+  // drawer top level is exactly Home, Management (expanded, items in
+  // operator order), Schedule, Settings, Logout. Every GA-only depth
+  // screen (approvals, WhatsApp claims, invoices, reminders, team,
+  // locations, imports, setup, trash, audit, help...) folds into one
+  // collapsed "More tools" section - routes and permission gates are
+  // unchanged, nothing is deleted, the operator just never meets the
+  // taxonomy first. Clients left the drawer: it is a floating button
+  // (with Search), like the reference shell. Cheques has no GA
+  // surface yet, so no fake door is shown; vehicle loan instalments
+  // live in Expenses (to-pay), which is where Vehicle payments lands.
+  const primaryNavBefore: DrawerNavItem[] = [
+    { path: '/', label: strings.HOME, icon: <HomeIcon />, visible: true },
+  ]
+  const primaryNavAfter: DrawerNavItem[] = [
+    { path: '/calendar', label: strings.SCHEDULE, icon: <SchedulerIcon />, visible: true },
+    { path: '/settings', label: strings.SETTINGS, icon: <SettingsIcon />, visible: true },
+    {
+      path: '/sign-out',
+      label: strings.SIGN_OUT,
+      icon: <SignoutIcon />,
+      visible: true,
+      action: () => {
+        void handleSignout()
+      },
+    },
+  ]
   const navSections: DrawerNavSection[] = [
     {
-      key: 'daily',
-      label: strings.SECTION_DAILY,
+      key: 'management',
+      label: strings.MANAGEMENT,
       items: [
-        { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
-        { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
-        { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
-        { path: '/clients', label: strings.CLIENTS, icon: <ClientsIcon />, visible: showClients },
-        { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true },
-        { path: '/maintenance', label: strings.MAINTENANCE, icon: <MaintenanceIcon />, visible: showMaintenance },
-        { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
+        { path: '/cars', label: strings.VEHICLES, icon: <CarsIcon />, visible: true },
+        { path: '/agents', label: strings.PARTNERS, icon: <PartnersIcon />, visible: showAgents },
+        { path: '/bookings', label: strings.CONTRACTS, icon: <ContractsIcon />, visible: true },
+        { path: '/maintenance?tab=to-pay', label: strings.MAINTENANCE_PLAN, icon: <MaintenanceIcon />, visible: showMaintenance },
+        { path: '/expenses', label: strings.EXPENSES, icon: <ExpensesIcon />, visible: showMaintenance },
+        { path: '/caisse', label: strings.MY_REVENUES, icon: <RevenuesIcon />, visible: showCash },
+        { path: '/payments?tab=cautions', label: strings.DEPOSITS, icon: <DepositsIcon />, visible: showPayments, badge: moneyBadge },
         { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
-        { path: '/settings', label: strings.SETTINGS, icon: <SettingsIcon />, visible: true },
+        { path: '/expenses?tab=to-pay', label: strings.VEHICLE_PAYMENTS, icon: <VehiclePaymentsIcon />, visible: showMaintenance },
+        { path: '/payments', label: strings.RECOVERY, icon: <RecoveryIcon />, visible: showPayments },
       ],
     },
     {
-      key: 'finance',
-      label: strings.SECTION_FINANCE,
+      key: 'more-tools',
+      label: strings.MORE_TOOLS,
       items: [
         { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: showApprovals },
         { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
-        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
-      ],
-    },
-    {
-      key: 'fleet-people',
-      label: strings.SECTION_FLEET_PEOPLE,
-      items: [
         { path: '/reminders', label: strings.REMINDERS, icon: <RemindersIcon />, visible: showReminders },
-        { path: '/agents', label: strings.AGENTS, icon: <AgentsIcon />, visible: showAgents },
         { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: showTeam },
         { path: '/locations', label: strings.LOCATIONS, icon: <LocationsIcon />, visible: true },
         { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: showCommercial },
         { path: '/imports', label: strings.IMPORTS, icon: <ImportsIcon />, visible: showImports },
         { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: showPlatformOnly },
         { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: showPlatformOnly },
-      ],
-    },
-    {
-      key: 'settings-help',
-      label: strings.SECTION_SETTINGS_HELP,
-      items: [
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
         { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: showCommercial },
         { path: '/pricing', label: strings.PRICING, icon: <PricingIcon />, visible: !showCommercial },
@@ -608,6 +614,20 @@ globalThis.clearTimeout(timer)
                 </div>
                 <Divider />
                 <List disablePadding>
+                  {primaryNavBefore.filter((item) => item.visible && navItemMatches(item.label)).map((item) => (
+                    <ListItem disablePadding key={item.path}>
+                      <ListItemButton
+                        selected={location.pathname === '/' || location.pathname === '/dashboard'}
+                        onClick={() => {
+                          navigate(item.path)
+                          handleSideMenuClose()
+                        }}
+                      >
+                        <ListItemIcon>{item.icon}</ListItemIcon>
+                        <ListItemText primary={item.label} />
+                      </ListItemButton>
+                    </ListItem>
+                  ))}
                   {navSections.map((section) => {
                     const visibleItems = section.items.filter((item) => item.visible && navItemMatches(item.label))
                     if (visibleItems.length === 0) {
@@ -629,7 +649,7 @@ globalThis.clearTimeout(timer)
                             {visibleItems.map((item) => (
                               <ListItem disablePadding key={item.path}>
                                 <ListItemButton
-                                  selected={location.pathname === item.path}
+                                  selected={location.pathname === item.path.split('?')[0] && (item.path === '/payments' ? !location.search.includes('tab=cautions') : item.path !== '/expenses' || !location.search.includes('tab=to-pay'))}
                                   onClick={() => {
                                     navigate(item.path)
                                     handleSideMenuClose()
@@ -652,6 +672,24 @@ globalThis.clearTimeout(timer)
                       </React.Fragment>
                     )
                   })}
+                  {primaryNavAfter.filter((item) => item.visible && navItemMatches(item.label)).map((item) => (
+                    <ListItem disablePadding key={item.path}>
+                      <ListItemButton
+                        selected={location.pathname === item.path}
+                        onClick={() => {
+                          handleSideMenuClose()
+                          if (item.action) {
+                            item.action()
+                          } else {
+                            navigate(item.path)
+                          }
+                        }}
+                      >
+                        <ListItemIcon>{item.icon}</ListItemIcon>
+                        <ListItemText primary={item.label} />
+                      </ListItemButton>
+                    </ListItem>
+                  ))}
                 </List>
               </div>
             </Drawer>
@@ -728,35 +766,71 @@ globalThis.clearTimeout(timer)
       {renderLanguageMenu}
       {isSignedIn && (
         <nav className="ga-bottom-nav" aria-label={strings.MAIN_NAVIGATION}>
-          {[
-            { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
-            { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
-            { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
-            { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true , badge: 0 },
-          ].filter((item) => item.visible).map((item) => {
-            const active = item.path === '/'
-              ? location.pathname === '/' || location.pathname === '/dashboard'
-              : location.pathname.startsWith(item.path)
-            return (
-              <button
-                key={item.path}
-                type="button"
-                className={`ga-bottom-nav__item${active ? ' ga-bottom-nav__item--active' : ''}`}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => navigate(item.path)}
-              >
-                {item.badge ? <Badge badgeContent={item.badge} color="error">{item.icon}</Badge> : item.icon}
-                <span>{item.label}</span>
-              </button>
-            )
-          })}
-          <button type="button" className="ga-bottom-nav__item" onClick={handleSideMenuOpen}>
+          <button
+            type="button"
+            className={`ga-bottom-nav__item${location.pathname === '/' || location.pathname === '/dashboard' ? ' ga-bottom-nav__item--active' : ''}`}
+            aria-current={location.pathname === '/' || location.pathname === '/dashboard' ? 'page' : undefined}
+            onClick={() => navigate('/')}
+          >
+            <HomeIcon />
+            <span>{strings.HOME}</span>
+          </button>
+          <button type="button" className="ga-bottom-nav__item" onClick={handleSideMenuOpen} aria-label={strings.MANAGEMENT}>
             {(moneyBadge + notificationCount) > 0 ? (
-              <Badge badgeContent={moneyBadge + notificationCount} color="error"><MenuIcon /></Badge>
-            ) : <MenuIcon />}
-            <span>{strings.MORE}</span>
+              <Badge badgeContent={moneyBadge + notificationCount} color="error"><ManagementIcon /></Badge>
+            ) : <ManagementIcon />}
+            <span>{strings.MANAGEMENT}</span>
+          </button>
+          <button
+            type="button"
+            className={`ga-bottom-nav__item${location.pathname.startsWith('/calendar') || location.pathname.startsWith('/scheduler') ? ' ga-bottom-nav__item--active' : ''}`}
+            aria-current={location.pathname.startsWith('/calendar') ? 'page' : undefined}
+            onClick={() => navigate('/calendar')}
+          >
+            <SchedulerIcon />
+            <span>{strings.SCHEDULE}</span>
+          </button>
+          <button
+            type="button"
+            className={`ga-bottom-nav__item${location.pathname.startsWith('/settings') ? ' ga-bottom-nav__item--active' : ''}`}
+            aria-current={location.pathname.startsWith('/settings') ? 'page' : undefined}
+            onClick={() => navigate('/settings')}
+          >
+            <SettingsIcon />
+            <span>{strings.SETTINGS}</span>
           </button>
         </nav>
+      )}
+      {isSignedIn && (
+        <div className="ga-floating-actions">
+          {floatingSearchOpen && (
+            <div className="ga-floating-search" id="ga-floating-search">
+              <GlobalSearch />
+            </div>
+          )}
+          <button
+            type="button"
+            className="ga-floating-btn"
+            aria-label={globalSearchStrings.SEARCH_LABEL}
+            aria-expanded={floatingSearchOpen}
+            aria-controls="ga-floating-search"
+            onClick={() => setFloatingSearchOpen((prev) => !prev)}
+          >
+            <SearchIcon />
+            <span>{strings.SEARCH}</span>
+          </button>
+          {showClients && (
+            <button
+              type="button"
+              className="ga-floating-btn ga-floating-btn-clients"
+              aria-label={strings.CLIENTS}
+              onClick={() => navigate('/clients')}
+            >
+              <ClientsIcon />
+              <span>{strings.CLIENTS}</span>
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
