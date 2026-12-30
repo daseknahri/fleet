@@ -147,9 +147,24 @@ docker run -d --name $mongoName -p "127.0.0.1:${MongoPort}:27017" mongo:7.0.12 -
 if ($LASTEXITCODE -ne 0) { Write-Output 'FAIL: mongo container did not start'; exit 1 }
 docker run -d --name $redisName -p "127.0.0.1:${RedisPort}:6379" redis:7-alpine | Out-Null
 if ($LASTEXITCODE -ne 0) { docker rm -f $mongoName | Out-Null; Write-Output 'FAIL: redis container did not start'; exit 1 }
-Start-Sleep -Seconds 4
+# R36 integrator: fixed sleeps lose under parallel laptop load (mongod
+# not yet accepting -> rs.initiate ECONNREFUSED -> every DB suite fails
+# 'not primary'). Poll for readiness instead, bounded.
+$mongoReady = $false
+foreach ($attempt in 1..60) {
+  $ping = docker exec $mongoName mongosh --quiet --eval 'db.runCommand({ping:1}).ok' 2>$null
+  if ("$ping" -match '1') { $mongoReady = $true; break }
+  Start-Sleep -Seconds 2
+}
+if (-not $mongoReady) { docker rm -f $mongoName $redisName 2>$null | Out-Null; Write-Output 'FAIL: mongo did not become ready in 120s'; exit 1 }
 docker exec $mongoName mongosh --quiet --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]})" | Out-Null
-Start-Sleep -Seconds 6
+$rsReady = $false
+foreach ($attempt in 1..60) {
+  $primary = docker exec $mongoName mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>$null
+  if ("$primary" -match 'true') { $rsReady = $true; break }
+  Start-Sleep -Seconds 2
+}
+if (-not $rsReady) { docker rm -f $mongoName $redisName 2>$null | Out-Null; Write-Output 'FAIL: mongo replica set did not elect a primary in 120s'; exit 1 }
 Write-Output "mongo rs ok=$(docker exec $mongoName mongosh --quiet --eval 'rs.status().ok') redis=$(docker exec $redisName redis-cli ping)"
 
 try {
