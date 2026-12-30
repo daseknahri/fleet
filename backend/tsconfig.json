@@ -150,6 +150,7 @@
     "__tests__/bookingPickerSearch20261229.test.ts",
     "__tests__/r26BidiMail20261229.test.ts",
     "__tests__/r29RestoreListsWhatsApp20261229.test.ts",
+    "__tests__/gaR31DatesBrand20261229.test.ts",
     "dist",
     "node_modules"
   ],
