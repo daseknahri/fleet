@@ -511,8 +511,8 @@ describe('owner lane B: supercategories', () => {
     expect(due).toContain('PAPER_FILED')
     expect(due).toContain('PAPER_REPLACE')
     const section = read('admin/src/components/CarExpensesSection.tsx')
-    expect(section).toContain('SUPER_PAPER')
-    expect(section).toContain('SUPER_CREDIT')
-    expect(section).toContain('SUPER_OTHERS')
+    // Exact-copy lane C: one list, kind derives from supercategory.
+    expect(section).toContain('form.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper')
+    expect(section).toContain('form.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit')
   })
 })

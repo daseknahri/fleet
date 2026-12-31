@@ -166,10 +166,9 @@ describe('E2E-A wiring: dialogs use the guards (no silent Number() money)', () =
     expect(read('../admin/src/pages/WhatsAppPayments.tsx')).toContain('isMoneyValue')
   })
 
-  it('maintenance same-day work order, contract readings, delivery phone and booking commission', () => {
+  it('contract readings, delivery phone and booking commission (work-order door removed, exact-copy)', () => {
     const maintenance = read('../admin/src/pages/Maintenance.tsx')
-    expect(maintenance).toContain('dateRangeValid(workOrderForm.scheduledStart, workOrderForm.scheduledEnd)')
-    expect(maintenance).not.toContain('scheduledStart}T12:00:00`) >= new Date')
+    expect(maintenance).not.toContain('workOrderForm')
     expect(read('../admin/src/components/ContractOperations.tsx')).toContain('inspectionReadingsValid')
     expect(read('../admin/src/components/DeliveryFields.tsx')).toContain('isPlausiblePhone(leg.phone)')
     expect(read('../admin/src/pages/CreateBooking.tsx')).toContain('isCommissionValueValid')

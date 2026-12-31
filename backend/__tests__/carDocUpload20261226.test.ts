@@ -47,11 +47,14 @@ describe('car document upload + one-line papers (26 Dec 2026)', () => {
     expect(ui).toContain('openAuthenticatedDocument')
   })
 
-  test('CSS: one line, 44px targets, RTL logical, chips kept for Due only', () => {
+  test('CSS: one line, 44px targets, RTL logical, Due uses MoneyCard not chips', () => {
     const css = read('admin/src/assets/css/car-media.css')
-    // Chip styles stay for the Due list (RecurringObligations).
+    // Exact-copy lane C: Due rows are MoneyCards (status chip inside
+    // the card grammar); car-paper-chip markup is gone everywhere.
     expect(css).toContain('.car-paper-chip')
-    expect(read('admin/src/components/RecurringObligations.tsx')).toContain('car-paper-chip')
+    const due = read('admin/src/components/RecurringObligations.tsx')
+    expect(due).toContain('MoneyCard')
+    expect(due).not.toContain('car-paper-chip')
     expect(css).toMatch(/\.car-paper-row \{[^}]*flex-wrap: nowrap/)
     expect(css).toMatch(/\.car-paper-row \{[^}]*min-height: 44px/)
     expect(css).toContain('.car-paper-dot')

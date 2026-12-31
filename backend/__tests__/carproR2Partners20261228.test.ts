@@ -28,8 +28,8 @@ describe('loan schedule parser prototype (review-before-save)', () => {
   it('parses ISO dates and warns instead of inventing on bad rows', () => {
     const result = parseLoanScheduleText('2027-03-01 2450.00\n01/03/2027 2450,00 1000,00 100,00')
     expect(result.rows).toHaveLength(2)
-    expect(result.warnings.join(' ')).toMatch(/Duplicate due date/)
-    expect(result.warnings.join(' ')).toMatch(/Principal \+ interest/)
+    expect(result.warnings.map((w) => w.code)).toContain('duplicate-date')
+    expect(result.warnings.map((w) => w.code)).toContain('split-mismatch')
   })
 
   it('empty/garbage text yields zero rows and a warning, never rows', () => {
@@ -41,7 +41,7 @@ describe('loan schedule parser prototype (review-before-save)', () => {
 
   it('preview endpoint writes nothing (no model writes in handler)', () => {
     const controller = read('src/controllers/recurringObligationController.ts')
-    const handler = controller.slice(controller.indexOf('loanImportPreview'))
+    const handler = controller.slice(controller.indexOf('loanImportPreview'), controller.indexOf('loanDetail', controller.indexOf('loanImportPreview')))
     expect(handler).toContain('parseLoanScheduleText')
     expect(handler).not.toMatch(/\.create\(|\.save\(|findOneAndUpdate|updateOne/)
   })

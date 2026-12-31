@@ -52,9 +52,10 @@ describe('exact shell: Home / Management / Schedule / Settings / Logout', () => 
     }
   })
 
-  test('drawer sections hold 11 management + 18 more-tools rows', () => {
+  test('drawer sections hold 11 management + 19 more-tools rows', () => {
     expect(management.match(/\{ path:/g)).toHaveLength(11)
-    expect(moreTools.match(/\{ path:/g)).toHaveLength(18)
+    expect(moreTools.match(/\{ path:/g)).toHaveLength(19)
+    expect(moreTools).toContain("path: '/pricing-catalog'")
     expect(header).toContain("path: '/'")
     expect(header).toContain("path: '/calendar'")
     expect(header).toContain("path: '/settings'")

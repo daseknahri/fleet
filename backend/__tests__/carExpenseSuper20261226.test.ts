@@ -46,7 +46,8 @@ describe('supercategory model', () => {
     expect(ctrl).toContain('superCategory')
     expect(ctrl).toContain('paperFiled')
     const ui = read('admin/src/components/RecurringObligations.tsx')
-    expect(ui).toContain('SUPER_PAPER')
+    expect(ui).toContain('CarExpenseSuperCategory.Paper')
+    expect(ui).toContain('isPaperPayItem')
     expect(ui).toContain('PAPER_FILED')
     expect(ui).toContain('PAPER_REPLACE')
   })
@@ -130,11 +131,13 @@ describe('expiry rules', () => {
 })
 
 describe('car detail + compact RTL UI', () => {
-  test('expenses page edits grouped Paper/Credit/Others; car form links there, no embedded section', () => {
+  test('expenses page one list, kind from supercategory Paper/Credit/Recurrent; car form links there, no embedded section', () => {
     const section = read('admin/src/components/CarExpensesSection.tsx')
-    expect(section).toContain('SUPER_PAPER')
-    expect(section).toContain('SUPER_CREDIT')
-    expect(section).toContain('SUPER_OTHERS')
+    // Exact-copy lane C: ONE list (no Paper/Credit group headers);
+    // the add/edit kind still derives from the supercategory.
+    expect(section).toContain('form.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper')
+    expect(section).toContain('form.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit')
+    expect(section).toContain('NO_EXPENSES_GROUP')
     expect(section).toContain('/maintenance')
     // 27 Dec expense-simple dedup: car form is identity only; the grouped
     // section lives on the Expenses (Maintenance) page, car form links to it.

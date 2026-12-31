@@ -224,7 +224,7 @@ describe('delivery to customer', () => {
     })
     expect(created.body.price).toBe(250)
     const id = created.body._id
-    const to = new Date(Date.now() + 13 * DAY)
+    const to = new Date(new Date(created.body.to).getTime() + DAY)
     const amended = await appRequest(app).post(`/api/bookings/${id}/amend`)
       .set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ to, reason: 'Client extends one day' })
