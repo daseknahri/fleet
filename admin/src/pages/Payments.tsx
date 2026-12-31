@@ -27,6 +27,7 @@ import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { formatAmount as formatSharedAmount, formatAmountForLanguage, formatDate as formatAgencyDate, formatDateForLanguage, MAX_MONEY_AMOUNT } from '@/utils/format'
+import env from '@/config/env.config'
 import { buildWhatsAppUrl, clientTemplate, formatTemplate } from '@/utils/whatsapp'
 import { strings as dashboardStrings } from '@/lang/dashboard'
 import BookingPickerAutocomplete from '@/components/BookingPickerAutocomplete'
@@ -930,8 +931,8 @@ const Payments = () => {
     const message = formatTemplate(clientTemplate(strings, 'WA_CHASE_MSG', clientLanguage), {
       client: customerName(row.booking),
       reference: bookingLabel(row.booking),
-      amount: formatAmountForLanguage(row.outstandingBalance + row.depositDue, row.currency || 'MAD', clientLanguage),
-      currency: row.currency || 'MAD',
+      amount: formatAmountForLanguage(row.outstandingBalance + row.depositDue, row.currency || env.CURRENCY, clientLanguage),
+      currency: row.currency || env.CURRENCY,
       due: due ? formatDateForLanguage(new Date(due), clientLanguage) : '—',
     })
     return buildWhatsAppUrl(phone, message)

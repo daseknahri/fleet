@@ -17,6 +17,7 @@ import { damageZoneLabel } from '@/utils/damageZones'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatDateTime as formatAgencyDateTime, formatAmount, formatDateForLanguage, MAX_MONEY_AMOUNT } from '@/utils/format'
+import env from '@/config/env.config'
 import { inspectionReadingsValid } from '@/utils/formValidation'
 import { distinctReceivedCount, isQrExpired, mergePhoneMedia, qrLegSwitchNeedsWarning } from '@/utils/qrPhoneMedia'
 import { depositCollectionState, isLowFuel, proofUiVisibility } from '@/utils/bookingTruth'
@@ -196,7 +197,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
   // reload never overwrites readings the operator already typed.
   const [prefillHint, setPrefillHint] = useState('')
   const readingsTouchedRef = useRef(false)
-  const [chargeForm, setChargeForm] = useState({ type: bookcarsTypes.ContractChargeType.Damage as bookcarsTypes.ContractChargeType, amount: '', currency: 'MAD', reason: '' })
+  const [chargeForm, setChargeForm] = useState({ type: bookcarsTypes.ContractChargeType.Damage as bookcarsTypes.ContractChargeType, amount: '', currency: env.CURRENCY, reason: '' })
   const [busy, setBusy] = useState(false)
   // Final-verify 23 Dec: synchronous lock (state-only busy let a
   // same-tick double tap duplicate Add Charge / Snapshot / settlement).
@@ -749,7 +750,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
       // Charge currency is locked to the booking currency: totals
       // sum charge amounts as booking-currency money, so a free
       // MAD/EUR/USD choice silently mixes currencies.
-      await ContractOperationService.createCharge(bookingId, { ...chargeForm, amount: Number(chargeForm.amount), currency: money?.currency || 'MAD', idempotencyKey: chargeKeyRef.current }, supplierId)
+      await ContractOperationService.createCharge(bookingId, { ...chargeForm, amount: Number(chargeForm.amount), currency: money?.currency || env.CURRENCY, idempotencyKey: chargeKeyRef.current }, supplierId)
       chargeKeyRef.current = ''
       setSuccess(strings.SUCCESS_CHARGES_CREATED)
       setChargeForm({ ...chargeForm, amount: '', reason: '' })
@@ -949,7 +950,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
   const depositState = depositCollectionState(plannedDepositAmount, heldAuto, depositDispositionKind)
   const moneyModel = () => reservationMoney(actualRent, approvedTotal, money?.paidRent ?? 0, money?.chargeCash ?? 0, heldAuto)
   const model = moneyModel()
-  const cur = money?.currency || 'MAD'
+  const cur = money?.currency || env.CURRENCY
   // Money unknown is not money zero: when the money row could not be
   // read, due/paid/deposit figures are unknown (never 0.00, never
   // "no deposit") and completing is disabled until it loads.
@@ -1061,7 +1062,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
       title: strings.CONFIRM_SETTLEMENT,
       body: strings.CONFIRM_CREATE_CHARGES_BODY
         .replace('{count}', String(selected.length))
-        .replace('{amount}', formatAmount(selected.reduce((sum, l) => sum + Number(l.amount || 0), 0), preview?.currency || 'MAD')).replace(' {currency}', ''),
+        .replace('{amount}', formatAmount(selected.reduce((sum, l) => sum + Number(l.amount || 0), 0), preview?.currency || env.CURRENCY)).replace(' {currency}', ''),
       confirmLabel: strings.CONFIRM_SETTLEMENT,
       onConfirm: async () => { await confirmSettlement() },
     }, strings.SUCCESS_CHARGES_CREATED)

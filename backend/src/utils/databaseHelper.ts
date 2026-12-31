@@ -40,6 +40,9 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import Quote from '../models/Quote'
 import MaintenanceCategory from '../models/MaintenanceCategory'
 import RecurringObligation from '../models/RecurringObligation'
+import ApiKey from '../models/ApiKey'
+import WebhookEndpoint from '../models/WebhookEndpoint'
+import WebhookDelivery from '../models/WebhookDelivery'
 import * as databaseTTLHelper from './databaseTTLHelper'
 import * as databaseLangHelper from './databaseLangHelper'
 import * as settingController from '../controllers/settingController'
@@ -418,6 +421,12 @@ export const models = defineModels([
   // its indexes at boot (supplier/car/kind + category), same reason
   // as MaintenanceCategory above.
   RecurringObligation,
+  // R36 (gap-hunt #7): registered so initialize() builds the
+  // unique ApiKey prefix index + delivery retry/log indexes at
+  // boot (autoIndex does not run in this runtime).
+  ApiKey,
+  WebhookEndpoint,
+  WebhookDelivery,
 ] as const)
 
 /**

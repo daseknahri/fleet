@@ -23,6 +23,7 @@ import { avatarImageUrls } from '@/utils/publicImage'
 import { strings as commonStrings } from '@/lang/common'
 
 import SupplierLogo from '@/components/SupplierLogo'
+import { fieldA11yProps } from '@/utils/fieldA11yCore'
 import '@/assets/css/multiple-select.css'
 
 interface MultipleSelectProps {
@@ -31,6 +32,10 @@ interface MultipleSelectProps {
   selectedOptions?: any[]
   key?: string
   required?: boolean
+  // R35 (gap-hunt #2): caller error/helper wiring
+  // (fieldA11yCore: describedby/invalid/errormessage).
+  error?: boolean
+  helperText?: React.ReactNode
   options?: any[]
   ListboxProps?: (React.HTMLAttributes<HTMLUListElement> & {
     sx?: SxProps<Theme> | undefined
@@ -68,6 +73,8 @@ const MultipleSelect = ({
   selectedOptions,
   key,
   required,
+  error,
+  helperText,
   options,
   ListboxProps,
   loading,
@@ -151,6 +158,14 @@ const MultipleSelect = ({
         renderInput={(params) => {
           const { inputProps } = params
           inputProps.autoComplete = 'off'
+          // R35 (gap-hunt #2): caller error/helper wins over the
+          // built-in required error; both are associated via
+          // describedby/invalid/errormessage (fieldA11yCore).
+          const requiredError = !!(required && showRequiredError && values.length === 0)
+          const effectiveError = error || requiredError
+          const effectiveHelperText = helperText ?? (requiredError ? commonStrings.REQUIRED : undefined)
+          const a11y = fieldA11yProps(params.id, { error: effectiveError, helperText: effectiveHelperText })
+          Object.assign(inputProps, a11y.inputProps)
           inputProps.onInvalid = (e) => {
             e.preventDefault()
             if (required) {
@@ -167,6 +182,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={effectiveError}
+                helperText={effectiveHelperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -197,6 +214,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={effectiveError}
+                helperText={effectiveHelperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -223,6 +242,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={effectiveError}
+                helperText={effectiveHelperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -247,6 +268,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={effectiveError}
+                helperText={effectiveHelperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -273,6 +296,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={effectiveError}
+                helperText={effectiveHelperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -302,8 +327,8 @@ const MultipleSelect = ({
               label={label}
               variant={variant || 'outlined'}
               required={required && values && values.length === 0}
-              error={!!(required && showRequiredError && values.length === 0)}
-              helperText={required && showRequiredError && values.length === 0 ? commonStrings.REQUIRED : undefined}
+              error={effectiveError}
+              helperText={effectiveHelperText}
             />
           )
         }}

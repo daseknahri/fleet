@@ -2,6 +2,8 @@ import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 import { normalizePhone } from '../utils/clientAttention'
+import { bookingSummary } from '../utils/outboundApi'
+import { emitWebhookEventInBackground, hasActiveWebhookEndpoints } from '../utils/webhookDispatch'
 
 export const BOOKING_EXPIRE_AT_INDEX_NAME = 'expireAt'
 
@@ -192,6 +194,51 @@ const bookingSchema = new Schema<env.Booking>(
       type: Number,
       min: 0,
     },
+    // R36 money growth — server-stamped promo snapshot. The client
+    // sends the code only; discountAmount is computed server-side.
+    // redeemedAt is stamped when the atomic usage counters move
+    // (booking hold creation); releasedAt when cancel/refund/expire
+    // returns the usage exactly once (idempotent claim in
+    // utils/pricingCatalog.ts).
+    promo: {
+      promoId: { type: Schema.Types.ObjectId, ref: 'PromoCode' },
+      code: { type: String, trim: true, uppercase: true, maxlength: 40 },
+      kind: { type: String, enum: ['percent', 'fixed'] },
+      value: { type: Number, min: 0 },
+      discountAmount: { type: Number, min: 0 },
+      redeemedAt: { type: Date },
+      releasedAt: { type: Date },
+    },
+    // R36 money growth — server-priced extras lines snapshot
+    // (catalogue name/price copied at booking time; later catalogue
+    // edits never rewrite a contract).
+    extras: [{
+      extraId: { type: Schema.Types.ObjectId, ref: 'RentalExtra' },
+      name: {
+        fr: { type: String, maxlength: 120 },
+        ar: { type: String, maxlength: 120 },
+        en: { type: String, maxlength: 120 },
+        es: { type: String, maxlength: 120 },
+      },
+      pricingMode: { type: String, enum: ['perDay', 'perRental'] },
+      unitPrice: { type: Number, min: 0 },
+      quantity: { type: Number, min: 1 },
+      days: { type: Number, min: 1 },
+      amount: { type: Number, min: 0 },
+      _id: false,
+    }],
+    // R36 money growth — named server-priced lines summing exactly
+    // to price (duration tiers, options, fees, extras, discounts).
+    pricingBreakdown: [{
+      kind: { type: String, enum: ['rental', 'option', 'fee', 'extra', 'promoDiscount', 'staffDiscount'] },
+      label: { type: String, maxlength: 200 },
+      amount: { type: Number },
+      quantity: { type: Number },
+      unitPrice: { type: Number },
+      days: { type: Number },
+      tierDays: { type: Number },
+      _id: false,
+    }],
     // R10-C11 — flat one-way fee collected at checkout.
     oneWayFee: {
       type: Number,
@@ -525,6 +572,16 @@ const bookingSchema = new Schema<env.Booking>(
       authorisedAt: { type: Date },
       conflictingBooking: { type: Schema.Types.ObjectId, ref: 'Booking' },
     },
+    // R36 (gap-hunt #1): recorded staff override of an agency
+    // closure / car date block. Reason client-supplied on staff
+    // create only (Owner/Manager gate in bookingController);
+    // authorisedBy/authorisedAt/block stamped server-side.
+    dateBlockOverride: {
+      reason: { type: String, maxlength: 1000 },
+      authorisedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      authorisedAt: { type: Date },
+      block: { type: Schema.Types.ObjectId, ref: 'DateBlock' },
+    },
     // GA-PAR-11: contract amendment history. Each successful POST
     // /api/bookings/:id/amend appends exactly one row. The price basis
     // is the ORIGINAL snapshot's rate basis (the financial snapshot
@@ -623,6 +680,8 @@ const bookingSchema = new Schema<env.Booking>(
       oneWayFee: Number,
       deliveryFee: Number,
       collectionFee: Number,
+      extrasTotal: Number,
+      promoDiscount: Number,
       depositAmount: Number,
       amountDueNow: Number,
       amountDueNowInPaymentCurrency: Number,
@@ -805,6 +864,99 @@ bookingSchema.index({ 'dropOffLocation._id': 1 })
 bookingSchema.index({ 'supplier.fullName': 1 }) // Consider text index if full-text search is needed
 bookingSchema.index({ 'driver.fullName': 1 })
 bookingSchema.index({ 'car.name': 1 })
+
+/**
+ * R36 (gap-hunt #7) - outbound webhook emission. Model hooks so
+ * every save() path (staff create, checkout, confirm, cancel)
+ * emits exactly once per transition; bulk updateOne paths that
+ * bypass save() do not emit (documented residual). Emission is
+ * fire-and-forget and summary-only (bookingSummary allowlist:
+ * no driver identity/contact, no documents, no bank details).
+ * A booking saved inside a transaction defers emission and
+ * re-checks existence, so a rolled-back booking never emits.
+ * Void checkout holds are not announced as created - they are
+ * not bookings yet; the transition out of Void announces.
+ */
+interface BookingWebhookState {
+  wasNew: boolean
+  prevStatus?: string
+  prevLifecycle?: string
+}
+
+bookingSchema.pre('save', async function captureWebhookState() {
+  const doc = this as unknown as Record<string, unknown>
+  const state: BookingWebhookState = { wasNew: this.isNew }
+  if (!this.isNew && (this.isModified('status') || this.isModified('lifecycle'))) {
+    try {
+      // Precise previous values only matter when someone is
+      // listening; with no active endpoint this stays zero-cost.
+      if (await hasActiveWebhookEndpoints()) {
+        const previous = await Booking.findById(this._id)
+          .select('status lifecycle').lean()
+        state.prevStatus = previous?.status as string | undefined
+        state.prevLifecycle = previous?.lifecycle as string | undefined
+      }
+    } catch {
+      // Never fail the booking write for webhook bookkeeping.
+    }
+  }
+  doc.__webhookState = state
+})
+
+bookingSchema.post('save', function emitWebhookEvents(doc) {
+  try {
+    const state = (doc as unknown as Record<string, unknown>).__webhookState as BookingWebhookState | undefined
+    if (!state || !doc.supplier) {
+      return
+    }
+    const supplierId = doc.supplier.toString()
+    const data = bookingSummary(doc.toObject() as unknown as Record<string, unknown>)
+    const events: Array<'booking.created' | 'booking.confirmed' | 'booking.cancelled'> = []
+    const isVoid = doc.status === bookcarsTypes.BookingStatus.Void
+    if ((state.wasNew && !isVoid)
+      || (state.prevStatus === bookcarsTypes.BookingStatus.Void && !isVoid)) {
+      events.push('booking.created')
+    }
+    const confirmedNow = doc.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed
+      || doc.lifecycle === bookcarsTypes.ContractLifecycle.Active
+    const confirmedBefore = state.prevLifecycle === bookcarsTypes.ContractLifecycle.Confirmed
+      || state.prevLifecycle === bookcarsTypes.ContractLifecycle.Active
+    if (!state.wasNew && confirmedNow && !confirmedBefore && state.prevLifecycle !== undefined) {
+      events.push('booking.confirmed')
+    }
+    if (state.wasNew && confirmedNow && !isVoid) {
+      events.push('booking.confirmed')
+    }
+    if (!state.wasNew
+      && doc.status === bookcarsTypes.BookingStatus.Cancelled
+      && state.prevStatus !== bookcarsTypes.BookingStatus.Cancelled
+      && state.prevStatus !== undefined) {
+      events.push('booking.cancelled')
+    }
+    if (!events.length) {
+      return
+    }
+    const emitAll = () => {
+      for (const event of events) {
+        emitWebhookEventInBackground(supplierId, event, data)
+      }
+    }
+    if (doc.$session()) {
+      const bookingId = doc._id
+      setTimeout(() => {
+        void Booking.exists({ _id: bookingId }).then((exists) => {
+          if (exists) {
+            emitAll()
+          }
+        }).catch(() => undefined)
+      }, 1500).unref()
+    } else {
+      emitAll()
+    }
+  } catch {
+    // Emission must never fail the booking write.
+  }
+})
 
 const Booking = model<env.Booking>('Booking', bookingSchema)
 

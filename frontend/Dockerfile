@@ -67,6 +67,13 @@ ARG VITE_BC_ROBOTS_INDEXABLE=true
 # (fr; x-default hreflang target). Build-time, per client copy.
 ARG VITE_BC_SENTRY_DSN_FRONTEND=
 ARG VITE_BC_DEFAULT_LANGUAGE=fr
+# R35 (gap-hunt #5b/#5c): base currency + agency timezone build
+# args, provision-written from the same --currency/--timezone as
+# backend BC_BASE_CURRENCY/BC_TIMEZONE (admin takes the same pair
+# as VITE_BC_CURRENCY/VITE_BC_TIMEZONE). Defaults reproduce the
+# current production build (MAD / Africa/Casablanca) exactly.
+ARG VITE_BC_BASE_CURRENCY=MAD
+ARG VITE_BC_TIMEZONE=Africa/Casablanca
 # R33 (gap-hunt #3): analytics build args. Defaults reproduce
 # current production (Histats counter on the gestionauto
 # hostnames, GA off); a client copy overrides via compose/Coolify
@@ -108,6 +115,8 @@ ENV VITE_BC_BRAND_EMPTY_FLEET_ES=$VITE_BC_BRAND_EMPTY_FLEET_ES
 ENV VITE_BC_ROBOTS_INDEXABLE=$VITE_BC_ROBOTS_INDEXABLE
 ENV VITE_BC_SENTRY_DSN_FRONTEND=$VITE_BC_SENTRY_DSN_FRONTEND
 ENV VITE_BC_DEFAULT_LANGUAGE=$VITE_BC_DEFAULT_LANGUAGE
+ENV VITE_BC_BASE_CURRENCY=$VITE_BC_BASE_CURRENCY
+ENV VITE_BC_TIMEZONE=$VITE_BC_TIMEZONE
 ENV VITE_BC_HISTATS_ENABLED=$VITE_BC_HISTATS_ENABLED
 ENV VITE_BC_HISTATS_COUNTER_ID=$VITE_BC_HISTATS_COUNTER_ID
 ENV VITE_BC_HISTATS_HOSTNAMES=$VITE_BC_HISTATS_HOSTNAMES

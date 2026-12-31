@@ -33,11 +33,19 @@ ARG VITE_BC_CONTACT_EMAIL=
 # no handlers/no network) + admin default language. Build-time.
 ARG VITE_BC_SENTRY_DSN_ADMIN=
 ARG VITE_BC_DEFAULT_LANGUAGE=fr
+# R35 (gap-hunt #5b/#5c): base currency + agency timezone build
+# args. Provision writes them from the same --currency/--timezone
+# as backend BC_BASE_CURRENCY/BC_TIMEZONE; defaults reproduce the
+# current production build (MAD / Africa/Casablanca) exactly.
+ARG VITE_BC_CURRENCY=MAD
+ARG VITE_BC_TIMEZONE=Africa/Casablanca
 ENV VITE_BC_WEBSITE_NAME=$VITE_BC_WEBSITE_NAME
 ENV VITE_BC_API_HOST=$VITE_BC_API_HOST
 ENV VITE_BC_CONTACT_EMAIL=$VITE_BC_CONTACT_EMAIL
 ENV VITE_BC_SENTRY_DSN_ADMIN=$VITE_BC_SENTRY_DSN_ADMIN
 ENV VITE_BC_DEFAULT_LANGUAGE=$VITE_BC_DEFAULT_LANGUAGE
+ENV VITE_BC_CURRENCY=$VITE_BC_CURRENCY
+ENV VITE_BC_TIMEZONE=$VITE_BC_TIMEZONE
 RUN npm run build
 # R29: bake the commit stamp next to the SPA shell. Only a
 # hex SHA is emitted; anything else (empty, TODO placeholder,

@@ -3,6 +3,7 @@ import { Button, Paper, TextField, Typography } from '@mui/material'
 import { strings } from '@/lang/client-credit'
 import * as ClientCreditService from '@/services/ClientCreditService'
 import * as helper from '@/utils/helper'
+import env from '@/config/env.config'
 
 interface Props {
   bookingId: string
@@ -20,7 +21,7 @@ interface Props {
  */
 const ClientCreditPanel = ({ bookingId, clientId, supplierId, onApplied }: Props) => {
   const [balance, setBalance] = useState<number | null>(null)
-  const [currency, setCurrency] = useState('MAD')
+  const [currency, setCurrency] = useState(env.CURRENCY)
   const [amount, setAmount] = useState('')
   const [busy, setBusy] = useState(false)
   // Synchronous lock + stable fingerprint key per attempt (same

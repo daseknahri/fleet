@@ -159,6 +159,13 @@ const withServers = async (
         res.end(`<!doctype html><html><head><link rel="alternate" hreflang="fr" href="${origin}/fr/" /><link rel="alternate" hreflang="en" href="${origin}/en/" /><link rel="alternate" hreflang="ar" href="${origin}/ar/" /><link rel="alternate" hreflang="es" href="${origin}/es/" /><link rel="alternate" hreflang="x-default" href="${origin}/fr/" /><script type="application/ld+json">{"@context":"https://schema.org","@type":"AutoRental","name":"fixture","url":"${origin}/"}</script></head><body></body></html>`)
         return
       }
+      // R35: deploy-verify asserts both brand-templated manifests
+      // (name carries the env brand fixture, icons present).
+      if (req.url === '/manifest.json') {
+        res.writeHead(200, { 'content-type': 'application/manifest+json' })
+        res.end(JSON.stringify({ name: 'fixture', short_name: 'fixture', icons: [{ src: '/icon.png', sizes: '180x180', type: 'image/png' }] }))
+        return
+      }
       if (req.url === '/robots.txt') {
         res.writeHead(200, { 'content-type': 'text/plain' })
         res.end(`User-agent: *\nAllow: /\nDisallow: /checkout\n\nSitemap: ${origin}/sitemap.xml\n`)

@@ -34,6 +34,7 @@ import {
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
+import { formatAmount } from '@/utils/format'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/user-list'
 import { strings as trashStrings } from '@/lang/trash'
@@ -653,7 +654,7 @@ const UserList = ({
             <Typography>{`${trashStrings.WARNING_BOOKINGS}: ${trashWarning.bookingsCount}`}</Typography>
           )}
           {deleteTargetsClients && trashWarning && (trashWarning.paymentsCount || 0) > 0 && (
-            <Typography>{`${trashStrings.WARNING_PAYMENTS}: ${trashWarning.paymentsCount} — ${trashWarning.paymentsCollected} MAD`}</Typography>
+            <Typography>{`${trashStrings.WARNING_PAYMENTS}: ${trashWarning.paymentsCount} — ${formatAmount(trashWarning.paymentsCollected)}`}</Typography>
           )}
           {deleteTargetsClients && (
             <TextField

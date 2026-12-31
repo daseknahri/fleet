@@ -48,9 +48,11 @@ const schema = new Schema<env.Invoice>({
   // approved-charge lines, deposit kept/returned as non-revenue lines,
   // rental period. Absent on pre-existing/quote invoices.
   lines: [{
-    kind: { type: String, enum: ['rent', 'charge', 'depositKept', 'depositReturned'] },
+    kind: { type: String, enum: ['rent', 'charge', 'depositKept', 'depositReturned', 'extra', 'promoDiscount', 'rentalLine'] },
     label: { type: String, maxlength: 300 },
-    amount: { type: Number, min: 0 },
+    // Negative only for a promoDiscount line (validated by the
+    // invoice-lines builder reconciling to the rental total).
+    amount: { type: Number },
     chargeId: { type: String, maxlength: 64 },
     chargeType: { type: String, maxlength: 64 },
     _id: false,

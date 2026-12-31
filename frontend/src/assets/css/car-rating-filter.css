@@ -15,7 +15,7 @@ div.rating-filter div.filter-elements div.filter-element input[type='radio'].rat
   margin-inline-start: 5px;
 }
 
-div.rating-filter div.filter-elements div.filter-element span.ratings {
+div.rating-filter div.filter-elements div.filter-element label.ratings {
   cursor: pointer;
   display: inline-block;
   padding: 0 4px;

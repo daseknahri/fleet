@@ -100,7 +100,23 @@ export const activate = (data: bookcarsTypes.ActivatePayload): Promise<number> =
  * @param {bookcarsTypes.SignInPayload} data
  * @returns {Promise<{ status: number, data: bookcarsTypes.User }>}
  */
-export const signin = (data: bookcarsTypes.SignInPayload): Promise<{ status: number, data: bookcarsTypes.User }> =>
+// R35 (gap-hunt #1): an enrolled account's password sign-in answers
+// a two-factor challenge instead of a user - never stored as the
+// signed-in user.
+export interface TwoFactorChallengeResponse {
+  twoFactorRequired: true
+  challengeToken: string
+}
+
+export type SignInResponse = bookcarsTypes.User | TwoFactorChallengeResponse
+
+export const isTwoFactorChallenge = (
+  data: SignInResponse,
+): data is TwoFactorChallengeResponse => (
+  (data as TwoFactorChallengeResponse).twoFactorRequired === true
+)
+
+export const signin = (data: bookcarsTypes.SignInPayload): Promise<{ status: number, data: SignInResponse }> =>
   axiosInstance
     .post(
       `/api/sign-in/${env.APP_TYPE}`,
@@ -108,7 +124,27 @@ export const signin = (data: bookcarsTypes.SignInPayload): Promise<{ status: num
       { withCredentials: true }
     )
     .then((res) => {
-      localStorage.setItem('bc-be-user', JSON.stringify(res.data))
+      if (res.data && res.data._id) {
+        localStorage.setItem('bc-be-user', JSON.stringify(res.data))
+      }
+      return { status: res.status, data: res.data }
+    })
+
+export const twoFactorChallenge = (
+  challengeToken: string,
+  code: string,
+  stayConnected?: boolean,
+): Promise<{ status: number, data: bookcarsTypes.User }> =>
+  axiosInstance
+    .post(
+      '/api/two-factor/challenge',
+      { challengeToken, code, stayConnected },
+      { withCredentials: true }
+    )
+    .then((res) => {
+      if (res.data && res.data._id) {
+        localStorage.setItem('bc-be-user', JSON.stringify(res.data))
+      }
       return { status: res.status, data: res.data }
     })
 
@@ -510,6 +546,41 @@ export const revokeOtherSessions = (userId: string): Promise<number> =>
   axiosInstance
     .post(`/api/sessions/${encodeURIComponent(userId)}/revoke-others`, null, { withCredentials: true })
     .then((res) => (res.data as { revoked: number }).revoked)
+
+// R35 (gap-hunt #1) - optional TOTP two-factor self-service.
+export interface TwoFactorStatus {
+  eligible: boolean
+  enabled: boolean
+  enabledAt: string | null
+  recoveryCodesRemaining: number
+}
+
+export interface TwoFactorSetup {
+  otpauthUri: string
+  qrCodeDataUrl: string
+  secret: string
+  expiresAt: string
+}
+
+export const getTwoFactorStatus = (): Promise<TwoFactorStatus> =>
+  axiosInstance
+    .get('/api/two-factor/status', { withCredentials: true })
+    .then((res) => res.data as TwoFactorStatus)
+
+export const setupTwoFactor = (password: string): Promise<TwoFactorSetup> =>
+  axiosInstance
+    .post('/api/two-factor/setup', { password }, { withCredentials: true })
+    .then((res) => res.data as TwoFactorSetup)
+
+export const enableTwoFactor = (code: string): Promise<{ enabled: boolean, recoveryCodes: string[], sessionsRevoked: boolean }> =>
+  axiosInstance
+    .post('/api/two-factor/enable', { code }, { withCredentials: true })
+    .then((res) => res.data)
+
+export const disableTwoFactor = (password: string, code: string): Promise<{ enabled: boolean, sessionsRevoked: boolean }> =>
+  axiosInstance
+    .post('/api/two-factor/disable', { password, code }, { withCredentials: true })
+    .then((res) => res.data)
 
 /**
  * Delete Users.

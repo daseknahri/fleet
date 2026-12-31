@@ -16,6 +16,7 @@ import * as CarService from '@/services/CarService'
 import Pager from '@/components/Pager'
 import Error from '@/components/Error'
 import Car from '@/components/Car'
+import WaitlistForm from '@/components/WaitlistForm'
 import Progress from '@/components/Progress'
 
 import '@/assets/css/car-list.css'
@@ -272,12 +273,23 @@ const CarList = ({
           && !loading
           && !carListLoading
           && (
-            <Card variant="outlined" className="empty-list">
-              <CardContent>
-                <Typography color="textSecondary">{strings.EMPTY_LIST}</Typography>
-                <Typography color="textSecondary">{strings.EMPTY_LIST_HINT}</Typography>
-              </CardContent>
-            </Card>
+            <>
+              <Card variant="outlined" className="empty-list">
+                <CardContent>
+                  <Typography color="textSecondary">{strings.EMPTY_LIST}</Typography>
+                  <Typography color="textSecondary">{strings.EMPTY_LIST_HINT}</Typography>
+                </CardContent>
+              </Card>
+              {/* R36 (gap-hunt #3): a sold-out search is a consented
+                  lead, not a dead end. Only when the agency is
+                  unambiguous (single supplier) so the entry has
+                  exactly one owner. */}
+              <WaitlistForm
+                from={from}
+                to={to}
+                supplier={suppliers && suppliers.length === 1 ? suppliers[0] : undefined}
+              />
+            </>
           )
           : ((from && to && pickupLocation && dropOffLocation) || hidePrice) // || (hidePrice && booking))
           && (

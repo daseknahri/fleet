@@ -31,7 +31,8 @@ export const getCurrency = () => {
  * @param {string} code
  * @returns {string|undefined}
  */
-export const getCurrencySymbol = () => env.CURRENCIES.find((c) => c.code === getCurrency())?.symbol || 'MAD'
+// R35: fallback is the configured base currency, never a literal.
+export const getCurrencySymbol = () => env.CURRENCIES.find((c) => c.code === getCurrency())?.symbol || env.BASE_CURRENCY
 
 /**
  * Convert a price to a given currency.

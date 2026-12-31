@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useId, useRef } from 'react'
 import { Rating } from '@mui/material'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/car-rating-filter'
@@ -22,6 +22,13 @@ const CarRatingFilter = ({
   const rating3Ref = useRef<HTMLInputElement>(null)
   const rating4Ref = useRef<HTMLInputElement>(null)
   const ratingAnyRef = useRef<HTMLInputElement>(null)
+  // R35 (gap-hunt #2): one named radio group (arrow keys move
+  // between options, one tab stop for the group) with real
+  // <label> association instead of presentation-span click
+  // targets. Ids are instance-unique via useId.
+  const uid = useId().replace(/:/g, '')
+  const groupName = `car-rating-filter-${uid}`
+  const ratingId = (value: string) => `car-rating-${value}-${uid}`
 
   useEffect(() => {
     if (ratingAnyRef.current) {
@@ -54,15 +61,6 @@ const CarRatingFilter = ({
     }
   }
 
-  const handleRating1Click = (e: React.MouseEvent<HTMLElement>) => {
-    const checkbox = e.currentTarget.previousSibling as HTMLInputElement
-    if (!checkbox.checked) {
-      checkbox.checked = !checkbox.checked
-      const event = e
-      event.currentTarget = checkbox
-      handleCheckRating1Change(event)
-    }
-  }
 
   const handleCheckRating2Change = (e: React.ChangeEvent<HTMLInputElement> | React.MouseEvent<HTMLElement>) => {
     if ('checked' in e.currentTarget && e.currentTarget.checked) {
@@ -83,15 +81,6 @@ const CarRatingFilter = ({
     }
   }
 
-  const handleRating2Click = (e: React.MouseEvent<HTMLElement>) => {
-    const checkbox = e.currentTarget.previousSibling as HTMLInputElement
-    if (!checkbox.checked) {
-      checkbox.checked = !checkbox.checked
-      const event = e
-      event.currentTarget = checkbox
-      handleCheckRating2Change(event)
-    }
-  }
 
   const handleCheckRating3Change = (e: React.ChangeEvent<HTMLInputElement> | React.MouseEvent<HTMLElement>) => {
     if ('checked' in e.currentTarget && e.currentTarget.checked) {
@@ -112,15 +101,6 @@ const CarRatingFilter = ({
     }
   }
 
-  const handleRating3Click = (e: React.MouseEvent<HTMLElement>) => {
-    const checkbox = e.currentTarget.previousSibling as HTMLInputElement
-    if (!checkbox.checked) {
-      checkbox.checked = !checkbox.checked
-      const event = e
-      event.currentTarget = checkbox
-      handleCheckRating3Change(event)
-    }
-  }
 
   const handleCheckRating4Change = (e: React.ChangeEvent<HTMLInputElement> | React.MouseEvent<HTMLElement>) => {
     if ('checked' in e.currentTarget && e.currentTarget.checked) {
@@ -141,15 +121,6 @@ const CarRatingFilter = ({
     }
   }
 
-  const handleRating4Click = (e: React.MouseEvent<HTMLElement>) => {
-    const checkbox = e.currentTarget.previousSibling as HTMLInputElement
-    if (!checkbox.checked) {
-      checkbox.checked = !checkbox.checked
-      const event = e
-      event.currentTarget = checkbox
-      handleCheckRating4Change(event)
-    }
-  }
 
   const handleCheckRatingAnyChange = (e: React.ChangeEvent<HTMLInputElement> | React.MouseEvent<HTMLElement>) => {
     if ('checked' in e.currentTarget && e.currentTarget.checked) {
@@ -170,52 +141,47 @@ const CarRatingFilter = ({
     }
   }
 
-  const handleRatingAnyClick = (e: React.MouseEvent<HTMLElement>) => {
-    const checkbox = e.currentTarget.previousSibling as HTMLInputElement
-    if (!checkbox.checked) {
-      checkbox.checked = !checkbox.checked
-      const event = e
-      event.currentTarget = checkbox
-      handleCheckRatingAnyChange(event)
-    }
-  }
 
   return (
     <Accordion title={strings.RATING} collapse={collapse} className={`${className ? `${className} ` : ''}rating-filter`}>
       <div className="filter-elements">
         <div className="filter-element">
-          <input ref={rating1Ref} type="radio" className="rating-checkbox" onChange={handleCheckRating1Change} aria-label={strings.RATING_1} />
-          <span onClick={handleRating1Click} role="presentation" className="ratings">
+          <input id={ratingId('1')} name={groupName} ref={rating1Ref} type="radio" className="rating-checkbox" onChange={handleCheckRating1Change} />
+          <label htmlFor={ratingId('1')} className="ratings">
             <Rating value={1} className="rating" readOnly />
-          </span>
+
           <span className="rating-text">{strings.RATING_1}</span>
+          </label>
         </div>
         <div className="filter-element">
-          <input ref={rating2Ref} type="radio" className="rating-checkbox" onChange={handleCheckRating2Change} aria-label={strings.RATING_2} />
-          <span onClick={handleRating2Click} role="presentation" className="ratings">
+          <input id={ratingId('2')} name={groupName} ref={rating2Ref} type="radio" className="rating-checkbox" onChange={handleCheckRating2Change} />
+          <label htmlFor={ratingId('2')} className="ratings">
             <Rating value={2} className="rating" readOnly />
-          </span>
+
           <span className="rating-text">{strings.RATING_2}</span>
+          </label>
         </div>
-        <div className="filter-element" role="presentation">
-          <input ref={rating3Ref} type="radio" className="rating-checkbox" onChange={handleCheckRating3Change} aria-label={strings.RATING_3} />
-          <span onClick={handleRating3Click} role="presentation" className="ratings">
+        <div className="filter-element">
+          <input id={ratingId('3')} name={groupName} ref={rating3Ref} type="radio" className="rating-checkbox" onChange={handleCheckRating3Change} />
+          <label htmlFor={ratingId('3')} className="ratings">
             <Rating value={3} className="rating" readOnly />
-          </span>
+
           <span className="rating-text">{strings.RATING_3}</span>
+          </label>
         </div>
-        <div className="filter-element" role="presentation">
-          <input ref={rating4Ref} type="radio" className="rating-checkbox" onChange={handleCheckRating4Change} aria-label={strings.RATING_4} />
-          <span onClick={handleRating4Click} role="presentation" className="ratings">
+        <div className="filter-element">
+          <input id={ratingId('4')} name={groupName} ref={rating4Ref} type="radio" className="rating-checkbox" onChange={handleCheckRating4Change} />
+          <label htmlFor={ratingId('4')} className="ratings">
             <Rating value={4} className="rating" readOnly />
-          </span>
+
           <span className="rating-text">{strings.RATING_4}</span>
+          </label>
         </div>
-        <div className="filter-element" role="presentation">
-          <input ref={ratingAnyRef} type="radio" className="rating-checkbox" onChange={handleCheckRatingAnyChange} aria-label={commonStrings.ANY} />
-          <span onClick={handleRatingAnyClick} role="presentation" className="ratings">
+        <div className="filter-element">
+          <input id={ratingId('any')} name={groupName} ref={ratingAnyRef} type="radio" className="rating-checkbox" onChange={handleCheckRatingAnyChange} />
+          <label htmlFor={ratingId('any')} className="ratings">
             {commonStrings.ANY}
-          </span>
+          </label>
         </div>
       </div>
     </Accordion>

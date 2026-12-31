@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Button,
   Skeleton,
@@ -24,6 +24,7 @@ import SupplierLogo from '@/components/SupplierLogo'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
 import { buildCheckoutSearch } from '@/utils/checkoutState'
+import { carPagePath } from '@/utils/routeMetaCore'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/cars'
 import { strings as checkoutStrings } from '@/lang/checkout'
@@ -360,7 +361,11 @@ const Car = ({
         </div>
         <div className="car-info">
           <div className="car-info-header">
-            <div className="name">{car.name}</div>
+            {/* R35 (gap-hunt #4): the car name opens the shareable
+                per-car page (/<lang>/car/<id>). */}
+            <div className="name">
+              <Link to={carPagePath(car._id, language)} aria-label={`${strings.VIEW_CAR}: ${car.name}`}>{car.name}</Link>
+            </div>
             {!hidePrice && (
               <div className="price">
                 <span className="price-days">{helper.getDays(days)}</span>

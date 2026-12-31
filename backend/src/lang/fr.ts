@@ -82,4 +82,7 @@ export const fr = {
   NEW_CAR_NOTIFICATION_PART1: 'Le fournisseur ',
   NEW_CAR_NOTIFICATION_PART2: ' a créé une nouvelle voiture.',
   SUBSCRIPTION_DUNNING_NOTIFICATION: 'Rappel abonnement :',
+  NEW_DEVICE_SIGNIN_SUBJECT: 'Connexion depuis un nouvel appareil',
+  NEW_DEVICE_SIGNIN_NOTIFICATION: 'Nouvelle connexion à votre compte depuis un nouvel appareil :',
+  NEW_DEVICE_SIGNIN_ADVICE: 'Si ce n\'était pas vous, changez votre mot de passe et révoquez la session depuis votre page de sécurité.',
 }

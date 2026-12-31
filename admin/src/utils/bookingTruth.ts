@@ -11,6 +11,8 @@
  * confirm", never as a fake exact midnight pickup/return.
  */
 
+import { agencyTimeZone } from './agencyDateCore'
+
 export type DepositCollectionState = 'held' | 'partial' | 'not-collected' | 'waived' | 'returned-outside' | 'none'
 
 export const depositCollectionState = (
@@ -32,7 +34,8 @@ export const isAgencyMidnight = (value: Date | string | undefined | null): boole
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return false
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Africa/Casablanca', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    // R35: configured agency zone (VITE_BC_TIMEZONE), not a literal.
+    timeZone: agencyTimeZone(), hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   }).formatToParts(date)
   const get = (type: string) => Number(parts.find((part) => part.type === type)?.value || 0)
   return get('hour') % 24 === 0 && get('minute') === 0 && get('second') === 0

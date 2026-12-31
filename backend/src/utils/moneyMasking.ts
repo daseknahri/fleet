@@ -70,6 +70,9 @@ export const MONEY_FIELDS = [
   'paymentIntentId', 'payBalancePaymentIntentId', 'paypalOrderId',
   'customerId', 'settledAmount', 'refundProviderReference',
   'refundProviderReferences',
+  // R36 money growth — promo/extras money (extra names stay: the
+  // mechanic prepares the child seat; its price does not travel)
+  'unitPrice', 'discountAmount', 'extrasTotal', 'promoDiscount',
 ] as const
 
 /**
@@ -83,7 +86,7 @@ export const MONEY_NESTS = [
   'whatsappPayment', 'bankDetails', 'pendingClaim', 'dateBasedPrices',
   'ownerControlAudit', 'depositOverride', 'lateFeeAcknowledgement',
   'unchargedExtrasAcknowledgement', 'partialCancelRefund', 'agent',
-  'financing',
+  'financing', 'promo', 'pricingBreakdown',
 ] as const
 
 /**

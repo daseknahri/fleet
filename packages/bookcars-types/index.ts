@@ -750,6 +750,11 @@ export interface AgencyMembership {
   suspendedAt?: Date
   createdAt?: Date
   updatedAt?: Date
+  // R35 (gap-hunt #11): last sign-in of the member and the
+  // dormant flag (>90 days without sign-in), computed server-side
+  // for the Team list. Absent on older payloads.
+  lastLoginAt?: Date | string | null
+  dormant?: boolean
 }
 
 export interface CreateAgencyMembershipPayload {
@@ -1128,6 +1133,14 @@ export interface Booking {
   /** F3 / W1 #1 — staff cancellation record (reason, refund decision, amounts at stake). */
   cancellationRecord?: BookingCancellationRecord
   price?: number
+  /** R36 money growth — server-stamped promo snapshot (code typed by
+   * the client/staff, amount computed server-side only). */
+  promo?: BookingPromo
+  /** R36 money growth — server-priced extras lines snapshot. */
+  extras?: BookingExtraLine[]
+  /** R36 money growth — named server-priced lines summing to price
+   * (duration tiers, options, fees, extras, promo/staff discount). */
+  pricingBreakdown?: PricingLine[]
   /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
   oneWayFee?: number
   /** Delivery to the customer at pickup time (22 Dec 2026). Staff-set only; storefront does not offer it yet. */
@@ -1163,6 +1176,8 @@ export interface Booking {
   agent?: BookingAgentSnapshot
   /** GA-PAR-10: recorded overlap exception (see OverlapException). */
   overlapException?: OverlapException
+  /** R36 (gap-hunt #1): recorded staff date-block override. */
+  dateBlockOverride?: DateBlockOverride
   /** GA-PAR-11: contract amendment history (see BookingAmendment). */
   amendmentHistory?: BookingAmendment[]
   /**
@@ -1723,6 +1738,10 @@ export interface BookingFinancialSnapshot {
   deliveryFee?: number
   /** Collection fee folded into rentalTotal (22 Dec 2026; 0/absent when no collection). */
   collectionFee?: number
+  /** R36 — extras total folded into rentalTotal (0/absent when none). */
+  extrasTotal?: number
+  /** R36 — promo discount already subtracted from rentalTotal. */
+  promoDiscount?: number
 }
 
 export interface CheckoutPayload {
@@ -1737,6 +1756,12 @@ export interface CheckoutPayload {
    * the real agreed time, not a date-only placeholder. Without it the
    * server refuses midnight endpoints (BOOKING_TIME_UNCONFIRMED). */
   confirmMidnightTimes?: boolean
+  /** R36 — promo code typed by the customer; the discount amount is
+   * computed server-side only, never sent by the client. */
+  promoCode?: string
+  /** R36 — extras chosen by id + quantity only; prices are
+   * server-side catalogue values, never client-sent amounts. */
+  extraSelections?: ExtraSelection[]
   /** @deprecated Ignored by the server. Retained for older client source compatibility. */
   payLater?: boolean
   /** @deprecated Provider references are generated or verified by the server. */
@@ -1824,6 +1849,68 @@ export interface CalendarMaintenance {
   dueByMileage?: boolean
 }
 
+export interface DateBlockOverride {
+  reason: string
+  authorisedBy?: string
+  authorisedAt?: Date
+  block?: string
+}
+
+/** R36 (gap-hunt #1): agency closure / per-car date block. */
+export interface DateBlock {
+  _id: string
+  scope: 'agency' | 'car'
+  supplier: string
+  car?: string
+  reason: 'closure' | 'maintenance' | 'ownerUse' | 'other'
+  label?: string
+  from: Date
+  to: Date
+  createdAt?: Date
+  updatedAt?: Date
+}
+
+export interface DateBlockResult {
+  block: DateBlock
+  overlappingBookings: {
+    bookingId: string
+    reference?: string
+    car?: string
+    from: Date
+    to: Date
+  }[]
+}
+
+/** R36 (gap-hunt #3): consented waitlist / abandoned capture row (staff view). */
+export interface WaitlistEntry {
+  _id: string
+  car?: { _id: string, name?: string, licensePlate?: string }
+  carType?: string
+  contactType: 'email' | 'whatsapp'
+  contact: string
+  from: Date
+  to: Date
+  locale: string
+  source: 'waitlist' | 'abandoned'
+  status: 'pending' | 'notified' | 'expired' | 'reminded'
+  consentAt: Date
+  expiresAt: Date
+  notifiedAt?: Date
+  remindedAt?: Date
+  notifyChannel?: string
+  createdAt: Date
+}
+
+export interface CalendarDateBlock {
+  _id: string
+  scope: 'agency' | 'car'
+  carId?: string
+  reason: string
+  label?: string
+  from: Date
+  to: Date
+}
+
 export interface CalendarBookingsResult {
   bookings: CalendarBooking[]
   // Exact match count for the window/filters, even when truncated.
@@ -1835,6 +1922,8 @@ export interface CalendarBookingsResult {
   maintenance: CalendarMaintenance[]
   totalMaintenance: number
   maintenanceTruncated: boolean
+  /** R36 (gap-hunt #1): closure/car blocks overlapping the window. */
+  dateBlocks?: CalendarDateBlock[]
 }
 
 export interface AdditionalDriver {
@@ -1862,6 +1951,10 @@ export interface UpsertBookingPayload {
   // never an arbitrary caller-chosen booking price.
   discountAmount?: number
   discountReason?: string
+  /** R36 — promo code typed by staff; amount computed server-side. */
+  promoCode?: string
+  /** R36 — extras by id + quantity only; prices are catalogue values. */
+  extraSelections?: ExtraSelection[]
   // CreateBooking 400 fix (19 Dec 2026): Owner/Manager eligibility
   // override (under minimum age / licence expiry) at staff create;
   // the backend records who/when and the warning reasons.
@@ -2157,6 +2250,10 @@ export enum SocialSignInType {
 }
 
 export interface SignInPayload {
+  // R35 (gap-hunt #1): optional TOTP/recovery code riding the
+  // password sign-in for an enrolled account. Without it, an
+  // enrolled sign-in answers { twoFactorRequired, challengeToken }.
+  twoFactorCode?: string
   email?: string
   password?: string
   stayConnected?: boolean
@@ -2288,6 +2385,10 @@ export interface User {
   deletedByName?: string
   deleteReason?: string
   trashHistory?: TrashHistoryRow[]
+  /** R35 (gap-hunt #11): last successful sign-in, when exposed. */
+  lastLoginAt?: Date | string | null
+  /** R35 (gap-hunt #11): no sign-in for >90 days (Team list flag). */
+  dormant?: boolean
 }
 
 export interface Option {
@@ -4890,6 +4991,81 @@ export interface CarFilter {
 }
 
 export type CarFilterSubmitEvent = (filter: CarFilter) => void
+
+/** R36 money growth — agency promo code (admin CRUD). Percent or
+ * fixed amount, validity window, total/per-client usage caps,
+ * minimum rental days/amount, optional car/category scope. */
+export interface PromoCode {
+  _id?: string
+  supplier: string
+  code: string
+  kind: 'percent' | 'fixed'
+  value: number
+  active: boolean
+  validFrom?: Date | string | null
+  validTo?: Date | string | null
+  usageCap?: number | null
+  perClientCap?: number | null
+  usageCount: number
+  minDays?: number | null
+  minAmount?: number | null
+  carIds?: string[]
+  categories?: string[]
+  createdAt?: Date
+  updatedAt?: Date
+}
+
+/** R36 money growth — agency extras catalogue item (child seat,
+ * GPS, roof box...), priced per day or per rental, optional stock. */
+export interface RentalExtra {
+  _id?: string
+  supplier: string
+  name: { fr?: string, ar?: string, en?: string, es?: string }
+  price: number
+  pricingMode: 'perDay' | 'perRental'
+  stock?: number | null
+  active: boolean
+  createdAt?: Date
+  updatedAt?: Date
+}
+
+/** Client sends ids + quantity only — never an amount. */
+export interface ExtraSelection {
+  extraId: string
+  quantity?: number
+}
+
+export interface BookingPromo {
+  promoId?: string
+  code: string
+  kind: 'percent' | 'fixed'
+  value: number
+  discountAmount: number
+  redeemedAt?: Date
+  releasedAt?: Date
+}
+
+export interface BookingExtraLine {
+  extraId: string
+  name: { fr?: string, ar?: string, en?: string, es?: string }
+  pricingMode: 'perDay' | 'perRental'
+  unitPrice: number
+  quantity: number
+  days: number
+  amount: number
+}
+
+/** One named server-priced line. Amounts may be negative only for
+ * discount lines (promo / staff discount). */
+export interface PricingLine {
+  kind: 'rental' | 'option' | 'fee' | 'extra' | 'promoDiscount' | 'staffDiscount'
+  label: string
+  amount: number
+  quantity?: number
+  unitPrice?: number
+  days?: number
+  tierDays?: number
+}
 
 export interface CarOptions {
   cancellation?: boolean

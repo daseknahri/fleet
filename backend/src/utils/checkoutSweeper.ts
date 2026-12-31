@@ -16,9 +16,11 @@ import { emailParagraphAttrs, escapeHtml } from './emailHtml'
 import { createInAppNotification, deliverNotification, incrementNotificationCounter, resolveReminderRecipients } from './reminderNotify'
 import { sweepExpiredTempUploads } from './tempLicenseSweep'
 import { runHealthWatchdogTick } from './healthWatchdog'
+import { expireWaitlistEntries, sendDueAbandonedReminders } from './waitlistNotify'
 import { getContractReceivable } from './contractReceivable'
 import { flagWhatsAppClaimsRefundOwed } from './ledger'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
+import { releasePromoForBooking } from './pricingCatalog'
 import { postedStatusOr } from './postedStatus'
 import { applyTrash, persistTrash } from './trash'
 import { stampOrphanGuestExpiry } from './orphanGuest'
@@ -99,6 +101,10 @@ export interface CheckoutSweepSummary {
   healthAlerts: number
   /** R33 (gap-hunt #1) — health watchdog recoveries mailed this pass. */
   healthRecoveries: number
+  /** R36 (gap-hunt #3) — waitlist/abandoned entries expired this pass. */
+  waitlistExpired: number
+  /** R36 (gap-hunt #3) — single abandoned-checkout reminders sent this pass. */
+  abandonedReminders: number
 }
 
 /**
@@ -368,6 +374,9 @@ export const reconcileOneVoidBooking = async (
       // itself: void its Draft invoice now, or the TTL orphans it
       // (issuable, unvoidable). Never throws (the util logs).
       await voidDraftInvoicesForBooking(booking._id, { reason: 'Booking refunded at reconcile; draft invoice voided before TTL cleanup.' })
+      // R36 — refunded at reconcile: the promo usage returns
+      // before the TTL deletes the row (idempotent claim).
+      await releasePromoForBooking(booking._id)
     }
     logger.info(`[checkoutSweeper] Booking ${booking._id} reconciled: ${outcome}`)
   } else if (outcome === 'held') {
@@ -526,6 +535,8 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     tempUploadsSwept: 0,
     healthAlerts: 0,
     healthRecoveries: 0,
+    waitlistExpired: 0,
+    abandonedReminders: 0,
   }
   try {
     const bookings = await Booking.find({
@@ -661,6 +672,9 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
         }
         summary.expiredHolds += 1
         logger.info(`[checkoutSweeper] Pay-later hold expired, booking ${hold._id} voided`)
+        // R36 — expired hold: promo usage returns, extras stock
+        // frees by construction (Void + lapsed expireAt).
+        await releasePromoForBooking(hold._id)
         // R16 P2-3 — a WhatsApp claim declared against the expired
         // hold may be money already transferred: refund-owed.
         await flagWhatsAppClaimsRefundOwed(hold._id, 'Pay-later hold expired before the WhatsApp transfer was confirmed; refund owed / needs review')
@@ -810,7 +824,35 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     logger.error('[checkoutSweeper] health watchdog tick failed', err)
     summary.errors += 1
   }
-  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempUploadsSwept > 0 || summary.healthAlerts > 0 || summary.healthRecoveries > 0 || summary.errors > 0) {
+  // R36 (gap-hunt #3) - waitlist expiry + the ONE abandoned
+  // reminder on the same tick. An abandoned entry whose contact
+  // has since booked the same car is expired silently instead of
+  // reminded (they finished checkout). Best-effort like the
+  // watchdog: never fails the sweep.
+  try {
+    summary.waitlistExpired = await expireWaitlistEntries(now)
+    summary.abandonedReminders = await sendDueAbandonedReminders(now, async (entry) => {
+      if (!entry.car || entry.contactType !== 'email') {
+        return false
+      }
+      const driver = await User.findOne({ email: entry.contact }).select('_id').lean()
+      if (!driver) {
+        return false
+      }
+      const booked = await Booking.exists({
+        driver: driver._id,
+        car: entry.car as mongoose.Types.ObjectId,
+        createdAt: { $gt: entry.createdAt || new Date(0) },
+        status: { $nin: [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void] },
+        deletedAt: null,
+      })
+      return !!booked
+    })
+  } catch (err) {
+    logger.error('[checkoutSweeper] waitlist tick failed', err)
+    summary.errors += 1
+  }
+  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempUploadsSwept > 0 || summary.healthAlerts > 0 || summary.healthRecoveries > 0 || summary.waitlistExpired > 0 || summary.abandonedReminders > 0 || summary.errors > 0) {
     logger.info(`[checkoutSweeper] sweep finished: ${JSON.stringify(summary)}`)
   }
   return summary

@@ -310,6 +310,32 @@ export const X_ACCESS_TOKEN = 'x-access-token'
 export const JWT_SECRET = __env__('BC_JWT_SECRET', true)
 
 /**
+ * R35 (gap-hunt #1) - optional dedicated key material for encrypting
+ * TOTP secrets at rest. Empty (the default) derives the key from the
+ * JWT secret via HKDF, so existing copies enrol with no new env.
+ * Setting/rotating it invalidates enrolled TOTP secrets (recovery
+ * codes still work, then re-enrol).
+ *
+ * @type {string}
+ */
+export const TWO_FACTOR_ENCRYPTION_KEY = __env__('BC_TWO_FACTOR_ENCRYPTION_KEY', false, '')
+
+/**
+ * R36 (gap-hunt #8) - copy fleet registry heartbeat, DARK by
+ * default. BC_FLEET_REGISTRY_ENABLED must be exactly 'true' AND
+ * BC_FLEET_REGISTRY_URL set before anything is sent; the
+ * phone-home consent shape is the owner's ruling and is still
+ * owed, so no client copy enables this until it is ruled.
+ * BC_COPY_SLUG is the operator-assigned copy identifier (no
+ * agency PII). BC_FLEET_REGISTRY_TOKEN authenticates the copy
+ * to the operator's registry when enabled.
+ */
+export const FLEET_REGISTRY_ENABLED = __env__('BC_FLEET_REGISTRY_ENABLED', false, 'false')
+export const FLEET_REGISTRY_URL = __env__('BC_FLEET_REGISTRY_URL', false, '')
+export const FLEET_REGISTRY_TOKEN = __env__('BC_FLEET_REGISTRY_TOKEN', false, '')
+export const COPY_SLUG = __env__('BC_COPY_SLUG', false, '')
+
+/**
  * JWT expiration in seconds. Default is 86400 seconds (1 day).
  *
  * @type {number}
@@ -1226,6 +1252,24 @@ export interface User extends Document {
   // only (never in a create/update allowlist). Absent on accounts
   // that have not signed in since the stamp shipped.
   lastLoginAt?: Date
+  // R35 (gap-hunt #1) - optional TOTP two-factor (Admin/Supplier/
+  // Staff, opt-in only). Secrets are AES-256-GCM envelopes, never
+  // plaintext; recovery codes are SHA-256 hashes. All select:false
+  // in the model and stripped on serialise.
+  twoFactorEnabled?: boolean
+  twoFactorSecretEncrypted?: string
+  twoFactorPendingSecretEncrypted?: string
+  twoFactorPendingExpiresAt?: Date
+  twoFactorRecoveryCodeHashes?: string[]
+  twoFactorEnabledAt?: Date
+  twoFactorFailedAttempts?: number
+  twoFactorLockedUntil?: Date
+  twoFactorLastUsedCounter?: number
+  // R35 (gap-hunt #11) - coarse device labels this account has
+  // signed in from (browser + OS family, no fingerprint), so a
+  // sign-in from a new label can notify the holder exactly once
+  // per label even after the session registry row expires.
+  knownDeviceLabels?: { label: string, firstSeenAt?: Date, lastSeenAt?: Date }[]
   // R13-INF-02 — forced password change on first login. Set for the
   // seeded admin (setup.ts); signin refuses the account while it is
   // set and changePassword clears it. Legacy rows read as false.
@@ -1614,6 +1658,10 @@ export interface Booking extends Document {
     days?: number
   }
   price: number
+  /** R36 money growth — server-stamped promo/extras/breakdown. */
+  promo?: bookcarsTypes.BookingPromo
+  extras?: bookcarsTypes.BookingExtraLine[]
+  pricingBreakdown?: bookcarsTypes.PricingLine[]
   /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
   oneWayFee?: number
   /** Delivery to the customer at pickup time (22 Dec 2026). */
@@ -1779,6 +1827,13 @@ export interface Booking extends Document {
     authorisedBy?: Types.ObjectId
     authorisedAt?: Date
     conflictingBooking?: Types.ObjectId
+  }
+  /** R36 (gap-hunt #1): recorded staff date-block override (server-stamped). */
+  dateBlockOverride?: {
+    reason: string
+    authorisedBy?: Types.ObjectId
+    authorisedAt?: Date
+    block?: Types.ObjectId
   }
   /** GA-PAR-12: recorded online client signature (private store). */
   onlineSignature?: {
@@ -2018,7 +2073,7 @@ export interface Invoice extends Document {
   taxOverride?: boolean
   taxIncluded?: boolean
   total: number
-  lines?: Array<{ kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned', label: string, amount: number, chargeId?: string, chargeType?: string }>
+  lines?: Array<{ kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned' | 'extra' | 'promoDiscount' | 'rentalLine', label: string, amount: number, chargeId?: string, chargeType?: string }>
   rentalPeriod?: { from?: Date, to?: Date }
   depositKept?: number
   depositReturned?: number

@@ -82,4 +82,7 @@ export const ar = {
   NEW_CAR_NOTIFICATION_PART1: 'قام المورد ',
   NEW_CAR_NOTIFICATION_PART2: ' بإنشاء سيارة جديدة.',
   SUBSCRIPTION_DUNNING_NOTIFICATION: 'تذكير بالاشتراك:',
+  NEW_DEVICE_SIGNIN_SUBJECT: 'تسجيل دخول من جهاز جديد',
+  NEW_DEVICE_SIGNIN_NOTIFICATION: 'تم تسجيل الدخول إلى حسابك من جهاز جديد:',
+  NEW_DEVICE_SIGNIN_ADVICE: 'إذا لم تكن أنت، غيّر كلمة المرور وألغِ الجلسة من صفحة الأمان.',
 }

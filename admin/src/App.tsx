@@ -9,6 +9,7 @@ import OfflineBanner from '@/components/OfflineBanner'
 import NProgressIndicator from '@/components/NProgressIndicator'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import PermissionGuard from '@/components/PermissionGuard'
+import SkipLink from '@/components/SkipLink'
 import { AgencyPermission } from '@/context/AgencyPermissionContext'
 
 const Header = lazy(() => import('@/components/Header'))
@@ -57,6 +58,7 @@ const Reports = lazy(() => import('@/pages/Reports'))
 const Approbations = lazy(() => import('@/pages/Approbations'))
 const Invoices = lazy(() => import('@/pages/Invoices'))
 const Agents = lazy(() => import('@/pages/Agents'))
+const PricingCatalog = lazy(() => import('@/pages/PricingCatalog'))
 const Reminders = lazy(() => import('@/pages/Reminders'))
 const Imports = lazy(() => import('@/pages/Imports'))
 const Trash = lazy(() => import('@/pages/Trash'))
@@ -85,10 +87,13 @@ const AppLayout = () => {
           <RecaptchaProvider>
             <ScrollToTop />
             <div className="app">
+              <SkipLink />
               <OfflineBanner />
               <Suspense fallback={<NProgressIndicator />}>
                 <Header />
-                <Outlet />
+                <div id="main-content" tabIndex={-1} className="skip-target">
+                  <Outlet />
+                </div>
               </Suspense>
             </div>
           </RecaptchaProvider>
@@ -119,6 +124,7 @@ const router = createBrowserRouter([
       { path: 'approbations', element: <Approbations /> },
       { path: 'invoices', element: <Invoices /> },
       { path: 'agents', element: <PermissionGuard permission={AgencyPermission.ReadAgents}><Agents /></PermissionGuard> },
+      { path: 'pricing-catalog', element: <PermissionGuard permission={AgencyPermission.ReadFleet}><PricingCatalog /></PermissionGuard> },
       { path: 'reminders', element: <Reminders /> },
       { path: 'imports', element: <Imports /> },
       // GA-PAR-22: one trash page, three tabs (bookings / clients / cars).

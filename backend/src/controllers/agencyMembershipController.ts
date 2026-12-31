@@ -10,8 +10,12 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { AgencyPermission, isStaffRole, rolePermissions, validateAgencyOwner } from '../utils/agencyAuthorization'
 import { validatePassword } from '../utils/passwordPolicy'
+import { isDormant } from '../utils/twoFactor'
 
-const publicUserFields = '_id fullName email phone type active verified language avatar'
+// R35 (gap-hunt #11): lastLoginAt rides the Team list so dormant
+// staff (>90 days without sign-in) can be flagged; the flag itself
+// is computed server-side in mapMembership below.
+const publicUserFields = '_id fullName email phone type active verified language avatar lastLoginAt createdAt'
 
 /**
  * The caller's own agency context and effective permissions.
@@ -71,6 +75,40 @@ const sendError = (res: Response, status: number, message: string) => {
   res.status(status).send(message)
 }
 
+// R35 (gap-hunt #11): one row shape for current/list, with the
+// dormant flag computed from lastLoginAt (falling back to the
+// membership creation date for never-signed-in staff).
+const mapMembership = (membership: {
+  _id: unknown
+  supplier: unknown
+  role: unknown
+  status: unknown
+  invitedBy?: unknown
+  activatedAt?: Date
+  suspendedAt?: Date
+  createdAt?: Date
+  updatedAt?: Date
+  user: unknown
+}) => {
+  const member = (membership.user && typeof membership.user === 'object')
+    ? membership.user as { lastLoginAt?: Date, createdAt?: Date }
+    : undefined
+  const lastLoginAt = member?.lastLoginAt ?? null
+  return {
+    _id: membership._id,
+    supplier: membership.supplier,
+    role: membership.role,
+    status: membership.status,
+    invitedBy: membership.invitedBy,
+    activatedAt: membership.activatedAt,
+    suspendedAt: membership.suspendedAt,
+    createdAt: membership.createdAt,
+    updatedAt: membership.updatedAt,
+    user: membership.user,
+    lastLoginAt,
+    dormant: isDormant(lastLoginAt, membership.createdAt ?? member?.createdAt),
+  }
+}
 
 /** List memberships for the authenticated user's current agency. */
 export const current = async (req: Request, res: Response) => {
@@ -91,18 +129,7 @@ export const current = async (req: Request, res: Response) => {
       .populate('user', publicUserFields)
       .lean()
 
-    res.json(memberships.map((membership) => ({
-      _id: membership._id,
-      supplier: membership.supplier,
-      role: membership.role,
-      status: membership.status,
-      invitedBy: membership.invitedBy,
-      activatedAt: membership.activatedAt,
-      suspendedAt: membership.suspendedAt,
-      createdAt: membership.createdAt,
-      updatedAt: membership.updatedAt,
-      user: membership.user,
-    })))
+    res.json(memberships.map(mapMembership))
   } catch (err) {
     logger.error('[agencyMembership.current] Failed to list memberships', err)
     res.status(400).send('Unable to list agency memberships')
@@ -123,18 +150,7 @@ export const list = async (req: Request, res: Response) => {
       .populate('user', publicUserFields)
       .lean()
 
-    res.json(memberships.map((membership) => ({
-      _id: membership._id,
-      supplier: membership.supplier,
-      role: membership.role,
-      status: membership.status,
-      invitedBy: membership.invitedBy,
-      activatedAt: membership.activatedAt,
-      suspendedAt: membership.suspendedAt,
-      createdAt: membership.createdAt,
-      updatedAt: membership.updatedAt,
-      user: membership.user,
-    })))
+    res.json(memberships.map(mapMembership))
   } catch (err) {
     logger.error('[agencyMembership.list] Failed to list memberships', err)
     res.status(400).send('Unable to list agency memberships')

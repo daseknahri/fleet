@@ -1,6 +1,8 @@
 import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
+import { paymentSummary } from '../utils/outboundApi'
+import { emitWebhookEventInBackground } from '../utils/webhookDispatch'
 
 const rentalPaymentSchema = new Schema<env.RentalPayment>(
   {
@@ -76,6 +78,43 @@ rentalPaymentSchema.index(
     },
   },
 )
+
+/**
+ * R36 (gap-hunt #7) - payment.recorded webhook. Only a NEW
+ * Posted payment announces (pending WhatsApp claims and
+ * reversals are not recorded money); summary-only payload (no
+ * provider references, no actor). Transaction saves defer +
+ * re-check existence like Booking.
+ */
+rentalPaymentSchema.pre('save', function captureWebhookState() {
+  (this as unknown as Record<string, unknown>).__webhookWasNew = this.isNew
+})
+
+rentalPaymentSchema.post('save', function emitPaymentRecorded(doc) {
+  try {
+    const wasNew = (doc as unknown as Record<string, unknown>).__webhookWasNew === true
+    if (!wasNew || doc.status !== bookcarsTypes.RentalPaymentStatus.Posted || !doc.supplier) {
+      return
+    }
+    const supplierId = doc.supplier.toString()
+    const data = paymentSummary(doc.toObject() as unknown as Record<string, unknown>)
+    const emit = () => emitWebhookEventInBackground(supplierId, 'payment.recorded', data)
+    if (doc.$session()) {
+      const paymentId = doc._id
+      setTimeout(() => {
+        void RentalPayment.exists({ _id: paymentId }).then((exists) => {
+          if (exists) {
+            emit()
+          }
+        }).catch(() => undefined)
+      }, 1500).unref()
+    } else {
+      emit()
+    }
+  } catch {
+    // Emission must never fail the money write.
+  }
+})
 
 const RentalPayment = model<env.RentalPayment>('RentalPayment', rentalPaymentSchema)
 

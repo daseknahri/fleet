@@ -469,3 +469,31 @@ div.car-container article .btn-book { min-height: 48px; padding: 0 24px; font-we
   div.car-container article div.car { width: 100%; }
   div.car-container article div.action, div.car-container article .btn-book { width: 100%; }
 }
+
+/* R35 (gap-hunt #4) - per-car share page. */
+.car-page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.car-page-title {
+  font-size: 28px;
+  margin: 8px 0 12px;
+}
+
+.share-car {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.car-info-header .name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.car-info-header .name a:hover {
+  text-decoration: underline;
+}

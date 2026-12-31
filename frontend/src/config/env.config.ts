@@ -1,6 +1,7 @@
 import * as bookcarsTypes from ':bookcars-types'
 import Const from './const'
 import { resolveAnalyticsConfig } from './analytics'
+import { setAgencyTimeZone } from '../utils/agencyTimezone'
 
 type Language = { code: string, countryCode: string, label: string }
 
@@ -146,6 +147,11 @@ const env = {
   _LANGUAGES: LANGUAGES,
   DEFAULT_LANGUAGE: String(import.meta.env.VITE_BC_DEFAULT_LANGUAGE || 'fr'),
   BASE_CURRENCY: String(import.meta.env.VITE_BC_BASE_CURRENCY || 'MAD'),
+  // R35 (gap-hunt #5c): agency timezone, build-time. Provision
+  // writes VITE_BC_TIMEZONE from the same value as backend
+  // BC_TIMEZONE; deploy-verify asserts the pair match. Default
+  // Africa/Casablanca reproduces the current build exactly.
+  TIMEZONE: setAgencyTimeZone(import.meta.env.VITE_BC_TIMEZONE),
   CURRENCIES,
   PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_PAGE_SIZE), 10) || 30,
   CARS_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_CARS_PAGE_SIZE), 10) || 15,

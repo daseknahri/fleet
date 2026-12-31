@@ -16,6 +16,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
 
 import SupplierLogo from '@/components/SupplierLogo'
+import { fieldA11yProps } from '@/utils/fieldA11yCore'
 import { carImageUrls } from '@/utils/carImage'
 import { avatarImageUrls } from '@/utils/publicImage'
 import '@/assets/css/multiple-select.css'
@@ -26,6 +27,10 @@ interface MultipleSelectProps {
   selectedOptions?: any[]
   key?: string
   required?: boolean
+  // R35 (gap-hunt #2): caller error/helper wiring
+  // (fieldA11yCore: describedby/invalid/errormessage).
+  error?: boolean
+  helperText?: React.ReactNode
   options?: any[]
   ListboxProps?: (React.HTMLAttributes<HTMLUListElement> & {
     sx?: SxProps<Theme> | undefined
@@ -66,6 +71,8 @@ const MultipleSelect = ({
   selectedOptions,
   key,
   required,
+  error,
+  helperText,
   options,
   ListboxProps,
   loading,
@@ -183,6 +190,9 @@ const MultipleSelect = ({
         renderInput={(params) => {
           const { inputProps } = params
           inputProps.autoComplete = 'off'
+          // R35 (gap-hunt #2): associate helper/error text.
+          const a11y = fieldA11yProps(params.id, { error, helperText })
+          Object.assign(inputProps, a11y.inputProps)
 
           // PS-17 — a single-select input shows one line and clips long
           // names (e.g. "TEST - Casablanca Mohamm…"). Expose the full
@@ -201,6 +211,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={error}
+                helperText={helperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -231,6 +243,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={error}
+                helperText={helperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -257,6 +271,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={error}
+                helperText={helperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -283,6 +299,8 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                error={error}
+                helperText={helperText}
                 slotProps={{
                   input: {
                     ...params.InputProps,
@@ -313,6 +331,8 @@ const MultipleSelect = ({
               label={label}
               variant={variant || 'outlined'}
               required={required && values && values.length === 0}
+              error={error}
+              helperText={helperText}
             />
           )
         }}

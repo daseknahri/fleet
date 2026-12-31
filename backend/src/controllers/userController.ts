@@ -17,6 +17,8 @@ import Token from '../models/Token'
 import RevokedSession from '../models/RevokedSession'
 import UserSession from '../models/UserSession'
 import { recordLoginSession, forgetSession } from '../utils/sessionRegistry'
+import { completeLogin } from '../utils/loginSession'
+import { issueTwoFactorChallenge, verifySecondFactor } from './twoFactorController'
 import PushToken from '../models/PushToken'
 import * as helper from '../utils/helper'
 import * as authHelper from '../utils/authHelper'
@@ -1367,7 +1369,7 @@ export const activate = async (req: Request, res: Response) => {
  */
 export const signin = async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as bookcarsTypes.SignInPayload
-  const { email: emailFromBody, password, stayConnected, mobile } = body
+  const { email: emailFromBody, password, stayConnected, mobile, twoFactorCode } = body
 
   try {
     // R21: malformed body (non-string email/password, empty body) gets
@@ -1386,6 +1388,7 @@ export const signin = async (req: Request, res: Response) => {
     }
 
     const user = await User.findOne({ email })
+      .select('+twoFactorSecretEncrypted +twoFactorRecoveryCodeHashes')
     const type = req.params.type.toLowerCase() as bookcarsTypes.AppType
 
     if (
@@ -1477,69 +1480,35 @@ export const signin = async (req: Request, res: Response) => {
         }
       }
 
-      //
-      // On production, authentication cookies are httpOnly, signed, secure and strict sameSite.
-      // These options prevent XSS, CSRF and MITM attacks.
-      // Authentication cookies are protected against XST attacks as well via allowedMethods middleware.
-      //
-      const cookieOptions: CookieOptions = helper.clone(env.COOKIE_OPTIONS)
-
-      if (stayConnected) {
-        //
-        // R13-SEC-07 — the stay-connected cookie used to run 400 days
-        // (the browser cap) while the JWT itself never expired. The
-        // cookie now matches the capped 30-day JWT expiry.
-        //
-        cookieOptions.maxAge = authHelper.STAY_CONNECTED_JWT_EXPIRE_SECONDS * 1000
-      } else {
-        //
-        // Cookie maxAge option is set in milliseconds.
-        //
-        cookieOptions.maxAge = env.JWT_EXPIRE_AT * 1000
+      // R35 (gap-hunt #1) - optional TOTP two-factor. Only an
+      // enrolled account (opt-in, Admin/Supplier/Staff) is
+      // challenged; everyone else signs in exactly as before.
+      // The password already matched, so answering
+      // twoFactorRequired leaks nothing to a password guesser.
+      if ((user as { twoFactorEnabled?: boolean }).twoFactorEnabled) {
+        if (typeof twoFactorCode === 'string' && twoFactorCode.trim()) {
+          const result = await verifySecondFactor(user as never, twoFactorCode)
+          if (!result.ok) {
+            res.status(result.reason === 'locked' ? 429 : 403).send({
+              twoFactorRequired: true,
+              message: result.reason === 'locked'
+                ? 'Too many incorrect codes, try again later'
+                : 'Code is not correct',
+            })
+            return
+          }
+        } else {
+          const challengeToken = await issueTwoFactorChallenge(user, {
+            stayConnected,
+            mobile,
+            appType: type,
+          })
+          res.status(200).send({ twoFactorRequired: true, challengeToken })
+          return
+        }
       }
 
-      const sid = nanoid()
-      const payload: authHelper.SessionData = { id: user._id.toString(), sid, tv: user.tokenVersion ?? 0 }
-      const token = await authHelper.encryptJWT(payload, stayConnected)
-      // R34 (gap-hunt #5): last-login stamp + session registry row
-      // (best-effort inside; never fails the sign-in).
-      await recordLoginSession(req, user._id.toString(), sid, user.tokenVersion ?? 0, stayConnected)
-
-      const loggedUser: bookcarsTypes.User = {
-        _id: user._id.toString(),
-        email: user.email,
-        fullName: user.fullName,
-        language: user.language,
-        enableEmailNotifications: user.enableEmailNotifications,
-        emailNotificationCategories: user.emailNotificationCategories,
-        blacklisted: user.blacklisted,
-        avatar: user.avatar,
-        type: user.type,
-        supplier: user.supplier?.toString(),
-      }
-
-      //
-      // On mobile, we return the token in the response body.
-      //
-      if (mobile) {
-        loggedUser.accessToken = token
-
-        res
-          .status(200)
-          .send(loggedUser)
-        return
-      }
-
-      //
-      // On web, we return the token in a httpOnly, signed, secure and strict sameSite cookie.
-      //
-      const cookieName = authHelper.getAuthCookieName(req)
-
-      res
-        .clearCookie(cookieName)
-        .cookie(cookieName, token, cookieOptions)
-        .status(200)
-        .send(loggedUser)
+      await completeLogin(req, res, user, { stayConnected, mobile })
       return
     }
 

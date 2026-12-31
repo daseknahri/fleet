@@ -9,6 +9,8 @@ import * as databaseHelper from './utils/databaseHelper'
 import app from './app'
 import { startReminderScheduler } from './utils/reminderScheduler'
 import { startCheckoutSweeper } from './utils/checkoutSweeper'
+import { startWebhookDispatchScheduler } from './utils/webhookDispatch'
+import { startFleetHeartbeatScheduler } from './utils/fleetRegistry'
 import * as logger from './utils/logger'
 import { registerProcessErrorHandlers } from './utils/processErrorHandlers'
 
@@ -69,6 +71,15 @@ const start = async (): Promise<void> => {
     // contract as the reminders scheduler — never from app.ts.
     // Kill-switch: BC_CHECKOUT_SWEEPER=off.
     startCheckoutSweeper()
+
+    // R36 (gap-hunt #7): outbound webhook retry tick, same
+    // entrypoint-only contract. Kill-switch: BC_WEBHOOK_DISPATCH=off.
+    startWebhookDispatchScheduler()
+
+    // R36 (gap-hunt #8): fleet registry heartbeat, DARK by
+    // default (BC_FLEET_REGISTRY_ENABLED unset/false sends
+    // nothing; phone-home consent ruling still owed).
+    startFleetHeartbeatScheduler()
 
     const protocol = env.HTTPS ? 'HTTPS' : 'HTTP'
     const server = await createServer()

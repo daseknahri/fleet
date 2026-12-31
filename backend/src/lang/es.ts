@@ -82,4 +82,7 @@ export const es = {
   NEW_CAR_NOTIFICATION_PART1: 'El proveedor ',
   NEW_CAR_NOTIFICATION_PART2: ' creó un nuevo coche.',
   SUBSCRIPTION_DUNNING_NOTIFICATION: 'Recordatorio de suscripción:',
+  NEW_DEVICE_SIGNIN_SUBJECT: 'Inicio de sesión desde un dispositivo nuevo',
+  NEW_DEVICE_SIGNIN_NOTIFICATION: 'Nuevo inicio de sesión en tu cuenta desde un dispositivo nuevo:',
+  NEW_DEVICE_SIGNIN_ADVICE: 'Si no fuiste tú, cambia tu contraseña y revoca la sesión desde tu página de seguridad.',
 }

@@ -1,8 +1,9 @@
 import env from '@/config/env.config'
+import { formatMoneyAmount } from '@/utils/moneyCore'
 import { isAgencyMidnight } from '@/utils/bookingTruth'
 import * as UserService from '@/services/UserService'
 import {
-  AGENCY_TIME_ZONE,
+  agencyTimeZone,
   agencyDateInputBoundsMs,
   agencyDateParts,
   agencyDayEndMs,
@@ -19,7 +20,8 @@ import {
 // Dashboard/Payments/CashJournal dropped trailing zeros, so the same
 // amount read differently per page). Default currency comes from
 // env.CURRENCY, whose fallback is MAD (never '$').
-// Dates: pinned to Africa/Casablanca, the agency timezone, so an
+// Dates: pinned to the configured agency timezone (R35:
+// VITE_BC_TIMEZONE, default Africa/Casablanca), so an
 // owner travelling abroad sees the agency day, not the browser day.
 // R31 (gap-hunt #6): the pure date logic lives in agencyDateCore.ts
 // (Jest-pinned at the timezone boundary); this file only binds it to
@@ -28,12 +30,18 @@ import {
 // which rendered the browser's day in the user's language.
 
 export {
-  AGENCY_TIME_ZONE,
   agencyDateInputBoundsMs,
   agencyDateParts,
   agencyDayEndMs,
   agencyDayStartMs,
 }
+
+// R35 (gap-hunt #5c): the CONFIGURED agency timezone
+// (VITE_BC_TIMEZONE via env.config, default Africa/Casablanca).
+// env is imported first above, so the setter has already run when
+// this const is evaluated. Scheduler/dashboard/invoice surfaces
+// import this name and follow the provisioned zone.
+export const AGENCY_TIME_ZONE = agencyTimeZone()
 
 // R29 - client mirror of the server money ceiling
 // (backend/src/utils/moneyCeiling.ts): a single amount above
@@ -60,7 +68,7 @@ export const localeForClientLanguage = (language?: string | null): string => {
 // inside an Arabic sentence (the "MAD 500 1" bug class). UI only:
 // backend formatPrice (PDF/email) is deliberately untouched.
 export const formatAmount = (amount: number | undefined | null, currency?: string) => (
-  `\u2066${new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)} ${currency || env.CURRENCY}\u2069`
+  formatMoneyAmount(amount, currency || env.CURRENCY, uiLocale())
 )
 
 // Arabic bidi isolate for dates (see agencyDateCore): FSI..PDI in
@@ -116,7 +124,7 @@ export const formatAmountForLanguage = (
   currency: string | undefined,
   language?: string | null,
 ) => (
-  `\u2066${new Intl.NumberFormat(localeForClientLanguage(language), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)} ${currency || env.CURRENCY}\u2069`
+  formatMoneyAmount(amount, currency || env.CURRENCY, localeForClientLanguage(language))
 )
 
 /** R32: bare amount number in the client's language (template carries currency). */

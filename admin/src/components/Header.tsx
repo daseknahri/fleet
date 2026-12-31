@@ -126,6 +126,7 @@ const Header = ({
   // The permission model itself is unchanged.
   const showInvoices = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadInvoices)
   const showAgents = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadAgents)
+  const showPricingCatalog = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadFleet)
   const showReminders = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadReminders)
   const showImports = !!agencyPermissions?.loaded && (agencyPermissions.can(AgencyPermission.ManageFleet) || agencyPermissions.can(AgencyPermission.ManageClients) || agencyPermissions.can(AgencyPermission.ManageBookings))
   // GA-PAR-22: the trash tab needs a Manage* capability (Read* alone
@@ -468,6 +469,7 @@ globalThis.clearTimeout(timer)
         { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
         { path: '/reminders', label: strings.REMINDERS, icon: <RemindersIcon />, visible: showReminders },
+        { path: '/pricing-catalog', label: strings.PRICING_CATALOG, icon: <PricingIcon />, visible: showPricingCatalog },
         { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: showTeam },
         { path: '/locations', label: strings.LOCATIONS, icon: <LocationsIcon />, visible: true },
         { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: showCommercial },

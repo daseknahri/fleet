@@ -152,7 +152,8 @@ describe('batch eye reservation+setup fixes (24 Dec 2026)', () => {
     // No free MAD/EUR/USD choice; create sends the booking currency.
     expect(ui).not.toContain('<MenuItem value="EUR">EUR</MenuItem>')
     expect(ui).toContain('value={cur} disabled')
-    expect(ui).toContain("currency: money?.currency || 'MAD'")
+    // R35: fallback is the configured base currency, not literal MAD.
+    expect(ui).toContain('currency: money?.currency || env.CURRENCY')
     const lang = read('admin/src/lang/contract-operations.ts')
     for (const key of ['MONEY_UNKNOWN', 'MONEY_PAID_RENT', 'MONEY_PAID_CHARGES_CASH']) {
       expect(lang.match(new RegExp(`${key}:`, 'g'))?.length).toBe(4)

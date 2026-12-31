@@ -1,14 +1,18 @@
 import * as UserService from '@/services/UserService'
+import env from '@/config/env.config'
 
 /**
  * R2-A13 - the one customer date helper (same convention as admin P1-5).
- * Every customer-facing date/time renders in Africa/Casablanca with a
+ * Every customer-facing date/time renders in the configured agency
+ * timezone (R35: VITE_BC_TIMEZONE, default Africa/Casablanca) with a
  * 24-hour clock. The timezone label itself is a lang string appended by
  * the call site (commonStrings.TIMEZONE_MOROCCO) - never baked into the
  * helper, so the label stays localised. Invalid / missing input renders
  * '-' (never 'Invalid Date').
  */
-export const CASABLANCA_TIMEZONE = 'Africa/Casablanca'
+// Historical name kept for call sites; the value is the configured
+// agency timezone (env import above runs the setter first).
+export const CASABLANCA_TIMEZONE = env.TIMEZONE
 
 export const uiLocale = () => {
   const language = UserService.getLanguage()

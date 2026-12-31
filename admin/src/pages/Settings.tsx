@@ -29,6 +29,7 @@ import BankDetailsForm from '@/components/BankDetailsForm'
 import { makeSchema, FormFields } from '@/models/SettingsForm'
 import { isPlausiblePhone } from '@/utils/clientWarnings'
 import SettingForm from '@/components/SettingForm'
+import AvailabilityPanel from '@/components/AvailabilityPanel'
 import SectionGuide from '@/components/SectionGuide'
 import CompactSection from '@/components/CompactSection'
 import { strings as sectionStrings } from '@/lang/section-help'
@@ -399,6 +400,10 @@ const Settings = () => {
                 </Button>
               </div>
             </Paper>
+          )}
+
+          {(isSupplier ? user?._id : agencyPermissions?.supplier) && (
+            <AvailabilityPanel supplierId={(isSupplier ? user?._id : agencyPermissions?.supplier) as string} />
           )}
 
           <Paper className="settings-net settings-net-wrapper" elevation={10}>

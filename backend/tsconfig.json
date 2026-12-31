@@ -157,6 +157,8 @@
     "__tests__/gaR33MediaAnalytics20261229.test.ts",
     "__tests__/gaReaFirstTime20261229.test.ts",
     "__tests__/loanImportDetail20261229.test.ts",
+    "__tests__/gaR35Public20261230.test.ts",
+    "__tests__/gaR35ProvisionCorrectness20261230.test.ts",
     "dist",
     "node_modules"
   ],

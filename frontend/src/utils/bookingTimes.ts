@@ -11,12 +11,16 @@
  * confirm-instant stamp and reads as due at pickup.
  */
 
+import { agencyTimeZone } from './agencyTimezone'
+
 export const isCasablancaMidnight = (value: Date | string | undefined | null): boolean => {
   if (!value) return false
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return false
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Africa/Casablanca', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    // R35: configured agency zone (VITE_BC_TIMEZONE), read at call
+    // time; Checkout imports env.config, which runs the setter.
+    timeZone: agencyTimeZone(), hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
   }).formatToParts(date)
   const get = (type: string) => Number(parts.find((part) => part.type === type)?.value || 0)
   return get('hour') % 24 === 0 && get('minute') === 0 && get('second') === 0
