@@ -392,7 +392,7 @@ describe('F7 / W3 M-2 — paidAmount is backed by payment records', () => {
   it('refuses an invalid payment (zero amount, bad method)', async () => {
     for (const body of [
       { date: '2026-12-13T09:00:00.000Z', amount: 0, method: types.RentalPaymentMethod.Cash },
-      { date: '2026-12-13T09:00:00.000Z', amount: 10, method: 'cheque' },
+      { date: '2026-12-13T09:00:00.000Z', amount: 10, method: 'bitcoin' }, // 'cheque' is a valid method since exact lane C (Cheques tab)
     ]) {
       const res = await post(ownerToken, `/api/maintenance-expenses/${expenseId}/payments`, body)
       expect(res.status).toBe(400)
