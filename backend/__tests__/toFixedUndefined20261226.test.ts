@@ -63,10 +63,11 @@ describe('direct .toFixed sweep (admin + frontend)', () => {
     expect(payments).toContain('Number.isFinite(collections.collectionRateTruePct ?? collections.collectionRatePct)')
   })
 
-  test('car rating renders only for a finite number (admin + frontend)', () => {
+  test('car rating renders only for a finite number (frontend; admin fleet list drops rating)', () => {
     const carList = readRepo('admin/src/components/CarList.tsx')
     const car = readRepo('frontend/src/components/Car.tsx')
-    expect(carList).toContain("typeof car.rating === 'number'")
+    // Exact-copy fleet list: rating/trips block removed, no toFixed.
+    expect(carList).not.toContain('car.rating.toFixed')
     expect(car).toContain("typeof car.rating === 'number'")
   })
 

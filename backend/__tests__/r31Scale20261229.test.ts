@@ -395,10 +395,11 @@ describe('R31 journal CSV — streamed, complete, columns preserved', () => {
     expect(text.endsWith('\r\n')).toBe(true)
     expect(text.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/)
     const lines = text.split('\r\n')
-    // header + 1204 movements + summary (blank + 15) + unlinked
+    // header + 1204 movements + summary (blank + 18: other-income
+    // lane added otherIncome/floatIn/unclassifiedManualIn) + unlinked
     // (blank + section + header + 1 cash + section + header + 1 bank)
     // + trailing ''
-    expect(lines).toHaveLength(1 + (JOURNAL_BULK + 4) + 16 + 7 + 1)
+    expect(lines).toHaveLength(1 + (JOURNAL_BULK + 4) + 19 + 7 + 1)
     expect(lines[lines.length - 1]).toBe('')
     // Newest movement first: the trashed-linked rent, labelled.
     expect(lines[1]).toContain('"R31-TRASHED"')
@@ -426,6 +427,9 @@ describe('R31 journal CSV — streamed, complete, columns preserved', () => {
     expect(text).toContain('"summary","trashedCount","1","MAD"')
     expect(text).toContain('"summary","unlinkedCashTotal","123.00","MAD"')
     expect(text).toContain('"summary","unlinkedBankTotal","45.00","MAD"')
+    expect(text).toContain('"summary","otherIncome","0.00","MAD"')
+    expect(text).toContain('"summary","floatIn","0.00","MAD"')
+    expect(text).toContain('"summary","unclassifiedManualIn","0.00","MAD"')
     // Unlinked sections: one cash + one bank row; the trashed
     // booking's 999 payment is not chased here.
     expect(text).toContain('"section","unlinkedCashPayments","count: 1 (showing 1)"')

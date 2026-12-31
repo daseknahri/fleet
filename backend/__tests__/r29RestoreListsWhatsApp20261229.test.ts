@@ -279,16 +279,16 @@ describe('R29 #5 bounded quotes / work orders / schedules lists', () => {
     const invoices = read('../admin/src/pages/Invoices.tsx')
     expect(invoices).toContain('page: targetPage')
     expect(invoices).toContain('quoteTotal')
-    for (const service of ['MaintenanceWorkOrderService.ts', 'MaintenanceScheduleService.ts']) {
+    // Work-order service left with the work-order door (exact-copy).
+    for (const service of ['MaintenanceScheduleService.ts']) {
       const src = read(`../admin/src/services/${service}`)
       expect(src).toContain('PagedResult<')
       expect(src).toContain('export const listAll')
     }
     const maintenance = read('../admin/src/pages/Maintenance.tsx')
     expect(maintenance).toContain('MaintenanceScheduleService.listAll()')
-    expect(maintenance).toContain('MaintenanceWorkOrderService.listAll()')
+    expect(maintenance).not.toContain('MaintenanceWorkOrderService')
     expect(maintenance).not.toContain('MaintenanceScheduleService.list()')
-    expect(maintenance).not.toContain('MaintenanceWorkOrderService.list()')
   })
 })
 

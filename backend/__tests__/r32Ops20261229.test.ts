@@ -536,7 +536,9 @@ describe('R32 #7 — pricing + signout rate buckets, route-table pin', () => {
         if (chunk.includes('routeNames.signout')) {
           signoutChunk = chunk
         }
-        const authenticated = /authJwt\.verifyToken(?![A-Za-z])/.test(chunk)
+        // R36 outbound API: requireApiKey(scope) is the auth guard
+        // (scoped API keys, no session) — authenticated, not public.
+        const authenticated = /authJwt\.verifyToken(?![A-Za-z])/.test(chunk) || /requireApiKey\(/.test(chunk)
         const limited = /[Rr]ateLimiter/.test(chunk)
         // Named exceptions, each with its reason:
         // - GET /health: the compose liveness probe must never 429.
