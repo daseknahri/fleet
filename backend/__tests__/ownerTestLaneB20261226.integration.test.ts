@@ -257,7 +257,7 @@ describe('owner lane B: supercategories', () => {
     const badMethod = await post('/api/recurring-obligations/record-payment').send({
       key: insurance.key, period: insurance.period,
       dueDate: new Date(insurance.dueDate).toISOString(),
-      amount: 100, method: 'cheque', date: new Date().toISOString(),
+      amount: 100, method: 'bitcoin', date: new Date().toISOString(), // 'cheque' valid since exact lane C
     })
     expect(badMethod.status).toBe(400)
 
