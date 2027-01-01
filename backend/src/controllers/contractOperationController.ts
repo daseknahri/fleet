@@ -52,6 +52,7 @@ import AdditionalDriver from '../models/AdditionalDriver'
 import { contractTermsSha256 } from '../utils/contractTerms'
 import { flatFeesTotal } from '../utils/bookingDelivery'
 import { computeReservationMoney } from '../utils/reservationMoney'
+import { buildVehicleDamageReport } from '../utils/vehicleDamageReport'
 import { completeProofCheck, isInspectionProofMode, resolveInspectionProof, validNoneReason } from '../utils/inspectionProof'
 
 const idFrom = (value: unknown): string | undefined => {
@@ -245,6 +246,34 @@ export const list = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
  logger.error('[contractOperations.list]', err); sendCaughtError(res, err, tDefault('ERROR'))
+}
+}
+
+// Vehicle damage report (1 Jan 2027): handover-vs-return zone diff
+// with damage charges + devis summarised beside it. Read-only
+// evidence; mechanic role gets the same deep money mask as charges.
+export const damageReport = async (req: Request, res: Response) => {
+  try {
+    const booking = await bookingScope(req)
+    if (!booking) {
+ res.sendStatus(404); return
+}
+    const [inspections, charges] = await Promise.all([
+      ContractInspection.find({ booking: booking._id, supplier: booking.supplier }).sort({ occurredAt: 1, createdAt: 1 }).lean(),
+      ContractCharge.find({ booking: booking._id, supplier: booking.supplier }).sort({ createdAt: 1 }).lean(),
+    ])
+    const report = buildVehicleDamageReport({
+      inspections: inspections as never,
+      charges: charges as never,
+      bookingDamage: booking.damage as bookcarsTypes.BookingDamage | undefined,
+    })
+    if (req.agency?.role === bookcarsTypes.AgencyRole.Mechanic) {
+      res.json(maskMoneyForRole(report as unknown as Record<string, unknown>, bookcarsTypes.AgencyRole.Mechanic))
+      return
+    }
+    res.json(report)
+  } catch (err) {
+ logger.error('[contractOperations.damageReport]', err); sendCaughtError(res, err, tDefault('ERROR'))
 }
 }
 

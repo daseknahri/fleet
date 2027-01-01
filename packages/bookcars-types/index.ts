@@ -805,6 +805,51 @@ export interface ContractInspection {
   createdAt?: Date
 }
 
+export type VehicleDamageReportStatus = 'awaiting-handover' | 'awaiting-return' | 'no-new-damage' | 'new-damage'
+
+export interface VehicleDamageReportInspection {
+  occurredAt?: Date
+  odometer?: number
+  fuelLevel?: number
+  condition?: string
+  damageNote?: string
+  damageZones: DamageZone[]
+  photoCount: number
+  videoCount: number
+  signed: boolean
+  checklist?: InspectionChecklist
+}
+
+export interface VehicleDamageReportChargeTotal {
+  status: ApprovalDecision
+  currency: string
+  amount: number
+  count: number
+}
+
+/** Vehicle damage report (1 Jan 2027): handover-vs-return zone diff
+ * plus the damage charges / devis summarised beside it. Evidence
+ * read-model only - no money moves through it. */
+export interface VehicleDamageReport {
+  status: VehicleDamageReportStatus
+  handover?: VehicleDamageReportInspection
+  return?: VehicleDamageReportInspection
+  zones: {
+    preExisting: DamageZone[]
+    newAtReturn: DamageZone[]
+    stillPresent: DamageZone[]
+    noLongerMarked: DamageZone[]
+  }
+  noteChanged: boolean
+  drivenKm?: number
+  fuelDelta?: number
+  checklistChanges: { key: keyof InspectionChecklist, handover?: boolean, return?: boolean }[]
+  charges: { id?: string, reason: string, amount: number, currency: string, status: ApprovalDecision, settled: boolean }[]
+  chargeTotals: VehicleDamageReportChargeTotal[]
+  devis?: Pick<BookingDamage, 'devisAmount' | 'mechanicName' | 'excluded' | 'clientLiability' | 'depositHoldStatus' | 'recordedAt' | 'note'>
+  openDisputes: number
+}
+
 export interface CreateContractInspectionPayload {
   occurredAt?: Date | string
   odometer?: number
