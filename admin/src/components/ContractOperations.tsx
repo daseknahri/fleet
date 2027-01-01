@@ -180,6 +180,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
   )
   const [inspections, setInspections] = useState<bookcarsTypes.ContractInspection[]>([])
   const [charges, setCharges] = useState<bookcarsTypes.ContractCharge[]>([])
+  const [damageReport, setDamageReport] = useState<bookcarsTypes.VehicleDamageReport>()
   const [loading, setLoading] = useState(true)
   const currencyLabelId = useId()
   const typeLabelId = useId()
@@ -264,7 +265,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
     setLoading(true)
     setError('')
     try {
-      const [i, c, s, proof, media] = await Promise.all([
+      const [i, c, s, proof, media, report] = await Promise.all([
         ContractOperationService.list(bookingId, supplierId),
         ContractOperationService.listCharges(bookingId, supplierId),
         ContractOperationService.listSnapshots(bookingId, supplierId),
@@ -273,7 +274,9 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
         // panel is open: a filmed video must still be here (with its
         // Watch button) after F5. Failure only hides the list.
         ContractOperationService.listPendingInspectionMedia(bookingId, supplierId).catch(() => []),
+        ContractOperationService.damageReport(bookingId, supplierId).catch(() => undefined),
       ])
+      setDamageReport(report)
       setPhoneMedia(media)
       // Refill the next leg's form from staged (unattached) media.
       const nextLeg = !i.some((x) => x.type === bookcarsTypes.InspectionType.Handover)
@@ -1428,6 +1431,40 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               )}
             </div>
             </details>
+            {damageReport?.handover && (
+            <details open={damageReport.status === 'new-damage' ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }} data-testid="damage-report">
+              <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.DAMAGE_REPORT}</summary>
+              <Alert severity={damageReport.status === 'new-damage' ? 'error' : damageReport.status === 'no-new-damage' ? 'success' : 'info'} sx={{ mt: 1 }}>
+                {damageReport.status === 'new-damage' ? strings.DAMAGE_REPORT_NEW : damageReport.status === 'no-new-damage' ? strings.DAMAGE_REPORT_NONE : strings.DAMAGE_REPORT_AWAITING}
+              </Alert>
+              <Typography variant="body2" sx={{ mt: 1 }}>{`${strings.DAMAGE_PRE_EXISTING}: ${damageReport.zones.preExisting.length ? damageReport.zones.preExisting.map((zone) => damageZoneLabel(zone)).join(' · ') : '—'}`}</Typography>
+              {!!damageReport.zones.newAtReturn.length && (
+                <Typography variant="body2" color="error" sx={{ fontWeight: 700 }}>{`${strings.DAMAGE_NEW_ZONES}: ${damageReport.zones.newAtReturn.map((zone) => damageZoneLabel(zone)).join(' · ')}`}</Typography>
+              )}
+              {!!damageReport.zones.noLongerMarked.length && (
+                <Typography variant="body2" color="text.secondary">{`${strings.DAMAGE_NO_LONGER}: ${damageReport.zones.noLongerMarked.map((zone) => damageZoneLabel(zone)).join(' · ')}`}</Typography>
+              )}
+              {damageReport.noteChanged && damageReport.return?.damageNote && (
+                <Typography variant="body2">{`${strings.DAMAGE_NOTE_CHANGED}: ${damageReport.return.damageNote}`}</Typography>
+              )}
+              {(damageReport.drivenKm !== undefined || damageReport.fuelDelta !== undefined) && (
+                <Typography variant="body2" color="text.secondary">
+                  {`${damageReport.drivenKm !== undefined ? `${strings.DAMAGE_DRIVEN}: ${damageReport.drivenKm} km` : ''}${damageReport.drivenKm !== undefined && damageReport.fuelDelta !== undefined ? ' · ' : ''}${damageReport.fuelDelta !== undefined ? `${strings.FUEL}: ${damageReport.fuelDelta > 0 ? '+' : ''}${damageReport.fuelDelta}%` : ''}`}
+                </Typography>
+              )}
+              {damageReport.chargeTotals.map((total) => (
+                <Typography key={`${total.status}-${total.currency}`} variant="body2">
+                  {`${strings.CHARGE_DAMAGE} — ${total.status === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVED : total.status === bookcarsTypes.ApprovalDecision.Rejected ? strings.REJECTED : strings.PENDING}: ${formatAmount(total.amount, total.currency)} (${total.count})`}
+                </Typography>
+              ))}
+              {damageReport.devis?.devisAmount !== undefined && (
+                <Typography variant="body2">{`${strings.DAMAGE_REPORT_DEVIIS}: ${formatAmount(damageReport.devis.devisAmount, cur)}${damageReport.devis.mechanicName ? ` — ${damageReport.devis.mechanicName}` : ''}`}</Typography>
+              )}
+              {damageReport.openDisputes > 0 && (
+                <Typography variant="body2" color="warning.main">{`${strings.DAMAGE_OPEN_DISPUTES}: ${damageReport.openDisputes}`}</Typography>
+              )}
+            </details>
+            )}
             {(earlyReturn || !!amendmentHistory?.length) && (
             <details style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.SECTION_DETAILS}</summary>

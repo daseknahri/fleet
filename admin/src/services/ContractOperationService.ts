@@ -91,3 +91,6 @@ export const getInspectionProof = (bookingId: string, supplierId?: string) =>
 
 export const updateInspectionProof = (bookingId: string, mode: bookcarsTypes.InspectionProofMode | null, noneReason: string | undefined, supplierId?: string) =>
   axiosInstance.put(withSupplier(`${base}/${bookingId}/inspection-proof`, supplierId), { mode, noneReason }, config()).then((res) => res.data as bookcarsTypes.InspectionProofState)
+
+export const damageReport = (bookingId: string, supplierId?: string) =>
+  axiosInstance.get(`${base}/${bookingId}/damage-report`, config(supplierId)).then((res) => res.data as bookcarsTypes.VehicleDamageReport)
