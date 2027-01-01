@@ -7,6 +7,8 @@ import * as databaseHelper from '../src/utils/databaseHelper.js'
 import User from '../src/models/User.js'
 import NotificationDelivery from '../src/models/NotificationDelivery.js'
 import CashMovement from '../src/models/CashMovement.js'
+import Rating from '../src/models/Rating.js'
+import CashSession from '../src/models/CashSession.js'
 import * as authHelper from '../src/utils/authHelper.js'
 
 export default async function globalSetup() {
@@ -57,6 +59,16 @@ export default async function globalSetup() {
       // otherwise the index only appears when some suite boots the server,
       // at a suite-order-dependent time, and R3-12 flakes.
       await CashMovement.ensureIndexes()
+      // Integration 20270101 - same Wave 2 flake class, found running
+      // all six 1 Jan slice suites together on a fresh DB: the
+      // publicReviews one-review-per-booking test inserted a duplicate
+      // Rating before the unique booking index finished building, and
+      // the extra row then broke four later count assertions in that
+      // suite. CashSession carries the #9 slice 3 per-branch open
+      // session unique index - same duplicate-key reliance. Build
+      // both now, on the just-dropped database, and await them.
+      await Rating.ensureIndexes()
+      await CashSession.ensureIndexes()
       const adminFromEnv = await User.findOne({ email: env.ADMIN_EMAIL })
       if (!adminFromEnv) {
         const passwordHash = await authHelper.hashPassword('Un1tTest5')
