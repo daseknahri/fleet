@@ -339,9 +339,10 @@ return
                   ...(left !== null && left !== undefined
                     ? [{ label: simpleStrings.PAYMENTS_LEFT.replace('{count}', '').trim(), value: String(left) }] : []),
                   ...(obligation.identity || obligation.vendor
-                    ? [{ label: strings.SEARCH_LENDER, value: obligation.identity || obligation.vendor || '' }] : []),
+                    ? [{ label: strings.FIELD_VENDOR, value: obligation.identity || obligation.vendor || '' }] : []),
                 ]}
                 money={formatAmount(obligation.amount)}
+                moneyLabel={kind === 'credit' ? strings.INSTALMENT_DUE_NOW : undefined}
                 primaryLabel={strings.EDIT}
                 onPrimary={() => openEdit(obligation)}
                 actions={(

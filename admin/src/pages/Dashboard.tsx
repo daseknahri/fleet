@@ -876,6 +876,16 @@ const Dashboard = () => {
   const tomorrowPickupsCount = queueAgg ? queueAgg.tomorrow.pickups : tomorrowQueue.tomorrowPickups.length
   const tomorrowReturnsCount = queueAgg ? queueAgg.tomorrow.returns : tomorrowQueue.tomorrowReturns.length
 
+  // Arabic P1 (1 Jan 2027) five-second test: when today already
+  // has an action (decision queue, awaiting confirmation, payment
+  // deadline), the action queue leads and setup/resume follow it.
+  // Quiet or first-run agency: setup leads, as before. Pure
+  // reorder of existing blocks, no new data.
+  const hasTodayAction = (queue.approvals ?? 0) > 0 || (queue.cancels ?? 0) > 0
+    || (queue.amends ?? 0) > 0 || (queue.refunds ?? 0) > 0
+    || (queue.whatsapp ?? 0) > 0 || (queue.customers ?? 0) > 0
+    || awaitingCount > 0 || deadlineCount > 0
+
   // ---- widget existence (data-driven omission) ----
   const existingWidgets: Record<WidgetSection, string[]> = {
     kpi: DEFAULT_WIDGET_ORDER.kpi,
@@ -1498,10 +1508,13 @@ const Dashboard = () => {
           </Stack>
         </Box>
 
-        {/* First-run setup banner: x/9 until auto-detected complete. */}
-        <SetupBanner />
+        {/* First-run setup banner: x/9 until auto-detected complete.
+            Demoted below the action queue when today has an action
+            (see hasTodayAction) - setup is not today's operation
+            once the agency is trading. */}
+        {!hasTodayAction && <SetupBanner />}
 
-        {renderResume()}
+        {!hasTodayAction && renderResume()}
 
         {/* R15 — action queue FIRST: counts with deep links, payment
             deadlines, then departures/returns. KPIs below. */}
@@ -1596,6 +1609,10 @@ const Dashboard = () => {
             </details>
           </CardContent>
         </Card>
+
+        {hasTodayAction && <SetupBanner />}
+
+        {hasTodayAction && renderResume()}
 
         <Box className="agency-dashboard__content">
           <div className="agency-dashboard__lists">

@@ -240,11 +240,15 @@ return ''
 
 /** Credit truth line: balance when the end is known, an honest
  * "end not set" when it is not (legacy open-ended loans). */
-const creditLine = (input: {
+// Arabic P1 (1 Jan 2027): the pair label names the TOTAL loan
+// balance and the card money names the instalment due now - the
+// two amounts never share one "remaining" word again.
+const creditBalanceLabel = (): string => simpleStrings.CREDIT_BALANCE.replace('{amount}', '').trim()
+const creditBalanceValue = (input: {
   creditBalance?: number | null
   paymentsRemaining?: number | null
 }): string => (typeof input.creditBalance === 'number'
-  ? `${simpleStrings.CREDIT_BALANCE.replace('{amount}', formatAmount(input.creditBalance))}${
+  ? `${formatAmount(input.creditBalance)}${
     typeof input.paymentsRemaining === 'number'
       ? ` · ${simpleStrings.PAYMENTS_LEFT.replace('{count}', String(input.paymentsRemaining))}`
       : ''}`
@@ -469,9 +473,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
             status={item.status === 'paid' ? 'paid' : 'unpaid'}
             date={`${strings.DUE_ON.replace('{date}', formatDate(item.dueDate))} · ${frequencyLabel(item.frequency, item.frequencyMonths)}`}
             pairs={[
-              ...(item.identity || item.vendor ? [{ label: strings.SEARCH_LENDER, value: item.identity || item.vendor || '' }] : []),
+              ...(item.identity || item.vendor ? [{ label: strings.FIELD_VENDOR, value: item.identity || item.vendor || '' }] : []),
               ...(item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit && item.source !== 'expense'
-                ? [{ label: strings.LOAN_DETAIL, value: creditLine(item) }] : []),
+                ? [{ label: creditBalanceLabel(), value: creditBalanceValue(item) }] : []),
               ...(isPaperItem(item)
                 ? [{ label: strings.PAPER_FILED, value: item.paperFiled ? strings.PAPER_FILED : strings.PAPER_REPLACE }] : []),
               ...(item.autoDebit ? [{ label: strings.AUTO_DEBIT, value: strings.AUTO_DEBIT }] : []),
@@ -479,7 +483,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
             ]}
             linked={item.car?.licensePlate ? <bdi dir="ltr">{item.car.name ? `${item.car.name} · ` : ''}{item.car.licensePlate}</bdi> : undefined}
             money={item.needsAmount ? strings.NEEDS_AMOUNT : formatAmount(item.remainingAmount > 0 ? item.remainingAmount : item.amount)}
-            moneyLabel={item.needsAmount ? undefined : strings.REMAINING.replace('{amount}', '').trim()}
+            moneyLabel={item.needsAmount ? undefined : item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit ? strings.INSTALMENT_DUE_NOW : strings.REMAINING.replace('{amount}', '').trim()}
             primaryLabel={canManage && item.needsAmount ? strings.ADD_PREMIUM
               : canManage && !item.needsAmount && item.status !== 'paid' ? strings.RECORD_PAYMENT
                 : loanDoor ? strings.LOAN_DETAIL : undefined}
@@ -528,9 +532,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
                 status={row.status === 'paid' ? 'paid' : 'neutral'}
                 date={`${simpleStrings.NEXT_DUE.replace('{date}', formatDate(row.dueDate))} · ${frequencyLabel(row.frequency, row.frequencyMonths)}`}
                 pairs={[
-                  ...(row.identity ? [{ label: strings.SEARCH_LENDER, value: row.identity }] : []),
+                  ...(row.identity ? [{ label: strings.FIELD_VENDOR, value: row.identity }] : []),
                   ...(row.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit && row.source !== 'expense'
-                    ? [{ label: strings.LOAN_DETAIL, value: creditLine(row) }] : []),
+                    ? [{ label: creditBalanceLabel(), value: creditBalanceValue(row) }] : []),
                 ]}
                 linked={row.car?.licensePlate ? <bdi dir="ltr">{row.car.name ? `${row.car.name} · ` : ''}{row.car.licensePlate}</bdi> : undefined}
                 money={row.needsAmount ? strings.NEEDS_AMOUNT : formatAmount(row.amount)}
