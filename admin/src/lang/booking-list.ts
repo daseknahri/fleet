@@ -42,6 +42,7 @@ const strings = new LocalizedStrings({
     PICKUP_TIME_HINT: 'Heure de départ 00:00 — indiquez l’heure réelle de départ pour que client et équipe aient la même heure.',
     DAY_COUNT_PROVISIONAL: '(provisoire — heures à confirmer)',
     MIDNIGHT_CONFIRM: 'Je confirme que 00:00 est bien l’heure réelle convenue (départ et/ou retour).',
+    MONEY_PAID: 'Payé', MONEY_REMAINING: 'Restant', MONEY_OVERPAID: 'Trop-perçu', MONEY_COMMISSION: 'Commission', MONEY_CAUTION_HELD: 'Caution en cours',
   },
   ar: {
     REFERENCE: 'المرجع',
@@ -83,6 +84,7 @@ const strings = new LocalizedStrings({
     PICKUP_TIME_HINT: 'وقت الانطلاق 00:00 — حدّد وقت الانطلاق الحقيقي حتى يتفق الزبون والفريق على نفس الساعة.',
     DAY_COUNT_PROVISIONAL: '(مؤقت — الوقت يحتاج تأكيدًا)',
     MIDNIGHT_CONFIRM: 'أؤكد أن 00:00 هو الوقت الحقيقي المتفق عليه (الانطلاق و/أو الإرجاع).',
+    MONEY_PAID: 'المدفوع', MONEY_REMAINING: 'المتبقي', MONEY_OVERPAID: 'المدفوع زائدًا', MONEY_COMMISSION: 'العمولة', MONEY_CAUTION_HELD: 'الضمان المحتجز',
   },
   en: {
     REFERENCE: 'Reference',
@@ -124,6 +126,7 @@ const strings = new LocalizedStrings({
     PICKUP_TIME_HINT: 'Pickup time is 00:00 — set the real pickup time so the client and staff plan on the same hour.',
     DAY_COUNT_PROVISIONAL: '(provisional — times to confirm)',
     MIDNIGHT_CONFIRM: 'I confirm 00:00 is the real agreed time (pickup and/or return).',
+    MONEY_PAID: 'Paid', MONEY_REMAINING: 'Remaining', MONEY_OVERPAID: 'Overpaid', MONEY_COMMISSION: 'Commission', MONEY_CAUTION_HELD: 'Deposit held',
   },
   es: {
     REFERENCE: 'Referencia',
@@ -165,6 +168,7 @@ const strings = new LocalizedStrings({
     PICKUP_TIME_HINT: 'Hora de salida 00:00: indique la hora real de salida para que cliente y equipo compartan la misma hora.',
     DAY_COUNT_PROVISIONAL: '(provisional: horas por confirmar)',
     MIDNIGHT_CONFIRM: 'Confirmo que las 00:00 es la hora real acordada (salida y/o devolución).',
+    MONEY_PAID: 'Pagado', MONEY_REMAINING: 'Restante', MONEY_OVERPAID: 'Pagado de más', MONEY_COMMISSION: 'Comisión', MONEY_CAUTION_HELD: 'Fianza retenida',
   },
 })
 

@@ -115,6 +115,49 @@ const BookingList = ({
   // Use the active session language so formatting stays aligned with the visible shell.
   const _language = langHelper.getLanguage() || language || env.DEFAULT_LANGUAGE
 
+  // Contract-card money strip (laneB \u00a72): one read-only line, zero new
+  // buttons \u2014 Pay\u00e9 X/Y \u00b7 Restant (red only when owed) / Trop-per\u00e7u \u00b7
+  // Commission \u2212payable/accrued (payable-on-collected basis) \u00b7 Caution
+  // en cours (held only). Absent summary (masked role / no money) =
+  // no strip and no false zero. Cancelled/void/trashed rows never
+  // present a collectable restant.
+  const renderMoneyStrip = (booking: bookcarsTypes.Booking) => {
+    const summary = booking.moneySummary
+    if (!summary) {
+      return null
+    }
+    const dead = booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+      || booking.status === bookcarsTypes.BookingStatus.Cancelled
+      || booking.status === bookcarsTypes.BookingStatus.Void
+      || !!booking.deletedAt
+    const fmt = (amount: number) => formatAmount(amount, summary.currency)
+    const commission = summary.commissionAccrued !== undefined
+      && summary.commissionPayable !== undefined
+      && summary.commissionPayable < summary.commissionAccrued - 0.005
+      ? `${fmt(-summary.commissionPayable)}/${fmt(summary.commissionAccrued)}`
+      : summary.commissionAccrued !== undefined
+        ? fmt(-summary.commissionAccrued)
+        : null
+    return (
+      <div className="booking-money-strip">
+        <span>{`${strings.MONEY_PAID} ${fmt(summary.paid)}/${fmt(summary.contractTotal)}`}</span>
+        {!dead && summary.remaining > 0.005 && (
+          <span className="booking-money-strip__remaining">{`${strings.MONEY_REMAINING} ${fmt(summary.remaining)}`}</span>
+        )}
+        {!dead && summary.remaining <= 0.005 && summary.overpaid <= 0.005 && (
+          <span className="booking-money-strip__settled">{`${strings.MONEY_REMAINING} ${fmt(0)}`}</span>
+        )}
+        {!dead && summary.overpaid > 0.005 && (
+          <span className="booking-money-strip__overpaid">{`${strings.MONEY_OVERPAID} ${fmt(summary.overpaid)}`}</span>
+        )}
+        {commission && <span>{`${strings.MONEY_COMMISSION} ${commission}`}</span>}
+        {summary.cautionHeld > 0.005 && (
+          <span>{`${strings.MONEY_CAUTION_HELD} ${fmt(summary.cautionHeld)}`}</span>
+        )}
+      </div>
+    )
+  }
+
   const [loggedUser, setLoggedUser] = useState<bookcarsTypes.User>()
   const [user, setUser] = useState<bookcarsTypes.User>()
   const [page, setPage] = useState(0)
@@ -387,11 +430,16 @@ const BookingList = ({
       {
         field: 'price',
         headerName: strings.PRICE,
-        flex: 0.9,
-        minWidth: 108,
+        flex: 1.15,
+        minWidth: 168,
         align: 'right',
         headerAlign: 'right',
-        renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <span className="bp" dir="ltr">{value}</span>,
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => (
+          <div className="booking-price-cell">
+            <span className="bp" dir="ltr">{value}</span>
+            {renderMoneyStrip(row)}
+          </div>
+        ),
         valueGetter: (value: number) => bookcarsHelper.formatPrice(value, commonStrings.CURRENCY, _language),
       },
       {
@@ -829,6 +877,7 @@ const BookingList = ({
                       </span>
                     </div>
                   )}
+                  {renderMoneyStrip(booking)}
                   <div className="booking-card__foot">
                     <span className="booking-card__price">{bookcarsHelper.formatPrice(booking.price as number, commonStrings.CURRENCY, _language)}</span>
                     <span className="booking-card__actions">

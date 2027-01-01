@@ -101,6 +101,7 @@ import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produc
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import { getContractReceivable, getContractReceivables, isOverdue, syncBookingPaidInFull } from '../utils/contractReceivable'
+import { buildBookingMoneySummary } from '../utils/contractMoneySummary'
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
 import { postedStatusOr } from '../utils/postedStatus'
 import { isWhatsAppClaimStale } from '../utils/whatsappClaim'
@@ -6068,6 +6069,16 @@ export const getBookings = async (req: Request, res: Response) => {
         row.depositDue = receivable.depositDue
         row.cashToCollect = receivable.cashToCollect
         row.depositHeld = receivable.depositHeld
+        // Contract-card money strip (laneB \u00a72): same batched figures,
+        // reshaped by the one builder; absent when there is no money
+        // to show, and deleted wholesale for the mechanic below.
+        const moneySummary = buildBookingMoneySummary(
+          booking as unknown as Parameters<typeof buildBookingMoneySummary>[0],
+          receivable,
+        )
+        if (moneySummary) {
+          row.moneySummary = moneySummary
+        }
       }
     }
 

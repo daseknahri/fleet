@@ -983,6 +983,29 @@ export interface TrashWarning {
   purgeBlockers?: string[]
 }
 
+/** Contract-card money strip figures (see Booking.moneySummary).
+ * Definitions are the shared receivable universe: contractTotal =
+ * rental total + VAT + APPROVED charges; paid = net posted Rent legs
+ * + charge credits (kept-deposit/charge-cash settling charges),
+ * deposit liability excluded, reversed legs netted by direction;
+ * remaining = outstandingBalance (0 on cancelled/void/trashed \u2014
+ * never presented as collectable); overpaid is explicit, never a
+ * negative remaining; cautionHeld = deposit still held only
+ * (settled/returned/due-but-not-held read 0/absent in the UI);
+ * commissionAccrued/Payable follow agentCommission (payable only in
+ * proportion to rent collected), present only when an apporteur
+ * snapshot exists on a counted booking. */
+export interface BookingMoneySummary {
+  currency: string
+  contractTotal: number
+  paid: number
+  remaining: number
+  overpaid: number
+  cautionHeld: number
+  commissionAccrued?: number
+  commissionPayable?: number
+}
+
 export interface Booking {
   _id?: string
   reference?: string
@@ -1096,6 +1119,12 @@ export interface Booking {
    * unknown/masked for the role (mechanic), never zero and never a
    * money claim. */
   cashToCollect?: number
+  /** Contract-card money strip (1 Jan 2027, laneB \u00a72) \u2014 display-only
+   * read-model attached by getBookings from the SAME batched
+   * contractReceivable figures as cashToCollect above (constant
+   * queries per page, ledger stays source). Absent = unknown/masked
+   * for the role (mechanic), never a false zero. */
+  moneySummary?: BookingMoneySummary
   cancellation?: boolean
   amendments?: boolean
   theftProtection?: boolean

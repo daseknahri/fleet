@@ -86,7 +86,7 @@ export const MONEY_NESTS = [
   'whatsappPayment', 'bankDetails', 'pendingClaim', 'dateBasedPrices',
   'ownerControlAudit', 'depositOverride', 'lateFeeAcknowledgement',
   'unchargedExtrasAcknowledgement', 'partialCancelRefund', 'agent',
-  'financing', 'promo', 'pricingBreakdown',
+  'financing', 'promo', 'pricingBreakdown', 'moneySummary',
 ] as const
 
 /**
