@@ -321,6 +321,17 @@ return
               ? obligation.paymentsRemaining
                 ?? paymentsLeft(obligation.firstDueDate, obligation.frequency, obligation.frequencyMonths, obligation.endDate, new Date())
               : null
+            // P2-1 fix (1 Jan 2027): this card's money is one
+            // instalment amount; "due now" only when the next
+            // occurrence is due/overdue, else name its date. No
+            // next occurrence (finished setup) stays neutral.
+            const todayEnd = new Date()
+            todayEnd.setHours(23, 59, 59, 999)
+            const instalmentLabel = !next
+              ? strings.INSTALMENT
+              : next.getTime() <= todayEnd.getTime()
+                ? strings.INSTALMENT_DUE_NOW
+                : strings.INSTALMENT_NEXT.replace('{date}', formatDate(next))
             return (
               <MoneyCard
                 key={obligation._id}
@@ -331,7 +342,9 @@ return
                 pairs={[
                   ...(kind === 'credit'
                     ? [{
-                      label: simpleStrings.CREDIT_BALANCE.replace('{amount}', '').trim(),
+                      label: typeof obligation.creditBalance === 'number'
+                        ? simpleStrings.CREDIT_BALANCE.replace('{amount}', '').trim()
+                        : simpleStrings.CREDIT_BALANCE_SHORT,
                       value: typeof obligation.creditBalance === 'number'
                         ? formatAmount(obligation.creditBalance)
                         : simpleStrings.CREDIT_END_NOT_SET,
@@ -339,10 +352,10 @@ return
                   ...(left !== null && left !== undefined
                     ? [{ label: simpleStrings.PAYMENTS_LEFT.replace('{count}', '').trim(), value: String(left) }] : []),
                   ...(obligation.identity || obligation.vendor
-                    ? [{ label: strings.FIELD_VENDOR, value: obligation.identity || obligation.vendor || '' }] : []),
+                    ? [{ label: obligation.identity ? strings.REFERENCE.replace(/\s*\([^)]*\)\s*$/, '').trim() : strings.FIELD_VENDOR, value: obligation.identity || obligation.vendor || '' }] : []),
                 ]}
                 money={formatAmount(obligation.amount)}
-                moneyLabel={kind === 'credit' ? strings.INSTALMENT_DUE_NOW : undefined}
+                moneyLabel={kind === 'credit' ? instalmentLabel : undefined}
                 primaryLabel={strings.EDIT}
                 onPrimary={() => openEdit(obligation)}
                 actions={(

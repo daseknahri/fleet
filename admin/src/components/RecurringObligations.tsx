@@ -243,7 +243,32 @@ return ''
 // Arabic P1 (1 Jan 2027): the pair label names the TOTAL loan
 // balance and the card money names the instalment due now - the
 // two amounts never share one "remaining" word again.
-const creditBalanceLabel = (): string => simpleStrings.CREDIT_BALANCE.replace('{amount}', '').trim()
+// P3-3 fix (1 Jan 2027): unknown balance gets the short generic
+// label - "total balance left" over "balance unknown" contradicted
+// itself. Known balance keeps the total-balance label.
+const creditBalanceLabel = (input: { creditBalance?: number | null }): string => (
+  typeof input.creditBalance === 'number'
+    ? simpleStrings.CREDIT_BALANCE.replace('{amount}', '').trim()
+    : simpleStrings.CREDIT_BALANCE_SHORT
+)
+// P2-1 fix (1 Jan 2027): the instalment money label follows the
+// card status - "due now" only when due/overdue and unpaid, the
+// next-instalment date when upcoming, paid/remaining wording for
+// paid/partial (money is the full amount / the remainder there).
+const instalmentLabel = (item: bookcarsTypes.RecurringDueItem): string => {
+  switch (item.status) {
+    case 'paid': return strings.INSTALMENT_PAID
+    case 'partial': return strings.INSTALMENT_REMAINING
+    case 'upcoming': return strings.INSTALMENT_NEXT.replace('{date}', formatDate(item.dueDate))
+    default: return strings.INSTALMENT_DUE_NOW
+  }
+}
+// P3-2 fix (1 Jan 2027): an identity value (patente/policy/loan
+// reference) is labelled Reference, not "Paid to"; a vendor-only
+// value keeps the paid-to label.
+const identityLabel = (identity?: string): string => (identity
+  ? strings.REFERENCE.replace(/\s*\([^)]*\)\s*$/, '').trim()
+  : strings.FIELD_VENDOR)
 const creditBalanceValue = (input: {
   creditBalance?: number | null
   paymentsRemaining?: number | null
@@ -473,9 +498,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
             status={item.status === 'paid' ? 'paid' : 'unpaid'}
             date={`${strings.DUE_ON.replace('{date}', formatDate(item.dueDate))} · ${frequencyLabel(item.frequency, item.frequencyMonths)}`}
             pairs={[
-              ...(item.identity || item.vendor ? [{ label: strings.FIELD_VENDOR, value: item.identity || item.vendor || '' }] : []),
+              ...(item.identity || item.vendor ? [{ label: identityLabel(item.identity), value: item.identity || item.vendor || '' }] : []),
               ...(item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit && item.source !== 'expense'
-                ? [{ label: creditBalanceLabel(), value: creditBalanceValue(item) }] : []),
+                ? [{ label: creditBalanceLabel(item), value: creditBalanceValue(item) }] : []),
               ...(isPaperItem(item)
                 ? [{ label: strings.PAPER_FILED, value: item.paperFiled ? strings.PAPER_FILED : strings.PAPER_REPLACE }] : []),
               ...(item.autoDebit ? [{ label: strings.AUTO_DEBIT, value: strings.AUTO_DEBIT }] : []),
@@ -483,7 +508,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
             ]}
             linked={item.car?.licensePlate ? <bdi dir="ltr">{item.car.name ? `${item.car.name} · ` : ''}{item.car.licensePlate}</bdi> : undefined}
             money={item.needsAmount ? strings.NEEDS_AMOUNT : formatAmount(item.remainingAmount > 0 ? item.remainingAmount : item.amount)}
-            moneyLabel={item.needsAmount ? undefined : item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit ? strings.INSTALMENT_DUE_NOW : strings.REMAINING.replace('{amount}', '').trim()}
+            moneyLabel={item.needsAmount ? undefined : item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit ? instalmentLabel(item) : strings.REMAINING.replace('{amount}', '').trim()}
             primaryLabel={canManage && item.needsAmount ? strings.ADD_PREMIUM
               : canManage && !item.needsAmount && item.status !== 'paid' ? strings.RECORD_PAYMENT
                 : loanDoor ? strings.LOAN_DETAIL : undefined}
@@ -532,9 +557,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
                 status={row.status === 'paid' ? 'paid' : 'neutral'}
                 date={`${simpleStrings.NEXT_DUE.replace('{date}', formatDate(row.dueDate))} · ${frequencyLabel(row.frequency, row.frequencyMonths)}`}
                 pairs={[
-                  ...(row.identity ? [{ label: strings.FIELD_VENDOR, value: row.identity }] : []),
+                  ...(row.identity ? [{ label: identityLabel(row.identity), value: row.identity }] : []),
                   ...(row.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit && row.source !== 'expense'
-                    ? [{ label: creditBalanceLabel(), value: creditBalanceValue(row) }] : []),
+                    ? [{ label: creditBalanceLabel(row), value: creditBalanceValue(row) }] : []),
                 ]}
                 linked={row.car?.licensePlate ? <bdi dir="ltr">{row.car.name ? `${row.car.name} · ` : ''}{row.car.licensePlate}</bdi> : undefined}
                 money={row.needsAmount ? strings.NEEDS_AMOUNT : formatAmount(row.amount)}
