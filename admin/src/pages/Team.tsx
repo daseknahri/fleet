@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Chip, MenuItem, Select, TextField, Typography,
+  Alert, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  Chip, FormControlLabel, MenuItem, Select, TextField, Typography,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import * as SupplierService from '@/services/SupplierService'
 import * as AgencyMembershipService from '@/services/AgencyMembershipService'
+import * as LocationService from '@/services/LocationService'
 import Layout from '@/components/Layout'
 import SessionList from '@/components/SessionList'
 import * as helper from '@/utils/helper'
@@ -44,6 +45,28 @@ const roleLabel = (role: bookcarsTypes.AgencyRole) => {
   }
 }
 
+// GA #9 (1 Jan 2027) - operator-meaningful permissions the owner can
+// grant/revoke per person. Values are the backend AgencyPermission
+// strings; the backend validates every save (unknown or
+// owner-equivalent grants are refused), so this list is presentation
+// only and can never widen access by itself.
+const EXCEPTION_PERMISSIONS: { value: string, label: () => string }[] = [
+  { value: 'decideRefunds', label: () => strings.PERM_DECIDE_REFUNDS },
+  { value: 'deleteBookings', label: () => strings.PERM_DELETE_BOOKINGS },
+  { value: 'manageCash', label: () => strings.PERM_MANAGE_CASH },
+  { value: 'manageBookings', label: () => strings.PERM_MANAGE_BOOKINGS },
+  { value: 'manageFleet', label: () => strings.PERM_MANAGE_FLEET },
+  { value: 'manageClients', label: () => strings.PERM_MANAGE_CLIENTS },
+  { value: 'manageInvoices', label: () => strings.PERM_MANAGE_INVOICES },
+  { value: 'decideInvoices', label: () => strings.PERM_DECIDE_INVOICES },
+  { value: 'manageExpenses', label: () => strings.PERM_MANAGE_EXPENSES },
+  { value: 'recordPayments', label: () => strings.PERM_RECORD_PAYMENTS },
+  { value: 'readReports', label: () => strings.PERM_READ_REPORTS },
+  { value: 'manageAgents', label: () => strings.PERM_MANAGE_AGENTS },
+  { value: 'manageLocations', label: () => strings.PERM_MANAGE_LOCATIONS },
+  { value: 'managePrivateDocuments', label: () => strings.PERM_MANAGE_PRIVATE_DOCUMENTS },
+]
+
 const statusLabel = (status: bookcarsTypes.AgencyMembershipStatus) => {
   switch (status) {
     case bookcarsTypes.AgencyMembershipStatus.Active: return strings.ACTIVE
@@ -71,6 +94,12 @@ const Team = () => {
   const [removeTarget, setRemoveTarget] = useState<MembershipRow | null>(null)
   // R34 (gap-hunt #5) - staff session list/revoke dialog target.
   const [sessionsTarget, setSessionsTarget] = useState<{ userId: string, name: string } | null>(null)
+  // GA #9 - exceptions dialog target + its editable state.
+  const [exceptionsTarget, setExceptionsTarget] = useState<MembershipRow | null>(null)
+  const [grantSet, setGrantSet] = useState<string[]>([])
+  const [revokeSet, setRevokeSet] = useState<string[]>([])
+  const [scopeIds, setScopeIds] = useState<string[]>([])
+  const [branchOptions, setBranchOptions] = useState<bookcarsTypes.Location[]>([])
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState(false)
   const [form, setForm] = useState<MembershipForm>(emptyForm)
@@ -212,6 +241,52 @@ const Team = () => {
     }
   }
 
+  // GA #9 - open the exceptions dialog seeded from the row; branch
+  // options load lazily (owner/admin only, like the dialog itself).
+  const openExceptions = async (membership: MembershipRow) => {
+    setExceptionsTarget(membership)
+    setGrantSet([...(membership.permissionOverrides?.grant || [])])
+    setRevokeSet([...(membership.permissionOverrides?.revoke || [])])
+    setScopeIds([...(membership.locationIds || [])])
+    const supplierId = isAdmin || isAgencyOwner ? selectedAgencyId : memberships[0]?.supplier || ''
+    if (supplierId) {
+      try {
+        const result = await LocationService.getLocations('', 1, 100, supplierId)
+        setBranchOptions(result?.[0]?.resultData || [])
+      } catch {
+        setBranchOptions([])
+      }
+    }
+  }
+
+  const toggleIn = (list: string[], value: string) => (
+    list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value]
+  )
+
+  const handleSaveExceptions = async () => {
+    const supplierId = isAdmin || isAgencyOwner ? selectedAgencyId : memberships[0]?.supplier || ''
+    if (!exceptionsTarget?._id || !supplierId) {
+      return
+    }
+    setSaving(true)
+    try {
+      await AgencyMembershipService.update(supplierId, exceptionsTarget._id, {
+        permissionOverrides: { grant: grantSet, revoke: revokeSet },
+        locationIds: scopeIds,
+      })
+      setMemberships((rows) => rows.map((row) => (
+        row._id === exceptionsTarget._id
+          ? { ...row, permissionOverrides: { grant: grantSet, revoke: revokeSet }, locationIds: scopeIds }
+          : row
+      )))
+      setExceptionsTarget(null)
+    } catch (error) {
+      helper.error(error, strings.UPDATE_ERROR)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const openCreate = () => {
     setForm(emptyForm())
     setFormError(false)
@@ -333,6 +408,13 @@ const Team = () => {
                           title={strings.DORMANT_HINT}
                         />
                       )}
+                      {((membership.permissionOverrides?.grant?.length || 0)
+                        + (membership.permissionOverrides?.revoke?.length || 0)) > 0 && (
+                        <Chip size="small" sx={{ ml: 1 }} label={strings.EXCEPTIONS_BADGE} />
+                      )}
+                      {(membership.locationIds?.length || 0) > 0 && (
+                        <Chip size="small" color="info" sx={{ ml: 1 }} label={strings.SCOPE_BADGE} />
+                      )}
                     </span>
                     <span>{member?.email || '—'}</span>
                     <span>
@@ -377,6 +459,15 @@ const Team = () => {
                           onClick={() => setSessionsTarget({ userId: member._id as string, name: member.fullName || '' })}
                         >
                           {strings.SESSIONS}
+                        </Button>
+                      )}
+                      {!isOwner && canManage && (
+                        <Button
+                          variant="text"
+                          disabled={saving}
+                          onClick={() => void openExceptions(membership)}
+                        >
+                          {strings.EXCEPTIONS}
                         </Button>
                       )}
                       {!isOwner && (
@@ -470,6 +561,59 @@ const Team = () => {
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setSessionsTarget(null)}>{strings.CANCEL}</Button>
+            </DialogActions>
+          </Dialog>
+
+          <Dialog open={exceptionsTarget !== null} onClose={() => !saving && setExceptionsTarget(null)} fullWidth maxWidth="sm">
+            <DialogTitle>{strings.EXCEPTIONS}</DialogTitle>
+            <DialogContent className="agency-team__form">
+              <Typography variant="body2" color="text.secondary">{strings.EXCEPTIONS_HINT}</Typography>
+              <Typography variant="subtitle2" sx={{ mt: 2 }}>{strings.GRANT}</Typography>
+              {EXCEPTION_PERMISSIONS.map((permission) => (
+                <FormControlLabel
+                  key={`grant-${permission.value}`}
+                  control={(
+                    <Checkbox
+                      checked={grantSet.includes(permission.value)}
+                      onChange={() => setGrantSet(toggleIn(grantSet, permission.value))}
+                    />
+                  )}
+                  label={permission.label()}
+                />
+              ))}
+              <Typography variant="subtitle2" sx={{ mt: 2 }}>{strings.REVOKE}</Typography>
+              {EXCEPTION_PERMISSIONS.map((permission) => (
+                <FormControlLabel
+                  key={`revoke-${permission.value}`}
+                  control={(
+                    <Checkbox
+                      checked={revokeSet.includes(permission.value)}
+                      onChange={() => setRevokeSet(toggleIn(revokeSet, permission.value))}
+                    />
+                  )}
+                  label={permission.label()}
+                />
+              ))}
+              <Typography variant="subtitle2" sx={{ mt: 2 }}>{strings.BRANCH_SCOPE}</Typography>
+              <Typography variant="caption" color="text.secondary" display="block">{strings.ALL_BRANCHES}</Typography>
+              {branchOptions.map((branch) => (
+                <FormControlLabel
+                  key={branch._id}
+                  control={(
+                    <Checkbox
+                      checked={scopeIds.includes(branch._id)}
+                      onChange={() => setScopeIds(toggleIn(scopeIds, branch._id))}
+                    />
+                  )}
+                  label={branch.name || branch.values?.[0]?.value || branch._id}
+                />
+              ))}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setExceptionsTarget(null)} disabled={saving}>{strings.CANCEL}</Button>
+              <Button variant="contained" onClick={handleSaveExceptions} disabled={saving}>
+                {strings.SAVE}
+              </Button>
             </DialogActions>
           </Dialog>
 

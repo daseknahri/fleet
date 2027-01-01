@@ -28,6 +28,20 @@ const agencyMembershipSchema = new Schema<env.AgencyMembership>(
       required: true,
       index: true,
     },
+    // GA #9 (1 Jan 2027) - per-user permission exceptions on top of
+    // the role preset: effective = (role + grant) - revoke. Strings
+    // are AgencyPermission values, validated on write; unknown
+    // strings grant nothing at resolution time.
+    permissionOverrides: {
+      grant: { type: [String], default: [] },
+      revoke: { type: [String], default: [] },
+    },
+    // GA #9 - branch scope. Empty = all locations (every existing
+    // membership keeps its current reach; no migration).
+    locationIds: {
+      type: [{ type: Schema.Types.ObjectId, ref: 'Location' }],
+      default: [],
+    },
     invitedBy: {
       type: Schema.Types.ObjectId,
       ref: 'User',

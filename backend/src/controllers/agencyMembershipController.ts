@@ -8,7 +8,11 @@ import User from '../models/User'
 import * as authHelper from '../utils/authHelper'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
-import { AgencyPermission, isStaffRole, rolePermissions, validateAgencyOwner } from '../utils/agencyAuthorization'
+import {
+  AgencyPermission, effectivePermissions, isStaffRole, validateAgencyOwner, validatePermissionOverrides,
+} from '../utils/agencyAuthorization'
+import Location from '../models/Location'
+import MembershipAuditLog from '../models/MembershipAuditLog'
 import { validatePassword } from '../utils/passwordPolicy'
 import { isDormant } from '../utils/twoFactor'
 
@@ -65,7 +69,11 @@ export const me = async (req: Request, res: Response) => {
   res.json({
     supplier: req.agency.supplierId,
     role: req.agency.role,
-    permissions: [...(rolePermissions[req.agency.role] || [])],
+    // GA #9 - effective permissions (role + grant - revoke), the
+    // same list the backend enforces, plus branch scope.
+    permissions: effectivePermissions(req.agency),
+    permissionOverrides: req.agency.permissionOverrides || { grant: [], revoke: [] },
+    locationIds: req.agency.locationIds || [],
   })
 }
 
@@ -83,6 +91,8 @@ const mapMembership = (membership: {
   supplier: unknown
   role: unknown
   status: unknown
+  permissionOverrides?: { grant?: string[], revoke?: string[] }
+  locationIds?: unknown[]
   invitedBy?: unknown
   activatedAt?: Date
   suspendedAt?: Date
@@ -99,6 +109,13 @@ const mapMembership = (membership: {
     supplier: membership.supplier,
     role: membership.role,
     status: membership.status,
+    // GA #9 - exceptions + branch scope ride the Team list so the
+    // owner sees who is exceptional without opening each member.
+    permissionOverrides: {
+      grant: [...(membership.permissionOverrides?.grant || [])],
+      revoke: [...(membership.permissionOverrides?.revoke || [])],
+    },
+    locationIds: (membership.locationIds || []).map((id) => String(id)),
     invitedBy: membership.invitedBy,
     activatedAt: membership.activatedAt,
     suspendedAt: membership.suspendedAt,
@@ -349,6 +366,51 @@ export const update = async (req: Request, res: Response) => {
       return
     }
 
+    // GA #9 - exceptions/scope are owner-only (route), never
+    // self-edited, and validated before anything is stored: a
+    // refused edit changes nothing and writes no audit row.
+    const editsAccess = body.permissionOverrides !== undefined || body.locationIds !== undefined
+    let nextOverrides: { grant: string[], revoke: string[] } | undefined
+    let nextLocationIds: mongoose.Types.ObjectId[] | undefined
+    if (editsAccess) {
+      if (req.user && membership.user.toString() === req.user._id) {
+        sendError(res, 403, 'You cannot edit your own access exceptions')
+        return
+      }
+      if (body.permissionOverrides !== undefined) {
+        const validation = validatePermissionOverrides(body.permissionOverrides)
+        if (!validation.ok) {
+          sendError(res, 400, validation.message)
+          return
+        }
+        nextOverrides = validation.value
+      }
+      if (body.locationIds !== undefined) {
+        if (!Array.isArray(body.locationIds)
+          || body.locationIds.some((id) => typeof id !== 'string' || !mongoose.isValidObjectId(id))) {
+          sendError(res, 400, 'Invalid location scope')
+          return
+        }
+        const uniqueIds = [...new Set(body.locationIds)]
+        if (uniqueIds.length > 0) {
+          // Scope ids must be this agency's own locations - a
+          // foreign branch id would silently scope the member out
+          // of everything (or worse, mean something later).
+          const owned = await Location.countDocuments({ _id: { $in: uniqueIds }, supplier: supplierId })
+          if (owned !== uniqueIds.length) {
+            sendError(res, 400, 'Location scope must use this agency locations')
+            return
+          }
+        }
+        nextLocationIds = uniqueIds.map((id) => new mongoose.Types.ObjectId(id))
+      }
+    }
+    const accessBefore = {
+      grant: [...(membership.permissionOverrides?.grant || [])],
+      revoke: [...(membership.permissionOverrides?.revoke || [])],
+      locationIds: (membership.locationIds || []).map((id) => id.toString()),
+    }
+
     const staffUser = await User.findOne({ _id: membership.user, type: bookcarsTypes.UserType.Staff }).select('_id active deactivatedAt tokenVersion')
     if (!staffUser) {
       sendError(res, 409, 'Membership target is not a staff account')
@@ -389,7 +451,35 @@ export const update = async (req: Request, res: Response) => {
         membership.suspendedAt = undefined
       }
     }
+    if (nextOverrides) {
+      membership.permissionOverrides = nextOverrides
+    }
+    if (nextLocationIds) {
+      membership.locationIds = nextLocationIds
+    }
     await membership.save()
+
+    // GA #9 - audit successful access edits with before/after.
+    // Best-effort like the admin access log: a logging failure is
+    // recorded server-side and never undoes the owner's edit.
+    if (editsAccess && req.user) {
+      try {
+        await MembershipAuditLog.create({
+          actor: new mongoose.Types.ObjectId(req.user._id),
+          agency: new mongoose.Types.ObjectId(supplierId),
+          membership: membership._id,
+          targetUser: membership.user,
+          before: accessBefore,
+          after: {
+            grant: [...(membership.permissionOverrides?.grant || [])],
+            revoke: [...(membership.permissionOverrides?.revoke || [])],
+            locationIds: (membership.locationIds || []).map((id) => id.toString()),
+          },
+        })
+      } catch (auditErr) {
+        logger.error('[agencyMembership.update] access audit failed', auditErr)
+      }
+    }
 
     // R15 gate repair — suspend/pending stamps explicit staff
     // deactivation (live sessions die via tokenVersion bump);

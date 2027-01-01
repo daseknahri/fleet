@@ -745,6 +745,10 @@ export interface AgencyMembership {
   user: string | User
   role: AgencyRole
   status: AgencyMembershipStatus
+  // GA #9 (1 Jan 2027) - per-user permission exceptions on top of
+  // the role preset, and branch scope (empty = all locations).
+  permissionOverrides?: { grant: string[], revoke: string[] }
+  locationIds?: string[]
   invitedBy?: string
   activatedAt?: Date
   suspendedAt?: Date
@@ -772,6 +776,9 @@ export interface CreateAgencyMembershipPayload {
 export interface UpdateAgencyMembershipPayload {
   role?: AgencyRole
   status?: AgencyMembershipStatus
+  // GA #9 (1 Jan 2027) - owner-only exceptions + branch scope.
+  permissionOverrides?: { grant: string[], revoke: string[] }
+  locationIds?: string[]
 }
 
 export interface ContractInspection {

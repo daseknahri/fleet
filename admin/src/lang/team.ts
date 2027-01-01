@@ -16,6 +16,8 @@ const strings = new LocalizedStrings({
     REMOVE: 'Remove', REMOVE_CONFIRM: 'Remove this staff member from the agency? Their account stays and can be re-linked later.',
     REMOVE_ERROR: 'The staff member could not be removed.', REMOVE_BLOCKED: 'This member still has pending approval requests.',
     PASSWORD_HINT: 'At least 10 characters, not a common password', ROLE_HINT: 'Owner access is reserved for the agency account.',
+    EXCEPTIONS: 'Exceptions', EXCEPTIONS_HINT: 'Extra powers for this person only, on top of their role. Revoked powers are removed even if the role allows them.', GRANT: 'Also allow', REVOKE: 'Never allow', BRANCH_SCOPE: 'Branches', ALL_BRANCHES: 'All branches', SCOPE_BADGE: 'Limited branches', EXCEPTIONS_BADGE: 'Exceptions',
+    PERM_DECIDE_REFUNDS: 'Decide refunds', PERM_DELETE_BOOKINGS: 'Delete bookings', PERM_MANAGE_CASH: 'Confirm cash', PERM_MANAGE_BOOKINGS: 'Manage bookings', PERM_MANAGE_FLEET: 'Manage cars', PERM_MANAGE_CLIENTS: 'Manage clients', PERM_MANAGE_INVOICES: 'Manage invoices', PERM_DECIDE_INVOICES: 'Decide invoices', PERM_MANAGE_EXPENSES: 'Manage expenses', PERM_RECORD_PAYMENTS: 'Record payments', PERM_READ_REPORTS: 'Read reports', PERM_MANAGE_AGENTS: 'Manage agents', PERM_MANAGE_LOCATIONS: 'Manage branches', PERM_MANAGE_PRIVATE_DOCUMENTS: 'Manage private documents',
   },
   fr: {
     EYEBROW: 'AGENCE', TITLE: 'Équipe', SUBTITLE: 'Gérez les accès et les responsabilités de cette agence.',
@@ -31,6 +33,8 @@ const strings = new LocalizedStrings({
     REMOVE: 'Retirer', REMOVE_CONFIRM: 'Retirer ce collaborateur de l’agence ? Son compte est conservé et pourra être rattaché plus tard.',
     REMOVE_ERROR: 'Le collaborateur n’a pas pu être retiré.', REMOVE_BLOCKED: 'Ce collaborateur a encore des demandes d’approbation en attente.',
     PASSWORD_HINT: 'Au moins 10 caractères, pas un mot de passe courant', ROLE_HINT: 'Le rôle propriétaire est réservé au compte de l’agence.',
+    EXCEPTIONS: 'Exceptions', EXCEPTIONS_HINT: 'Pouvoirs supplémentaires pour cette personne uniquement, en plus de son rôle. Les pouvoirs retirés sont supprimés même si le rôle les autorise.', GRANT: 'Autoriser aussi', REVOKE: 'Ne jamais autoriser', BRANCH_SCOPE: 'Agences', ALL_BRANCHES: 'Toutes les agences', SCOPE_BADGE: 'Agences limitées', EXCEPTIONS_BADGE: 'Exceptions',
+    PERM_DECIDE_REFUNDS: 'Décider les remboursements', PERM_DELETE_BOOKINGS: 'Supprimer les réservations', PERM_MANAGE_CASH: 'Confirmer la caisse', PERM_MANAGE_BOOKINGS: 'Gérer les réservations', PERM_MANAGE_FLEET: 'Gérer les voitures', PERM_MANAGE_CLIENTS: 'Gérer les clients', PERM_MANAGE_INVOICES: 'Gérer les factures', PERM_DECIDE_INVOICES: 'Décider les factures', PERM_MANAGE_EXPENSES: 'Gérer les dépenses', PERM_RECORD_PAYMENTS: 'Enregistrer les paiements', PERM_READ_REPORTS: 'Lire les rapports', PERM_MANAGE_AGENTS: 'Gérer les apporteurs', PERM_MANAGE_LOCATIONS: 'Gérer les agences', PERM_MANAGE_PRIVATE_DOCUMENTS: 'Gérer les documents privés',
   },
   ar: {
     EYEBROW: 'الوكالة', TITLE: 'الفريق', SUBTITLE: 'إدارة صلاحيات ومسؤوليات موظفي هذه الوكالة.',
@@ -46,6 +50,8 @@ const strings = new LocalizedStrings({
     REMOVE: 'إزالة', REMOVE_CONFIRM: 'إزالة هذا الموظف من الوكالة؟ سيبقى حسابه ويمكن ربطه لاحقًا.',
     REMOVE_ERROR: 'تعذر إزالة الموظف.', REMOVE_BLOCKED: 'لا يزال لدى هذا الموظف طلبات موافقة معلقة.',
     PASSWORD_HINT: 'عشرة أحرف على الأقل، وليست كلمة مرور شائعة', ROLE_HINT: 'صلاحية المالك محفوظة لحساب الوكالة.',
+    EXCEPTIONS: 'استثناءات', EXCEPTIONS_HINT: 'صلاحيات إضافية لهذا الشخص فقط، فوق دوره. الصلاحيات المسحوبة تُزال حتى لو سمح بها الدور.', GRANT: 'السماح أيضاً', REVOKE: 'عدم السماح أبداً', BRANCH_SCOPE: 'الفروع', ALL_BRANCHES: 'كل الفروع', SCOPE_BADGE: 'فروع محدودة', EXCEPTIONS_BADGE: 'استثناءات',
+    PERM_DECIDE_REFUNDS: 'البت في الاسترداد', PERM_DELETE_BOOKINGS: 'حذف الحجوزات', PERM_MANAGE_CASH: 'تأكيد الصندوق', PERM_MANAGE_BOOKINGS: 'إدارة الحجوزات', PERM_MANAGE_FLEET: 'إدارة السيارات', PERM_MANAGE_CLIENTS: 'إدارة العملاء', PERM_MANAGE_INVOICES: 'إدارة الفواتير', PERM_DECIDE_INVOICES: 'البت في الفواتير', PERM_MANAGE_EXPENSES: 'إدارة المصاريف', PERM_RECORD_PAYMENTS: 'تسجيل المدفوعات', PERM_READ_REPORTS: 'قراءة التقارير', PERM_MANAGE_AGENTS: 'إدارة الوسطاء', PERM_MANAGE_LOCATIONS: 'إدارة الفروع', PERM_MANAGE_PRIVATE_DOCUMENTS: 'إدارة الوثائق الخاصة',
   },
   es: {
     EYEBROW: 'AGENCIA', TITLE: 'Equipo', SUBTITLE: 'Gestiona los accesos y responsabilidades de esta agencia.',
@@ -61,6 +67,8 @@ const strings = new LocalizedStrings({
     REMOVE: 'Eliminar', REMOVE_CONFIRM: '¿Eliminar a este empleado de la agencia? Su cuenta se conserva y podrá volver a vincularse más adelante.',
     REMOVE_ERROR: 'No se pudo eliminar el empleado.', REMOVE_BLOCKED: 'Este empleado todavía tiene solicitudes de aprobación pendientes.',
     PASSWORD_HINT: 'Al menos 10 caracteres, no una contraseña común', ROLE_HINT: 'El acceso de propietario está reservado para la cuenta de la agencia.',
+    EXCEPTIONS: 'Excepciones', EXCEPTIONS_HINT: 'Poderes extra solo para esta persona, además de su rol. Los poderes retirados se eliminan aunque el rol los permita.', GRANT: 'Permitir también', REVOKE: 'No permitir nunca', BRANCH_SCOPE: 'Sucursales', ALL_BRANCHES: 'Todas las sucursales', SCOPE_BADGE: 'Sucursales limitadas', EXCEPTIONS_BADGE: 'Excepciones',
+    PERM_DECIDE_REFUNDS: 'Decidir reembolsos', PERM_DELETE_BOOKINGS: 'Eliminar reservas', PERM_MANAGE_CASH: 'Confirmar caja', PERM_MANAGE_BOOKINGS: 'Gestionar reservas', PERM_MANAGE_FLEET: 'Gestionar coches', PERM_MANAGE_CLIENTS: 'Gestionar clientes', PERM_MANAGE_INVOICES: 'Gestionar facturas', PERM_DECIDE_INVOICES: 'Decidir facturas', PERM_MANAGE_EXPENSES: 'Gestionar gastos', PERM_RECORD_PAYMENTS: 'Registrar pagos', PERM_READ_REPORTS: 'Leer informes', PERM_MANAGE_AGENTS: 'Gestionar agentes', PERM_MANAGE_LOCATIONS: 'Gestionar sucursales', PERM_MANAGE_PRIVATE_DOCUMENTS: 'Gestionar documentos privados',
   },
 })
 

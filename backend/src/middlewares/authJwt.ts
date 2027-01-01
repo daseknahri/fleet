@@ -4,7 +4,7 @@ import * as env from '../config/env.config'
 import * as helper from '../utils/helper'
 import * as authHelper from '../utils/authHelper'
 import * as logger from '../utils/logger'
-import { AgencyContext, hasUniqueActiveMembershipCount } from '../utils/agencyAuthorization'
+import { AgencyContext, hasUniqueActiveMembershipCount, membershipToContext } from '../utils/agencyAuthorization'
 import User from '../models/User'
 import AgencyMembership from '../models/AgencyMembership'
 import RevokedSession from '../models/RevokedSession'
@@ -96,7 +96,7 @@ const verifyToken = async (req: Request, res: Response, next: NextFunction) => {
       const memberships = await AgencyMembership.find({
         user: user._id,
         status: bookcarsTypes.AgencyMembershipStatus.Active,
-      }).select('_id supplier role').limit(2).lean()
+      }).select('_id supplier role permissionOverrides locationIds').limit(2).lean()
       if (!hasUniqueActiveMembershipCount(memberships.length)) {
         res.status(403).send({
           message: memberships.length === 0
@@ -106,11 +106,7 @@ const verifyToken = async (req: Request, res: Response, next: NextFunction) => {
         return
       }
       const [membership] = memberships
-      req.agency = {
-        supplierId: membership.supplier.toString(),
-        role: membership.role,
-        membershipId: membership._id.toString(),
-      }
+      req.agency = membershipToContext(membership)
     }
 
     // 4. Attach user to request for use in the next middleware/controller
@@ -173,14 +169,10 @@ const verifyTokenOptional = async (req: Request, res: Response, next: NextFuncti
           const memberships = await AgencyMembership.find({
             user: user._id,
             status: bookcarsTypes.AgencyMembershipStatus.Active,
-          }).select('_id supplier role').limit(2).lean()
+          }).select('_id supplier role permissionOverrides locationIds').limit(2).lean()
           if (hasUniqueActiveMembershipCount(memberships.length)) {
             const [membership] = memberships
-            req.agency = {
-              supplierId: membership.supplier.toString(),
-              role: membership.role,
-              membershipId: membership._id.toString(),
-            }
+            req.agency = membershipToContext(membership)
           }
         }
       }

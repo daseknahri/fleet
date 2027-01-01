@@ -7,10 +7,20 @@ import * as logger from './logger'
 import { AccessLogDedupeStore, accessLogDedupeKey, bulkInsertInsertedCount } from './accessLogDedupe'
 import type { Request, Response, NextFunction } from 'express'
 
+export type PermissionOverrides = {
+  grant: string[]
+  revoke: string[]
+}
+
 export type AgencyContext = {
   supplierId: string
   role: bookcarsTypes.AgencyRole
   membershipId?: string
+  // GA #9 (1 Jan 2027) - per-user exceptions on top of the role
+  // preset, plus optional branch scope (empty/absent = all
+  // locations, the pre-#9 behaviour for every existing membership).
+  permissionOverrides?: PermissionOverrides
+  locationIds?: string[]
 }
 
 export const STAFF_ROLES = [
@@ -31,6 +41,31 @@ export const isActiveMembership = (membership: { status?: unknown } | null | und
 
 export const hasUniqueActiveMembershipCount = (count: number) => count === 1
 
+/**
+ * GA #9 - one mapper from a lean membership row to the request
+ * context, shared by getAgencyContext and authJwt so overrides and
+ * branch scope can never be dropped by one builder and kept by
+ * another.
+ */
+export const membershipToContext = (membership: {
+  _id: { toString(): string }
+  supplier: { toString(): string }
+  role: bookcarsTypes.AgencyRole
+  permissionOverrides?: { grant?: string[], revoke?: string[] }
+  locationIds?: { toString(): string }[]
+}): AgencyContext => ({
+  supplierId: membership.supplier.toString(),
+  role: membership.role,
+  membershipId: membership._id.toString(),
+  permissionOverrides: membership.permissionOverrides
+    ? {
+      grant: [...(membership.permissionOverrides.grant || [])],
+      revoke: [...(membership.permissionOverrides.revoke || [])],
+    }
+    : undefined,
+  locationIds: (membership.locationIds || []).map((id) => id.toString()),
+})
+
 export const getAgencyContext = async (
   actor: { _id: string, type?: bookcarsTypes.UserType },
   supplierId?: string,
@@ -50,18 +85,14 @@ export const getAgencyContext = async (
     supplier: supplierId,
     user: actor._id,
     status: bookcarsTypes.AgencyMembershipStatus.Active,
-  }).select('_id supplier role').limit(2).lean()
+  }).select('_id supplier role permissionOverrides locationIds').limit(2).lean()
 
   if (!hasUniqueActiveMembershipCount(memberships.length)) {
     return null
   }
   const [membership] = memberships
 
-  return {
-    supplierId: membership.supplier.toString(),
-    role: membership.role,
-    membershipId: membership._id.toString(),
-  }
+  return membershipToContext(membership)
 }
 
 export const canManageMemberships = (context: AgencyContext | null) => (
@@ -303,10 +334,114 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
   ],
 }
 
+/**
+ * GA #9 (1 Jan 2027) - owner-equivalent permissions that can never
+ * be granted as a per-user exception. Team management itself is not
+ * a permission (membership routes are owner-only), so the grantable
+ * surface cannot reach it; ManageAgencyProfile is the one
+ * owner-only capability in the matrix and stays that way.
+ */
+export const NON_GRANTABLE_PERMISSIONS: readonly AgencyPermission[] = [
+  AgencyPermission.ManageAgencyProfile,
+]
+
+export type PermissionOverridesValidation =
+  | { ok: true, value: PermissionOverrides }
+  | { ok: false, message: string }
+
+/**
+ * Validate an overrides payload before it is stored. Unknown
+ * permission strings and non-grantable grants are refused (the
+ * controller answers 400 and stores nothing); revoking any known
+ * permission is always allowed. Granting a permission the owner
+ * set lacks is refused too - today the owner holds every
+ * permission, so that check only bites if the matrix ever shrinks.
+ */
+export const validatePermissionOverrides = (input: unknown): PermissionOverridesValidation => {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, message: 'Invalid permission overrides' }
+  }
+  const { grant, revoke } = input as { grant?: unknown, revoke?: unknown }
+  const known = new Set<string>(Object.values(AgencyPermission))
+  const clean = (value: unknown): string[] | null => {
+    if (value === undefined) {
+      return []
+    }
+    if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || !known.has(entry))) {
+      return null
+    }
+    return [...new Set(value as string[])]
+  }
+  const cleanGrant = clean(grant)
+  const cleanRevoke = clean(revoke)
+  if (!cleanGrant || !cleanRevoke) {
+    return { ok: false, message: 'Unknown permission in overrides' }
+  }
+  const ownerSet = new Set<string>(rolePermissions[bookcarsTypes.AgencyRole.Owner])
+  if (cleanGrant.some((permission) => NON_GRANTABLE_PERMISSIONS.includes(permission as AgencyPermission)
+    || !ownerSet.has(permission))) {
+    return { ok: false, message: 'This permission cannot be granted to a staff member' }
+  }
+  return { ok: true, value: { grant: cleanGrant, revoke: cleanRevoke } }
+}
+
+/**
+ * GA #9 - the single resolution choke point:
+ * effective = (role permissions + grant) - revoke. Revoke beats
+ * role and beats grant. The owner ignores overrides entirely, so
+ * an owner can never lock themselves out. Unknown stored strings
+ * grant nothing (defence in depth behind validate-on-write).
+ */
+export const effectivePermissions = (
+  context: AgencyContext | null | undefined,
+): AgencyPermission[] => {
+  if (!context) {
+    return []
+  }
+  const base = rolePermissions[context.role] || []
+  if (context.role === bookcarsTypes.AgencyRole.Owner || !context.permissionOverrides) {
+    return [...base]
+  }
+  const known = new Set<string>(Object.values(AgencyPermission))
+  const effective = new Set<AgencyPermission>(base)
+  for (const permission of context.permissionOverrides.grant || []) {
+    if (known.has(permission)) {
+      effective.add(permission as AgencyPermission)
+    }
+  }
+  for (const permission of context.permissionOverrides.revoke || []) {
+    effective.delete(permission as AgencyPermission)
+  }
+  return [...effective]
+}
+
 export const hasAgencyPermission = (
   context: AgencyContext | null | undefined,
   permission: AgencyPermission,
-) => !!context && rolePermissions[context.role]?.includes(permission) === true
+) => !!context && effectivePermissions(context).includes(permission)
+
+/**
+ * GA #9 - branch scope. Empty/absent locationIds = every location
+ * (existing memberships unchanged). The owner is never scoped out.
+ * A scoped member asking about a missing/unknown location is out of
+ * scope (callers answer 404, never leaking existence).
+ */
+export const isLocationInScope = (
+  context: AgencyContext | null | undefined,
+  locationId: string | null | undefined,
+): boolean => {
+  if (!context) {
+    return false
+  }
+  if (context.role === bookcarsTypes.AgencyRole.Owner) {
+    return true
+  }
+  const scope = context.locationIds || []
+  if (scope.length === 0) {
+    return true
+  }
+  return !!locationId && scope.includes(locationId)
+}
 
 /**
  * R5 roles (gap-hunt #7) - Mechanic expense cap. The mechanic

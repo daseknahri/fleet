@@ -1446,6 +1446,9 @@ export interface AgencyMembership extends Document {
   user: Types.ObjectId
   role: bookcarsTypes.AgencyRole
   status: bookcarsTypes.AgencyMembershipStatus
+  // GA #9 (1 Jan 2027) - per-user exceptions + branch scope.
+  permissionOverrides?: { grant: string[], revoke: string[] }
+  locationIds?: Types.ObjectId[]
   invitedBy?: Types.ObjectId
   activatedAt?: Date
   suspendedAt?: Date
@@ -2938,6 +2941,20 @@ export interface BankDetails extends Document {
  * Wave 2.11 — platform-admin cross-agency access audit (actor, agency,
  * action, timestamp). Written best-effort by the agency middleware.
  */
+/**
+ * GA #9 (1 Jan 2027) - append-only audit of membership exception /
+ * branch-scope edits: who changed whose access, before and after.
+ * Written only on a successful edit; refused edits write nothing.
+ */
+export interface MembershipAuditLog extends Document {
+  actor: Types.ObjectId
+  agency: Types.ObjectId
+  membership: Types.ObjectId
+  targetUser: Types.ObjectId
+  before: { grant: string[], revoke: string[], locationIds: string[] }
+  after: { grant: string[], revoke: string[], locationIds: string[] }
+}
+
 export interface AdminAccessLog extends Document {
   actor: Types.ObjectId
   // GH-07 — null when the row audits a platform-wide admin read (no
