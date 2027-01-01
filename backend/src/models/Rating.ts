@@ -38,6 +38,30 @@ const ratingSchema = new Schema<env.Rating>(
       trim: true,
       maxlength: 1000,
     },
+    // R36 gap-hunt #11 (2027-01-01) — public-review moderation.
+    // Default state is published; hiding requires a reason and is
+    // audit-logged (ReviewModerationAudit). The comment text itself
+    // is never edited by moderation. Hidden rows still count in the
+    // car's stored rating/ratingCount; only the public header
+    // recomputes over the visible set.
+    hiddenAt: {
+      type: Date,
+    },
+    hiddenBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    hiddenReason: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+    },
+    // Erasure interplay (#6): when set, public attribution (first
+    // name) and the free text are stripped; stars are kept for
+    // aggregate integrity.
+    attributionStrippedAt: {
+      type: Date,
+    },
   },
   {
     timestamps: true,

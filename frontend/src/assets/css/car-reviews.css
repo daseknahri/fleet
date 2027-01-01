@@ -1,0 +1,90 @@
+/* R36 gap-hunt #11 — public reviews on the car page. Reserved
+   min-height keeps the layout stable while reviews load (no shift);
+   logical properties keep Arabic RTL correct. */
+.car-reviews {
+  min-height: 160px;
+  margin-top: 24px;
+  padding: 16px;
+  text-align: start;
+}
+
+.car-reviews-title {
+  margin: 0 0 12px;
+  font-size: 1.25rem;
+}
+
+.car-reviews-status,
+.car-reviews-empty {
+  color: #555;
+  margin: 8px 0;
+}
+
+.car-reviews-aggregate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.car-reviews-average {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.car-reviews-count {
+  color: #555;
+}
+
+.car-reviews-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.car-review {
+  border-top: 1px solid #e5e5e5;
+  padding: 12px 0;
+}
+
+.car-review-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.car-review-verified {
+  color: #2e7d32;
+  font-size: 0.8rem;
+}
+
+.car-review-text {
+  margin: 8px 0 4px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.car-review-meta {
+  color: #666;
+  font-size: 0.85rem;
+  margin: 4px 0 0;
+}
+
+@media (max-width: 480px) {
+  .car-reviews {
+    padding: 12px 8px;
+  }
+}
+
+/* The per-car page is not inside section.car-list, so the existing
+   <=960px car-info width rule never applied here and the card
+   overflowed phone widths (510px fixed). Mirror that rule scoped
+   to the car page so reviews are readable at 390px RTL/LTR. */
+.car-page {
+  box-sizing: border-box;
+}
+
+@media only screen and (width <= 960px) {
+  .car-page div.car-container article div.car-info {
+    width: 100%;
+  }
+}

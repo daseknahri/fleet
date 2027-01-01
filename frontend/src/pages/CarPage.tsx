@@ -4,6 +4,7 @@ import { Button } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
 import Layout from '@/components/Layout'
 import Car from '@/components/Car'
+import CarReviews from '@/components/CarReviews'
 import ShareCar from '@/components/ShareCar'
 import WaitlistForm from '@/components/WaitlistForm'
 import Error from '@/components/Error'
@@ -139,6 +140,9 @@ const CarPage = () => {
               dropOffLocation={car.locations?.[0]?._id}
               sizeAuto
             />
+            {/* R36 gap-hunt #11: public reviews (booking-linked,
+                completed rentals only; honest empty state). */}
+            <CarReviews carId={car._id} />
             {/* R36 (gap-hunt #3): notify-me for this car/dates. */}
             <WaitlistForm from={from} to={to} car={car._id} />
           </>

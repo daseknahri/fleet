@@ -54,6 +54,7 @@ const Maintenance = lazy(() => import('@/pages/Maintenance'))
 const Payments = lazy(() => import('@/pages/Payments'))
 const CashJournal = lazy(() => import('@/pages/CashJournal'))
 const Team = lazy(() => import('@/pages/Team'))
+const Reviews = lazy(() => import('@/pages/Reviews'))
 const Reports = lazy(() => import('@/pages/Reports'))
 const Approbations = lazy(() => import('@/pages/Approbations'))
 const Invoices = lazy(() => import('@/pages/Invoices'))
@@ -120,6 +121,7 @@ const router = createBrowserRouter([
       { path: 'whatsapp-payments', element: <WhatsAppPayments /> },
       { path: 'caisse', element: <PermissionGuard permission={AgencyPermission.ReadCash}><CashJournal /></PermissionGuard> },
       { path: 'team', element: <Team /> },
+      { path: 'reviews', element: <PermissionGuard permission={AgencyPermission.ManageFleet}><Reviews /></PermissionGuard> },
       { path: 'reports', element: <Reports /> },
       { path: 'approbations', element: <Approbations /> },
       { path: 'invoices', element: <Invoices /> },
