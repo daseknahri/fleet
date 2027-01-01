@@ -23,7 +23,7 @@ import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatu
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { isAllEnumValuesSelected } from '../utils/moneyTruth'
 import { buildCarListBaseConditions, buildTrashedCarListConditions, normalizeCarListRow } from '../utils/fleetVisibility'
-import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, locationScope, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import * as bookcarsHelper from ':bookcars-helper'
 import { defaultDeposit } from '../utils/depositDefaults'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
@@ -3056,6 +3056,16 @@ export const getCars = async (req: Request, res: Response) => {
         supplierIds: suppliers,
         adminAggregate,
       }) as mongoose.QueryFilter<bookcarsTypes.Car>['$and'],
+    }
+
+    // GA #9 slice 2 - branch scope on the fleet list: scoped staff
+    // see cars serving their branches only. Unscoped adds no
+    // clause (pre-#9 list unchanged); counts below derive from the
+    // same $match, so they stay truthful for the scoped view.
+    const scope = locationScope(req.agency)
+    if (scope) {
+      const scopeIds = scope.map((id) => new mongoose.Types.ObjectId(id))
+      $match.$and!.push({ locations: { $in: scopeIds } })
     }
 
     // OpFix26 A fleet audit: every value selected = no filter. As a

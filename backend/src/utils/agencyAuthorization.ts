@@ -444,6 +444,58 @@ export const isLocationInScope = (
 }
 
 /**
+ * GA #9 slice 2 - the enforced branch scope, or null when unscoped
+ * (no context, owner, or empty locationIds). Null means every
+ * existing query keeps its pre-#9 behaviour byte for byte; a list
+ * means the caller is branch staff and queries must filter to it.
+ */
+export const locationScope = (
+  context: AgencyContext | null | undefined,
+): string[] | null => {
+  if (!context || context.role === bookcarsTypes.AgencyRole.Owner) {
+    return null
+  }
+  const scope = context.locationIds || []
+  return scope.length > 0 ? [...scope] : null
+}
+
+type LocationRef = string | { _id?: unknown, toString(): string } | null | undefined
+
+const locationRefId = (ref: LocationRef): string => {
+  if (!ref) {
+    return ''
+  }
+  if (typeof ref === 'string') {
+    return ref
+  }
+  const inner = (ref as { _id?: unknown })._id
+  if (inner !== undefined && inner !== null) {
+    return String(inner)
+  }
+  return ref.toString()
+}
+
+/**
+ * GA #9 slice 2 - a booking belongs to a branch when it picks up OR
+ * drops off there, so a one-way return stays visible to the
+ * receiving branch. Unscoped contexts see every booking; scoped
+ * staff asking about a booking with no known locations get false
+ * (callers answer 404, never leaking existence).
+ */
+export const bookingInLocationScope = (
+  context: AgencyContext | null | undefined,
+  pickupLocation: LocationRef,
+  dropOffLocation: LocationRef,
+): boolean => {
+  const scope = locationScope(context)
+  if (!scope) {
+    return true
+  }
+  return scope.includes(locationRefId(pickupLocation))
+    || scope.includes(locationRefId(dropOffLocation))
+}
+
+/**
  * R5 roles (gap-hunt #7) - Mechanic expense cap. The mechanic
  * records workshop bills (oil, parts, small repairs) but a single
  * expense or expense payment above this ceiling is a manager /

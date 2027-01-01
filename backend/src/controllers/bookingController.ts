@@ -108,7 +108,7 @@ import stripeAPI from '../payment/stripe'
 import { toMinorUnits } from '../utils/paymentAmount'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
 import type { ChargeRefundState } from '../utils/providerRefundState'
-import { AgencyPermission, agencySupplierId, getAgencyContext, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, bookingInLocationScope, getAgencyContext, hasAgencyPermission, isLocationInScope, locationScope, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { newSigningNonce, publicOnlineSignature } from '../utils/bookingSigning'
 import { ensureDraftInvoice, findActiveInvoice, refreshDraftInvoiceAfterAmendment, voidDraftInvoicesForBooking } from '../utils/invoiceCreation'
 import { expiredDocumentOf } from '../utils/maintenanceSchedule'
@@ -334,6 +334,13 @@ export const create = async (req: Request, res: Response) => {
       || !mongoose.isValidObjectId(driverId) || !mongoose.isValidObjectId(pickupLocationId)
       || !mongoose.isValidObjectId(dropOffLocationId)) {
       res.status(400).send('BOOKING_FIELDS_REQUIRED: Agency, car, driver, pickup location and drop-off location are all required.')
+      return
+    }
+    // GA #9 slice 2 - branch scope on create: scoped staff create
+    // pickups at their own branches only. A drop-off at another
+    // branch stays allowed (one-way return into that branch).
+    if (req.agency && !isLocationInScope(req.agency, pickupLocationId)) {
+      res.status(403).send('LOCATION_OUT_OF_SCOPE: The pickup location is outside your branch scope.')
       return
     }
     if ((bookingInput.price !== undefined && bookingInput.price !== null && (typeof bookingInput.price !== 'number' || !Number.isFinite(bookingInput.price) || bookingInput.price < 0 || exceedsMoneyCeiling(bookingInput.price)))
@@ -3466,6 +3473,13 @@ export const update = async (req: Request, res: Response) => {
       }
       // end of security check
 
+      // GA #9 slice 2 - branch scope on edit: scoped staff cannot
+      // open or mutate another branch's booking (404, no leak).
+      if (req.agency && !bookingInLocationScope(req.agency, booking.pickupLocation, booking.dropOffLocation)) {
+        res.sendStatus(404)
+        return
+      }
+
       // GA-PAR-22: every mutation on a trashed booking refuses 409
       // TRASHED (wall sits after the agency/ownership check above,
       // before any other business validation).
@@ -3495,6 +3509,12 @@ export const update = async (req: Request, res: Response) => {
         || !mongoose.isValidObjectId(submittedPickupLocationId)
         || !mongoose.isValidObjectId(submittedDropOffLocationId)) {
         res.status(400).send('Booking agency, vehicle, or location is invalid')
+        return
+      }
+      // GA #9 slice 2 - an edit cannot move the pickup out of the
+      // editor's branch scope either.
+      if (req.agency && !isLocationInScope(req.agency, submittedPickupLocationId)) {
+        res.status(403).send('LOCATION_OUT_OF_SCOPE: The pickup location is outside your branch scope.')
         return
       }
 
@@ -4366,6 +4386,14 @@ export const updateStatus = async (req: Request, res: Response) => {
 
     const bookings = await Booking.find(filter)
 
+    // GA #9 slice 2 - branch scope on bulk status: one out-of-scope
+    // target refuses the whole batch (404, zero mutations), the same
+    // all-or-nothing shape as the trashed wall below.
+    if (req.agency && bookings.some((booking) => !bookingInLocationScope(req.agency, booking.pickupLocation, booking.dropOffLocation))) {
+      res.sendStatus(404)
+      return
+    }
+
     // GA-PAR-22: a bulk status change refuses the whole request when
     // any target is trashed (wall before other business validation;
     // zero mutations on refusal).
@@ -4969,6 +4997,16 @@ export const getBooking = async (req: Request, res: Response) => {
       if (!isValidSession && !isOwner && !isSupplier && !isAdmin) {
         logger.error(`[booking.getBooking] Forbidden access to booking ${id}`)
         res.status(403).send('Forbidden: Access denied')
+        return
+      }
+
+      // GA #9 slice 2 - branch scope on detail: scoped staff get a
+      // silent 404 for another branch's booking (no existence
+      // leak). The driver, a guest capability and the platform
+      // admin are not branch-scoped.
+      if (staffContext && isSupplier && !isAdmin && !isOwner && !isValidSession
+        && !bookingInLocationScope(staffContext, booking.pickupLocation, booking.dropOffLocation)) {
+        res.sendStatus(404)
         return
       }
 
@@ -5775,6 +5813,22 @@ export const getBookings = async (req: Request, res: Response) => {
       $match.$and!.push({ 'driver._id': { $eq: new mongoose.Types.ObjectId(sessionUser._id) } })
     }
 
+    // GA #9 slice 2 - branch scope on the list: scoped staff see
+    // bookings picking up or dropping off at their branches only.
+    // Unscoped (owner/empty/admin aggregate) adds no clause, so the
+    // pre-#9 list is unchanged. The same clause rides the pre-match
+    // below on the raw ObjectId fields.
+    const scope = locationScope(req.agency)
+    const scopeIds = scope ? scope.map((id) => new mongoose.Types.ObjectId(id)) : null
+    if (scopeIds) {
+      $match.$and!.push({
+        $or: [
+          { 'pickupLocation._id': { $in: scopeIds } },
+          { 'dropOffLocation._id': { $in: scopeIds } },
+        ],
+      })
+    }
+
     // Driver/client detail page: only that driver's reservations.
     // (Was commented out, so the client page listed every booking.)
     // A plain User session is already pinned to itself above, so a
@@ -5885,6 +5939,9 @@ export const getBookings = async (req: Request, res: Response) => {
     }
     if (keyword && helper.isValidObjectId(keyword)) {
       preMatchClauses.push({ _id: { $eq: new mongoose.Types.ObjectId(keyword) } })
+    }
+    if (scopeIds) {
+      preMatchClauses.push({ $or: [{ pickupLocation: { $in: scopeIds } }, { dropOffLocation: { $in: scopeIds } }] })
     }
 
     const data = await Booking.aggregate([
