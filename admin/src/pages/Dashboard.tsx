@@ -876,6 +876,33 @@ const Dashboard = () => {
   const tomorrowPickupsCount = queueAgg ? queueAgg.tomorrow.pickups : tomorrowQueue.tomorrowPickups.length
   const tomorrowReturnsCount = queueAgg ? queueAgg.tomorrow.returns : tomorrowQueue.tomorrowReturns.length
 
+  // Arabic P1 (1 Jan 2027) five-second test: when today already
+  // has an action, the action queue leads and setup/resume follow
+  // it. Quiet or first-run agency: setup leads, as before. Pure
+  // reorder of existing blocks, no new data. P2-2 fix (1 Jan
+  // 2027): departures today, overdue returns and charges-to-pay
+  // (all already in the dashboard payload) also count as today's
+  // action - a trading day whose only action is an overdue
+  // return no longer leads with setup. Charges count only once
+  // loaded ready (denied/error never invents an action).
+  const hasTodayAction = (queue.approvals ?? 0) > 0 || (queue.cancels ?? 0) > 0
+    || (queue.amends ?? 0) > 0 || (queue.refunds ?? 0) > 0
+    || (queue.whatsapp ?? 0) > 0 || (queue.customers ?? 0) > 0
+    || awaitingCount > 0 || deadlineCount > 0
+    || departuresCount > 0 || returnsOverdueCount > 0
+    || (chargesBlock.status === 'ready' && chargesBlock.count > 0)
+  // P3-1 fix (1 Jan 2027): counts start at 0/null while loading,
+  // so deciding setup-first immediately flipped the layout when
+  // data landed. Hold the reorder until queue/bookings/charges
+  // settle: while loading, setup/resume sit below the action
+  // queue (action-first provisional); a quiet agency then moves
+  // setup above once, with real zeros. Exactly one copy either
+  // way, and the setup banner stays reachable below the queue.
+  const todayActionKnown = queue.status !== 'loading'
+    && bookingsBlock.status !== 'loading'
+    && chargesBlock.status !== 'loading'
+  const setupFirst = todayActionKnown && !hasTodayAction
+
   // ---- widget existence (data-driven omission) ----
   const existingWidgets: Record<WidgetSection, string[]> = {
     kpi: DEFAULT_WIDGET_ORDER.kpi,
@@ -1498,10 +1525,13 @@ const Dashboard = () => {
           </Stack>
         </Box>
 
-        {/* First-run setup banner: x/9 until auto-detected complete. */}
-        <SetupBanner />
+        {/* First-run setup banner: x/9 until auto-detected complete.
+            Demoted below the action queue when today has an action
+            (see hasTodayAction) - setup is not today's operation
+            once the agency is trading. */}
+        {setupFirst && <SetupBanner />}
 
-        {renderResume()}
+        {setupFirst && renderResume()}
 
         {/* R15 — action queue FIRST: counts with deep links, payment
             deadlines, then departures/returns. KPIs below. */}
@@ -1596,6 +1626,10 @@ const Dashboard = () => {
             </details>
           </CardContent>
         </Card>
+
+        {!setupFirst && <SetupBanner />}
+
+        {!setupFirst && renderResume()}
 
         <Box className="agency-dashboard__content">
           <div className="agency-dashboard__lists">
