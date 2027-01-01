@@ -25,6 +25,12 @@ const routes = {
   // R9-61 - reserved periods for one car (upcoming only), for the date
   // pickers in the admin create flow and the customer car card.
   getCarReservedPeriods: '/api/car/:id/reserved-periods',
+  // R36 gap-hunt #11 (2027-01-01) — public reviews for one car +
+  // agency moderation list/hide/unhide.
+  getCarReviews: '/api/car/:id/reviews',
+  agencyReviews: '/api/agency-reviews',
+  hideReview: '/api/agency-reviews/:id/hide',
+  unhideReview: '/api/agency-reviews/:id/unhide',
   getCars: '/api/cars/:page/:size',
   getBookingCars: '/api/booking-cars/:page/:size',
   getFrontendCars: '/api/frontend-cars/:page/:size',

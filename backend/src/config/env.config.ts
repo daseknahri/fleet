@@ -2634,6 +2634,11 @@ export interface Rating extends Document {
   driver?: Types.ObjectId
   stars: number
   comment?: string
+  // R36 gap-hunt #11 public-review moderation + erasure strip (#6).
+  hiddenAt?: Date
+  hiddenBy?: Types.ObjectId
+  hiddenReason?: string
+  attributionStrippedAt?: Date
   createdAt?: Date
   updatedAt?: Date
 }

@@ -4,6 +4,7 @@ import routeNames from '../config/carRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as carController from '../controllers/carController'
+import * as reviewController from '../controllers/reviewController'
 import subscriptionEnforcement from '../middlewares/subscriptionEnforcement'
 import { searchRateLimiter } from '../middlewares/rateLimiter'
 
@@ -54,7 +55,16 @@ routes.route(routeNames.deleteCarDocument).delete(authJwt.verifyToken, pinAgency
 // the R30 search bucket (generous, fail-open) - reserved-periods
 // and getCar were unbucketed anonymous CPU/scrape levers.
 routes.route(routeNames.getCarReservedPeriods).get(authJwt.verifyTokenOptional, searchRateLimiter, carController.getCarReservedPeriods)
+// R36 gap-hunt #11 — public reviews BEFORE getCar for the same
+// registration-order reason ('reviews' would read as a language).
+// Same anonymous-read bucket; payload is a strict PII whitelist.
+routes.route(routeNames.getCarReviews).get(authJwt.verifyTokenOptional, searchRateLimiter, reviewController.getCarReviews)
 routes.route(routeNames.getCar).get(authJwt.verifyTokenOptional, searchRateLimiter, carController.getCar)
+// R36 gap-hunt #11 — agency moderation: ManageFleet (owner/manager),
+// hide requires a reason, text is never editable through any route.
+routes.route(routeNames.agencyReviews).get(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), reviewController.listAgencyReviews)
+routes.route(routeNames.hideReview).post(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), reviewController.hideReview)
+routes.route(routeNames.unhideReview).post(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), reviewController.unhideReview)
 routes.route(routeNames.getCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet, { allowPlatformAdminAll: true }), carController.getCars)
 routes.route(routeNames.getBookingCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet), carController.getBookingCars)
 routes.route(routeNames.getFrontendCars).post(searchRateLimiter, carController.getFrontendCars)

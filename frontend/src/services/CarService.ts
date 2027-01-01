@@ -63,6 +63,36 @@ export const getReservedPeriods = (id: string): Promise<bookcarsTypes.CarReserve
     .then((res) => res.data.periods)
 
 /**
+ * R36 gap-hunt #11 — one public review. Whitelist payload only:
+ * stars, text, reviewer first name, month/year, car model.
+ */
+export interface PublicCarReview {
+  stars: number
+  text: string | null
+  reviewerFirstName: string | null
+  monthYear: string
+  carModel: string
+}
+
+export interface CarReviewsPage {
+  reviews: PublicCarReview[]
+  aggregate: { average: number | null, count: number }
+  page: number
+  pageSize: number
+  total: number
+  totalPages: number
+}
+
+/**
+ * Get a car's public reviews (booking-linked, completed rentals only),
+ * newest first, 10 per page. Public, no auth.
+ */
+export const getCarReviews = (id: string, page = 1): Promise<CarReviewsPage> =>
+  axiosInstance
+    .get(`/api/car/${encodeURIComponent(id)}/reviews`, { params: { page } })
+    .then((res) => res.data)
+
+/**
  * Get cars by agency and location.
  *
  * @param {string} keyword
