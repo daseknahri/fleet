@@ -4,6 +4,10 @@ import * as env from '../config/env.config'
 
 const schema = new Schema<env.CashSession>({
   supplier: { type: Schema.Types.ObjectId, required: true, ref: 'User', index: true },
+  // GA #9 slice 3 - branch drawer. Absent = legacy agency-wide
+  // session (every pre-#9 session); branch-scoped staff only see
+  // sessions of their branch, never the mixed legacy drawer.
+  location: { type: Schema.Types.ObjectId, ref: 'Location', index: true },
   account: { type: String, required: true, enum: Object.values(bookcarsTypes.CashAccountType) },
   currency: { type: String, required: true, uppercase: true, minlength: 3, maxlength: 3 },
   openedAt: { type: Date, required: true, index: true },
@@ -40,7 +44,12 @@ const schema = new Schema<env.CashSession>({
   reversalShortfallNote: { type: String, maxlength: 1000, trim: true },
 }, { timestamps: true, strict: true, collection: 'CashSession' })
 
-schema.index({ supplier: 1, account: 1, status: 1 }, { partialFilterExpression: { status: bookcarsTypes.CashSessionStatus.Open }, unique: true })
+// GA #9 slice 3 - one open session per (agency, account, branch);
+// legacy sessions share the absent-location slot, so pre-#9
+// behaviour is unchanged. Deploy must drop the old
+// (supplier, account, status) unique index or a second branch
+// session will collide with it in production.
+schema.index({ supplier: 1, account: 1, location: 1, status: 1 }, { partialFilterExpression: { status: bookcarsTypes.CashSessionStatus.Open }, unique: true })
 schema.index({ supplier: 1, openedAt: -1 })
 
 export default model<env.CashSession>('CashSession', schema)

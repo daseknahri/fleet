@@ -13,6 +13,7 @@ import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as UserService from '@/services/UserService'
 import * as SupplierService from '@/services/SupplierService'
 import * as CarService from '@/services/CarService'
+import * as LocationService from '@/services/LocationService'
 import { DueCountBanner } from '@/components/RecurringObligations'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
@@ -125,6 +126,11 @@ const CashJournal = () => {
   const [accountFocus, setAccountFocus] = useState<bookcarsTypes.CashAccountType>(bookcarsTypes.CashAccountType.Cash)
   const [currentByAccount, setCurrentByAccount] = useState<Partial<Record<bookcarsTypes.CashAccountType, bookcarsTypes.CashSession | null>>>({})
   const [openAccount, setOpenAccount] = useState<bookcarsTypes.CashAccountType>(bookcarsTypes.CashAccountType.Cash)
+  // GA #9 slice 3 - branch drawer chosen in the open dialog ('' =
+  // agency-wide; branch-scoped staff default server-side to their
+  // branch and must choose when scoped to several).
+  const [openLocationId, setOpenLocationId] = useState('')
+  const [branchOptions, setBranchOptions] = useState<bookcarsTypes.Location[]>([])
   const [transferDialog, setTransferDialog] = useState(false)
   const [transferFrom, setTransferFrom] = useState('')
   const [transferTo, setTransferTo] = useState('')
@@ -535,7 +541,7 @@ const CashJournal = () => {
           setDialogError(strings.OPENING_DIFFERENCE_REASON_REQUIRED)
           return
         }
-        const opened = await CashService.open({ account: openAccount, openingBalance: entered, openingDifferenceReason: openingDifferenceReason.trim() || undefined, supplier: supplierScope })
+        const opened = await CashService.open({ account: openAccount, openingBalance: entered, openingDifferenceReason: openingDifferenceReason.trim() || undefined, supplier: supplierScope, locationId: openLocationId || undefined })
         setSessionDialog(null)
         setSuccessMessage(strings.SESSION_OPEN_DETAIL.replace('{opening}', formatAmount(opened.openingBalance)))
         await onLoad(UserService.getCurrentUser() || undefined)
@@ -625,9 +631,9 @@ const CashJournal = () => {
 
   // F6 / W3 C-1 — prefill the opening balance from the previous
   // counted close of the chosen account (null on a first session).
-  const loadPreviousClose = async (account: bookcarsTypes.CashAccountType) => {
+  const loadPreviousClose = async (account: bookcarsTypes.CashAccountType, locationId = openLocationId) => {
     try {
-      const prev = await CashService.previousClose(account, supplierScope)
+      const prev = await CashService.previousClose(account, supplierScope, locationId || undefined)
       setPreviousCloseBalance(prev ? prev.countedClosingBalance : null)
       setOpeningBalance(prev ? String(prev.countedClosingBalance) : '0')
       setOpeningDifferenceReason('')
@@ -642,8 +648,19 @@ const CashJournal = () => {
     // the focused one already has an open session.
     const account = !currentByAccount[accountFocus] ? accountFocus : (!otherCurrent ? otherAccount : accountFocus)
     setOpenAccount(account)
+    setOpenLocationId('')
     setSessionDialog('open')
-    await loadPreviousClose(account)
+    // Branch options load lazily for the open dialog only.
+    const supplierId = supplierScope || agencyPermissions?.supplier || undefined
+    if (supplierId) {
+      try {
+        const result = await LocationService.getLocations('', 1, 100, supplierId)
+        setBranchOptions(result?.[0]?.resultData || [])
+      } catch {
+        setBranchOptions([])
+      }
+    }
+    await loadPreviousClose(account, '')
   }
 
   // F6 / W3 C-4 — the close dialog previews the whole session's pending
@@ -800,7 +817,7 @@ const CashJournal = () => {
           <DialogTitle>{sessionDialog === 'open' ? strings.OPEN_SESSION : sessionDialog === 'close' ? strings.CLOSE_SESSION : strings.ADD_MOVEMENT}</DialogTitle>
           <DialogContent className="agency-cash__dialog">
             {dialogError && <Alert severity="error">{dialogError}</Alert>}
-            {sessionDialog === 'open' ? <><TextField select label={strings.ACCOUNT} value={openAccount} onChange={(event) => { const account = event.target.value as bookcarsTypes.CashAccountType; setOpenAccount(account); loadPreviousClose(account) }} SelectProps={{ native: true }}><option value={bookcarsTypes.CashAccountType.Cash} disabled={!!currentByAccount[bookcarsTypes.CashAccountType.Cash]}>{strings.CASH}</option><option value={bookcarsTypes.CashAccountType.Bank} disabled={!!currentByAccount[bookcarsTypes.CashAccountType.Bank]}>{strings.BANK_ACCOUNT}</option></TextField><TextField autoFocus type="number" label={strings.OPENING_BALANCE} value={openingBalance} onChange={(event) => setOpeningBalance(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} />{previousCloseBalance !== null && <Typography variant="body2">{strings.OPENING_CHAINED}: {formatAmount(previousCloseBalance)}</Typography>}{previousCloseBalance !== null && openingBalance !== '' && Number(openingBalance) !== previousCloseBalance && <TextField label={strings.OPENING_DIFFERENCE_REASON} value={openingDifferenceReason} onChange={(event) => setOpeningDifferenceReason(event.target.value)} multiline minRows={2} />}</> : sessionDialog === 'close' ? <>{!canMutateCash && <Typography variant="body2">{strings.COUNTER_CLOSE_HINT}</Typography>}<TextField autoFocus type="number" label={strings.COUNTED_BALANCE} value={countedBalance} onChange={(event) => setCountedBalance(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} /><TextField label={strings.CLOSE_NOTE} value={closingNote} onChange={(event) => setClosingNote(event.target.value)} multiline minRows={2} />{closePreview && closePreview.pendingCount > 0 && <Typography variant="body2">{strings.CLOSE_PENDING_WARNING}: {closePreview.pendingCount} ({formatAmount(closePreview.pendingIn)} / {formatAmount(closePreview.pendingOut)})</Typography>}{closePreview && closePreview.pendingCount > 0 && <TextField label={strings.PENDING_CARRY_REASON} value={pendingCarryReason} onChange={(event) => setPendingCarryReason(event.target.value)} multiline minRows={2} />}{closePreview && Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)) !== 0 && <Typography variant="body2">{strings.CLOSE_DISCREPANCY_WARNING}: {formatAmount(Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)))}</Typography>}{closePreview && Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)) !== 0 && <TextField label={strings.DISCREPANCY_REASON} value={discrepancyReason} onChange={(event) => setDiscrepancyReason(event.target.value)} multiline minRows={2} />}</> : <><div role="group" aria-label={strings.DIRECTION} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {sessionDialog === 'open' ? <><TextField select label={strings.ACCOUNT} value={openAccount} onChange={(event) => { const account = event.target.value as bookcarsTypes.CashAccountType; setOpenAccount(account); loadPreviousClose(account) }} SelectProps={{ native: true }}><option value={bookcarsTypes.CashAccountType.Cash} disabled={!!currentByAccount[bookcarsTypes.CashAccountType.Cash]}>{strings.CASH}</option><option value={bookcarsTypes.CashAccountType.Bank} disabled={!!currentByAccount[bookcarsTypes.CashAccountType.Bank]}>{strings.BANK_ACCOUNT}</option></TextField>{branchOptions.length > 1 && <TextField select label={strings.BRANCH} value={openLocationId} onChange={(event) => { setOpenLocationId(event.target.value); loadPreviousClose(openAccount, event.target.value) }} SelectProps={{ native: true }}><option value="">{strings.ALL_BRANCHES}</option>{branchOptions.map((branch) => <option key={branch._id} value={branch._id}>{branch.name || branch.values?.[0]?.value || branch._id}</option>)}</TextField>}<TextField autoFocus type="number" label={strings.OPENING_BALANCE} value={openingBalance} onChange={(event) => setOpeningBalance(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} />{previousCloseBalance !== null && <Typography variant="body2">{strings.OPENING_CHAINED}: {formatAmount(previousCloseBalance)}</Typography>}{previousCloseBalance !== null && openingBalance !== '' && Number(openingBalance) !== previousCloseBalance && <TextField label={strings.OPENING_DIFFERENCE_REASON} value={openingDifferenceReason} onChange={(event) => setOpeningDifferenceReason(event.target.value)} multiline minRows={2} />}</> : sessionDialog === 'close' ? <>{!canMutateCash && <Typography variant="body2">{strings.COUNTER_CLOSE_HINT}</Typography>}<TextField autoFocus type="number" label={strings.COUNTED_BALANCE} value={countedBalance} onChange={(event) => setCountedBalance(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} /><TextField label={strings.CLOSE_NOTE} value={closingNote} onChange={(event) => setClosingNote(event.target.value)} multiline minRows={2} />{closePreview && closePreview.pendingCount > 0 && <Typography variant="body2">{strings.CLOSE_PENDING_WARNING}: {closePreview.pendingCount} ({formatAmount(closePreview.pendingIn)} / {formatAmount(closePreview.pendingOut)})</Typography>}{closePreview && closePreview.pendingCount > 0 && <TextField label={strings.PENDING_CARRY_REASON} value={pendingCarryReason} onChange={(event) => setPendingCarryReason(event.target.value)} multiline minRows={2} />}{closePreview && Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)) !== 0 && <Typography variant="body2">{strings.CLOSE_DISCREPANCY_WARNING}: {formatAmount(Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)))}</Typography>}{closePreview && Number((Number(countedBalance) - closePreview.expectedBalance).toFixed(2)) !== 0 && <TextField label={strings.DISCREPANCY_REASON} value={discrepancyReason} onChange={(event) => setDiscrepancyReason(event.target.value)} multiline minRows={2} />}</> : <><div role="group" aria-label={strings.DIRECTION} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <Chip label={strings.OTHER_INCOME} color={movementDirection === bookcarsTypes.CashMovementDirection.In ? 'primary' : 'default'} variant={movementDirection === bookcarsTypes.CashMovementDirection.In ? 'filled' : 'outlined'} onClick={() => setMovementDirection(bookcarsTypes.CashMovementDirection.In)} sx={{ minHeight: 40 }} />
               <Chip label={strings.OUTGOING} color={movementDirection === bookcarsTypes.CashMovementDirection.Out ? 'primary' : 'default'} variant={movementDirection === bookcarsTypes.CashMovementDirection.Out ? 'filled' : 'outlined'} onClick={() => setMovementDirection(bookcarsTypes.CashMovementDirection.Out)} sx={{ minHeight: 40 }} />
             </div><TextField autoFocus type="number" label={strings.AMOUNT} value={movementAmount} onChange={(event) => setMovementAmount(event.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} />{movementDirection === bookcarsTypes.CashMovementDirection.In ? <><div role="group" aria-label={strings.METHOD} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

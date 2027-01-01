@@ -10,9 +10,11 @@ import RentalPayment from '../models/RentalPayment'
 import Booking from '../models/Booking'
 import Car from '../models/Car'
 import User from '../models/User'
+import Location from '../models/Location'
 import * as logger from '../utils/logger'
 import { tDefault } from '../lang/i18n'
-import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, locationScope, logAdminResourceAccess, sessionInLocationScope } from '../utils/agencyAuthorization'
+import { resolveCashSessionLocation } from '../utils/cashSessionLocation'
 import { normalizeLedgerAmount } from '../utils/ledger'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
@@ -59,6 +61,52 @@ const getScope = (req: Request): Record<string, unknown> => {
   return supplier ? { supplier } : {}
 }
 
+// GA #9 slice 3 - branch scope on cash sessions. Scoped staff only
+// reach sessions of their branch (legacy agency-wide sessions are
+// out: they mix every branch's cash). Unscoped/owner/admin queries
+// are byte-unchanged.
+const sessionLocationClause = (req: Request): Record<string, unknown> => {
+  const scope = locationScope(req.agency)
+  return scope ? { location: { $in: scope } } : {}
+}
+
+const sessionScopeFilter = (req: Request): Record<string, unknown> => ({
+  ...getScope(req),
+  ...sessionLocationClause(req),
+})
+
+// GA #9 slice 3 - resolve + validate the branch for open /
+// previous-close: scoped single-branch defaults, scoped
+// multi-branch must name one, another branch is refused, and the
+// branch must be this agency's own location.
+const resolveRequestedCashLocation = async (
+  req: Request,
+  supplierId: string,
+  requested: unknown,
+): Promise<{ locationId?: string, status?: number, message?: string }> => {
+  const resolved = resolveCashSessionLocation(
+    req.agency,
+    typeof requested === 'string' && requested ? requested : undefined,
+  )
+  if ('error' in resolved && resolved.error === 'LOCATION_OUT_OF_SCOPE') {
+    return { status: 403, message: 'LOCATION_OUT_OF_SCOPE: This branch is outside your assigned locations.' }
+  }
+  if ('error' in resolved && resolved.error === 'LOCATION_REQUIRED') {
+    return { status: 400, message: 'LOCATION_REQUIRED: Choose the branch for this cash session.' }
+  }
+  const locationId = 'locationId' in resolved ? resolved.locationId : undefined
+  if (locationId) {
+    if (!mongoose.isValidObjectId(locationId)) {
+      return { status: 400, message: 'Invalid cash session location' }
+    }
+    const owned = await Location.countDocuments({ _id: locationId, supplier: supplierId })
+    if (!owned) {
+      return { status: 400, message: 'Cash session location must be one of this agency locations' }
+    }
+  }
+  return { locationId }
+}
+
 export const listSessions = async (req: Request, res: Response) => {
   try {
     // F6 / W3 X-1 — server-side pagination + status / account filters.
@@ -71,7 +119,7 @@ export const listSessions = async (req: Request, res: Response) => {
       return
     }
     const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
-    const filter: Record<string, unknown> = { ...getScope(req) }
+    const filter: Record<string, unknown> = { ...sessionScopeFilter(req) }
     if (typeof req.query.status === 'string' && req.query.status) {
       if (!Object.values(bookcarsTypes.CashSessionStatus).includes(req.query.status as bookcarsTypes.CashSessionStatus)) {
         res.status(400).send('Invalid cash session status filter')
@@ -97,7 +145,20 @@ export const listSessions = async (req: Request, res: Response) => {
 export const current = async (req: Request, res: Response) => {
   try {
     const account = String(req.query.account || bookcarsTypes.CashAccountType.Cash) as bookcarsTypes.CashAccountType
-    const session = await CashSession.findOne({ ...getScope(req), account, status: bookcarsTypes.CashSessionStatus.Open }).sort({ openedAt: -1 })
+    // GA #9 slice 3 - a named branch narrows to that drawer; asking
+    // for a branch outside scope answers null (no existence leak).
+    const requestedLocation = typeof req.query.locationId === 'string' && req.query.locationId
+      ? req.query.locationId
+      : undefined
+    if (requestedLocation && !sessionInLocationScope(req.agency, requestedLocation)) {
+      res.json(null); return
+    }
+    const session = await CashSession.findOne({
+      ...sessionScopeFilter(req),
+      ...(requestedLocation ? { location: requestedLocation } : {}),
+      account,
+      status: bookcarsTypes.CashSessionStatus.Open,
+    }).sort({ openedAt: -1 })
     res.json(session || null)
   } catch (err) {
  logger.error('[cash.current]', err); sendCaughtError(res, err, tDefault('ERROR'))
@@ -115,6 +176,15 @@ export const open = async (req: Request, res: Response) => {
     if (!Object.values(bookcarsTypes.CashAccountType).includes(account)) {
       res.status(400).send('Invalid cash session'); return
     }
+    // GA #9 slice 3 - branch drawer resolution (see helper). The
+    // opening chain and the already-open check below are per
+    // branch: branch A cash never chains into branch B.
+    const locationResolution = await resolveRequestedCashLocation(req, supplierId, req.body?.locationId)
+    if (locationResolution.status) {
+      res.status(locationResolution.status).send(locationResolution.message); return
+    }
+    const locationId = locationResolution.locationId
+    const locationFilter = locationId ? { location: locationId } : { location: null }
     // F6 / W3 C-1 — the opening balance chains from the previous counted
     // close of the same (supplier, account): cash can no longer appear
     // or vanish between sessions unnoticed. Omitted means "chain": the
@@ -124,7 +194,7 @@ export const open = async (req: Request, res: Response) => {
     // the chain, or a first session, needs none. The chained value and
     // the reason (when given) are stored on the session for the audit
     // trail. A previous close in another currency never chains.
-    const previous = await CashSession.findOne({ supplier: supplierId, account, status: bookcarsTypes.CashSessionStatus.Closed }).sort({ closedAt: -1 })
+    const previous = await CashSession.findOne({ supplier: supplierId, account, ...locationFilter, status: bookcarsTypes.CashSessionStatus.Closed }).sort({ closedAt: -1 })
     const chained = previous && previous.currency === currency() && previous.countedClosingBalance !== undefined
       ? normalizeLedgerAmount(previous.countedClosingBalance, currency())
       : undefined
@@ -142,12 +212,13 @@ export const open = async (req: Request, res: Response) => {
     if (hasExplicitOpening && chained !== undefined && openingBalance !== chained && openingDifferenceReason.length < 3) {
       res.status(400).send('Opening balance differs from the previous counted close; an opening difference reason is required'); return
     }
-    const existing = await CashSession.findOne({ supplier: supplierId, account, status: bookcarsTypes.CashSessionStatus.Open })
+    const existing = await CashSession.findOne({ supplier: supplierId, account, ...locationFilter, status: bookcarsTypes.CashSessionStatus.Open })
     if (existing) {
  res.status(409).send('An open cash session already exists'); return 
 }
     const session = await CashSession.create({
       supplier: supplierId,
+      ...(locationId ? { location: locationId } : {}),
       account,
       currency: currency(),
       openedAt: new Date(),
@@ -186,7 +257,15 @@ export const previousClose = async (req: Request, res: Response) => {
     if (!Object.values(bookcarsTypes.CashAccountType).includes(account)) {
       res.status(400).send('Invalid cash account'); return
     }
-    const previous = await CashSession.findOne({ supplier: supplierId, account, status: bookcarsTypes.CashSessionStatus.Closed }).sort({ closedAt: -1 })
+    // GA #9 slice 3 - the chained opening is per branch drawer.
+    const locationResolution = await resolveRequestedCashLocation(req, supplierId, req.query.locationId)
+    if (locationResolution.status) {
+      res.status(locationResolution.status).send(locationResolution.message); return
+    }
+    const locationFilter = locationResolution.locationId
+      ? { location: locationResolution.locationId }
+      : { location: null }
+    const previous = await CashSession.findOne({ supplier: supplierId, account, ...locationFilter, status: bookcarsTypes.CashSessionStatus.Closed }).sort({ closedAt: -1 })
     if (!previous || previous.currency !== currency() || previous.countedClosingBalance === undefined) {
       res.json(null); return
     }
@@ -214,7 +293,7 @@ export const listMovements = async (req: Request, res: Response) => {
       await logAdminResourceAccess(req, targetSession?.supplier?.toString(), 'cash:list-movements')
     }
 
-    const session = await CashSession.findOne({ _id: req.params.sessionId, ...getScope(req) })
+    const session = await CashSession.findOne({ _id: req.params.sessionId, ...sessionScopeFilter(req) })
     if (!session) {
  res.sendStatus(404); return 
 }
@@ -402,14 +481,14 @@ throw new Error('Transfer exceeds the source account balance')
 }
 
   const source = new CashMovement({
-    supplier: input.supplierId, session: from._id, account: from.account, currency: from.currency,
+    supplier: input.supplierId, session: from._id, location: from.location, account: from.account, currency: from.currency,
     date: input.date, direction: bookcarsTypes.CashMovementDirection.Out,
     amount: input.amount, source: bookcarsTypes.CashMovementSource.Transfer,
     idempotencyKey: input.idempotencyKey, reference: input.reference, note: input.note,
     actor: input.actorId,
   })
   const destination = new CashMovement({
-    supplier: input.supplierId, session: to._id, account: to.account, currency: to.currency,
+    supplier: input.supplierId, session: to._id, location: to.location, account: to.account, currency: to.currency,
     date: input.date, direction: bookcarsTypes.CashMovementDirection.In,
     amount: input.amount, source: bookcarsTypes.CashMovementSource.Transfer,
     reference: input.reference, note: input.note, actor: input.actorId,
@@ -447,6 +526,18 @@ export const transfer = async (req: Request, res: Response) => {
       || reference.length > 160 || note.length > 1000) {
       res.status(400).send('Invalid cash transfer'); return
     }
+    // GA #9 slice 3 - both drawers must be in branch scope; an
+    // out-of-scope session answers 404 like a missing one.
+    if (locationScope(req.agency)) {
+      const scopedSessions = await CashSession.find({
+        _id: { $in: [fromSessionId, toSessionId] },
+        supplier: supplierId,
+      }).select('location').lean()
+      if (scopedSessions.length !== 2
+        || scopedSessions.some((item) => !sessionInLocationScope(req.agency, item.location?.toString()))) {
+        res.status(404).send('Cash session not found'); return
+      }
+    }
     const lockKey = `${supplierId}:${fromSessionId}:${toSessionId}`
     const result = await withCashLock(lockKey, async () => {
       const input = {
@@ -478,7 +569,7 @@ export const createMovement = async (req: Request, res: Response) => {
     if (!user || !supplierId || !mongoose.isValidObjectId(req.params.sessionId)) {
  res.status(400).send('Invalid cash movement'); return 
 }
-    const session = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Open })
+    const session = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, ...sessionLocationClause(req), status: bookcarsTypes.CashSessionStatus.Open })
     if (!session) {
  res.status(404).send('Open cash session not found'); return 
 }
@@ -626,6 +717,7 @@ export const createMovement = async (req: Request, res: Response) => {
       return CashMovement.create({
         supplier: supplierId,
         session: session._id,
+        location: session.location,
         account: session.account,
         currency: session.currency,
         date,
@@ -713,6 +805,13 @@ export const confirmMovement = async (req: Request, res: Response) => {
     if (!movement) {
  res.sendStatus(404); return 
 }
+    // GA #9 slice 3 - confirming another branch's entry is a 404.
+    if (locationScope(req.agency)) {
+      const gateSession = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId }).select('location').lean()
+      if (!gateSession || !sessionInLocationScope(req.agency, gateSession.location?.toString())) {
+        res.sendStatus(404); return
+      }
+    }
     if (movement.status !== 'pending') {
  res.status(409).send('Only a pending cash entry can be confirmed'); return 
 }
@@ -922,7 +1021,7 @@ export const close = async (req: Request, res: Response) => {
     if (!user || !supplierId || !mongoose.isValidObjectId(req.params.sessionId)) {
  res.status(400).send('Invalid cash session'); return 
 }
-    const session = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Open })
+    const session = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, ...sessionLocationClause(req), status: bookcarsTypes.CashSessionStatus.Open })
     if (!session) {
  res.status(404).send('Open cash session not found'); return 
 }
@@ -1217,7 +1316,7 @@ const journalContext = async (req: Request) => {
   if (typeof sessionId !== 'string' || !mongoose.isValidObjectId(sessionId)) {
     throw new Error('Invalid cash session')
   }
-  const session = await CashSession.findOne({ _id: sessionId, ...getScope(req) })
+  const session = await CashSession.findOne({ _id: sessionId, ...sessionScopeFilter(req) })
   if (!session) {
     throw new Error('Cash session not found')
   }
@@ -1244,7 +1343,7 @@ const journalContext = async (req: Request) => {
 // and the streamed CSV export — one definition, byte-identical
 // figures in both artifacts.
 const journalUnlinked = async (
-  session: { supplier: mongoose.Types.ObjectId, currency: string },
+  session: { supplier: mongoose.Types.ObjectId, currency: string, location?: mongoose.Types.ObjectId },
   from: Date | null,
   to: Date | null,
 ) => {
@@ -1274,9 +1373,22 @@ const journalUnlinked = async (
     supplier: session.supplier,
     deletedAt: { $ne: null },
   }).select('_id').lean()).map((b) => b._id)
+  // GA #9 slice 3 - a branch session's reconciliation only lists
+  // that branch's bookings (pickup or drop-off there); another
+  // branch's unlinked payments are neither visible nor linkable
+  // into this drawer. Legacy sessions keep the agency-wide list.
+  const journalBranchBookingIds = session.location
+    ? (await Booking.find({
+      supplier: session.supplier,
+      $or: [{ pickupLocation: session.location }, { dropOffLocation: session.location }],
+    }).select('_id').lean()).map((b) => b._id)
+    : null
+  const unlinkedBookingFilter = journalBranchBookingIds
+    ? { booking: { $in: journalBranchBookingIds.filter((id) => !trashedBookingIds.some((trashed) => trashed.equals(id))) } }
+    : { booking: { $nin: trashedBookingIds } }
   const unlinkedFilter: Record<string, unknown> = {
     supplier: session.supplier,
-    booking: { $nin: trashedBookingIds },
+    ...unlinkedBookingFilter,
     method: bookcarsTypes.RentalPaymentMethod.Cash,
     // cash409 — a Charge credit reclassifies held deposit money; it never
     // enters a drawer, so listing it as unlinked was a guaranteed 409 on
@@ -1322,7 +1434,7 @@ const journalUnlinked = async (
   // R8-05 — shared posted predicate, combined under $and as above.
   const unlinkedBankFilter: Record<string, unknown> = {
     supplier: session.supplier,
-    booking: { $nin: trashedBookingIds },
+    ...unlinkedBookingFilter,
     method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
     purpose: { $ne: bookcarsTypes.RentalPaymentPurpose.Charge },
     _id: { $nin: movementBackedIds },
@@ -1920,7 +2032,7 @@ export const zReport = async (req: Request, res: Response) => {
     if (!user || !supplierId || !mongoose.isValidObjectId(req.params.sessionId)) {
       res.status(400).send('Invalid cash session'); return
     }
-    const session = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId })
+    const session = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, ...sessionLocationClause(req) })
     if (!session) {
       res.sendStatus(404); return
     }

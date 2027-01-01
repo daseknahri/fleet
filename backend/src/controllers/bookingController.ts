@@ -99,6 +99,7 @@ import { applyOwnerControlOverride, autoDamageChargeReason, AUTO_DAMAGE_CHARGE_R
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
+import { findOpenCashSession } from '../utils/cashSessionLocation'
 import CashMovement from '../models/CashMovement'
 import { getContractReceivable, getContractReceivables, isOverdue, syncBookingPaidInFull } from '../utils/contractReceivable'
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
@@ -6485,9 +6486,10 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
       : latestApproval.status === bookcarsTypes.ApprovalDecision.Approved
         ? 'approved'
         : 'rejected'
+  // GA #9 slice 3 - refund plan truth is per booking branch drawer.
   const [cashSession, bankSession] = await Promise.all([
-    CashSession.findOne({ supplier: booking.supplier, account: bookcarsTypes.CashAccountType.Cash, status: bookcarsTypes.CashSessionStatus.Open }).select('_id').lean(),
-    CashSession.findOne({ supplier: booking.supplier, account: bookcarsTypes.CashAccountType.Bank, status: bookcarsTypes.CashSessionStatus.Open }).select('_id').lean(),
+    findOpenCashSession({ supplier: booking.supplier, account: bookcarsTypes.CashAccountType.Cash, bookingId: booking._id }),
+    findOpenCashSession({ supplier: booking.supplier, account: bookcarsTypes.CashAccountType.Bank, bookingId: booking._id }),
   ])
   return {
     plan: {

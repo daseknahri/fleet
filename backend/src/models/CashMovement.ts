@@ -1,10 +1,15 @@
 import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
+import CashSession from './CashSession'
 
 const schema = new Schema<env.CashMovement>({
   supplier: { type: Schema.Types.ObjectId, required: true, ref: 'User', index: true },
   session: { type: Schema.Types.ObjectId, required: true, ref: 'CashSession', index: true },
+  // GA #9 slice 3 - branch of the session this movement landed in,
+  // stamped centrally below (cashSessionLocation) so every creator
+  // (manual, ledger, expense, transfer, journal-out) agrees.
+  location: { type: Schema.Types.ObjectId, ref: 'Location', index: true },
   account: { type: String, required: true, enum: Object.values(bookcarsTypes.CashAccountType) },
   currency: { type: String, required: true, uppercase: true, minlength: 3, maxlength: 3 },
   date: { type: Date, required: true, index: true },
@@ -47,5 +52,28 @@ const schema = new Schema<env.CashMovement>({
 schema.index({ idempotencyKey: 1 }, { unique: true, sparse: true })
 schema.index({ supplier: 1, account: 1, date: -1 })
 schema.index({ session: 1, date: 1 })
+
+// GA #9 slice 3 - stamp the branch from the session when the
+// creator did not set it. Fail-open: a stamp lookup error must
+// never block money that already moved from being recorded; the
+// session gate, not this denormalised field, is the access truth.
+schema.pre('validate', async function stampCashSessionLocation() {
+  if (this.location || !this.session) {
+    return
+  }
+  try {
+    const query = CashSession.findById(this.session).select('location').lean()
+    const dbSession = typeof this.$session === 'function' ? this.$session() : undefined
+    if (dbSession) {
+      query.session(dbSession)
+    }
+    const session = await query
+    if (session?.location) {
+      this.location = session.location
+    }
+  } catch {
+    // see fail-open note above
+  }
+})
 
 export default model<env.CashMovement>('CashMovement', schema)

@@ -3587,6 +3587,8 @@ export interface AgentKpis {
 export interface CashSession {
   _id?: string
   supplier: string | User
+  // GA #9 slice 3 - branch drawer; absent = legacy agency-wide.
+  location?: string | Location
   account: CashAccountType
   currency: string
   openedAt: Date
@@ -3623,6 +3625,8 @@ export interface CashMovement {
   _id?: string
   supplier: string | User
   session: string | CashSession
+  // GA #9 slice 3 - branch of the session (stamped from it).
+  location?: string | Location
   account: CashAccountType
   currency: string
   date: Date
@@ -3666,6 +3670,10 @@ export interface OpenCashSessionPayload {
   // from the chained balance requires openingDifferenceReason.
   openingBalance?: number
   openingDifferenceReason?: string
+  // GA #9 slice 3 - branch drawer to open. Branch-scoped staff
+  // default to their single branch and must name one when scoped
+  // to several; omitted for unscoped staff = legacy agency-wide.
+  locationId?: string
 }
 
 export interface CreateCashMovementPayload {

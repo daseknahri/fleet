@@ -496,6 +496,43 @@ export const bookingInLocationScope = (
 }
 
 /**
+ * GA #9 slice 3 - a cash session belongs to a branch only when its
+ * location is in scope. A legacy session with no location is the
+ * agency-wide drawer (every branch's cash mixed), so scoped staff
+ * are out of scope for it; unscoped/owner contexts keep pre-#9
+ * behaviour. Callers answer 404, never leaking existence.
+ */
+export const sessionInLocationScope = (
+  context: AgencyContext | null | undefined,
+  location: LocationRef,
+): boolean => {
+  const scope = locationScope(context)
+  if (!scope) {
+    return true
+  }
+  return scope.includes(locationRefId(location))
+}
+
+/**
+ * GA #9 slice 3 - the booking branch-scope clause shared by the
+ * dashboard queue, calendar and booking picker (slice 2 inlined the
+ * same clause in the booking list). Null when unscoped, so those
+ * queries stay byte-unchanged for owner/unscoped staff.
+ */
+export const bookingLocationScopeClause = (
+  context: AgencyContext | null | undefined,
+): Record<string, unknown> | null => {
+  const scope = locationScope(context)
+  if (!scope) {
+    return null
+  }
+  const scopeIds = scope
+    .filter((id) => mongoose.isValidObjectId(id))
+    .map((id) => new mongoose.Types.ObjectId(id))
+  return { $or: [{ pickupLocation: { $in: scopeIds } }, { dropOffLocation: { $in: scopeIds } }] }
+}
+
+/**
  * R5 roles (gap-hunt #7) - Mechanic expense cap. The mechanic
  * records workshop bills (oil, parts, small repairs) but a single
  * expense or expense payment above this ceiling is a manager /

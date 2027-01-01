@@ -10,7 +10,7 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { tDefault } from '../lang/i18n'
 import { sendApiError, tForRequest } from '../utils/apiError'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, bookingLocationScopeClause } from '../utils/agencyAuthorization'
 import { parseDateRange } from '../utils/casablancaDate'
 import { notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
 import { resolveScheduleDue } from '../utils/maintenanceSchedule'
@@ -102,7 +102,11 @@ export const getCalendarBookings = async (req: Request, res: Response) => {
       dropOffLocationId: body.dropOffLocation ? new mongoose.Types.ObjectId(body.dropOffLocation) : undefined,
       keyword,
       keywordId: keyword && helper.isValidObjectId(keyword) ? new mongoose.Types.ObjectId(keyword) : undefined,
-      extraClauses: [notTemporaryBookingFilter()],
+      // GA #9 slice 3 - calendar confined to the staff branch scope.
+      extraClauses: [
+        notTemporaryBookingFilter(),
+        ...(bookingLocationScopeClause(req.agency) ? [bookingLocationScopeClause(req.agency) as Record<string, unknown>] : []),
+      ],
     })
     const data = await Booking.aggregate(pipeline as unknown as mongoose.PipelineStage[])
     const bookings = (data[0]?.rows || []) as bookcarsTypes.CalendarBooking[]

@@ -2182,6 +2182,8 @@ export interface Fine extends Document {
 /** Cash session document. */
 export interface CashSession extends Document {
   supplier: Types.ObjectId
+  // GA #9 slice 3 - branch drawer; absent = legacy agency-wide.
+  location?: Types.ObjectId
   account: bookcarsTypes.CashAccountType
   currency: string
   openedAt: Date
@@ -2218,6 +2220,8 @@ export interface CashSession extends Document {
 export interface CashMovement extends Document {
   supplier: Types.ObjectId
   session: Types.ObjectId
+  // GA #9 slice 3 - branch of the session (stamped from it).
+  location?: Types.ObjectId
   account: bookcarsTypes.CashAccountType
   currency: string
   date: Date

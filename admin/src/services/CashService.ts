@@ -16,7 +16,7 @@ export const current = (account = bookcarsTypes.CashAccountType.Cash, supplier?:
 
 // F6 / W3 C-1 — the previous counted close for the open-session
 // dialog: the chained opening balance (null on a first session).
-export const previousClose = (account = bookcarsTypes.CashAccountType.Cash, supplier?: string): Promise<{ sessionId: string, countedClosingBalance: number, closedAt: string, currency: string } | null> => axiosInstance.get('/api/cash/sessions/previous-close', { params: { account, ...(supplier ? { supplier } : {}) }, withCredentials: true }).then((res) => res.data)
+export const previousClose = (account = bookcarsTypes.CashAccountType.Cash, supplier?: string, locationId?: string): Promise<{ sessionId: string, countedClosingBalance: number, closedAt: string, currency: string } | null> => axiosInstance.get('/api/cash/sessions/previous-close', { params: { account, ...(supplier ? { supplier } : {}), ...(locationId ? { locationId } : {}) }, withCredentials: true }).then((res) => res.data)
 export const open = (data: bookcarsTypes.OpenCashSessionPayload): Promise<bookcarsTypes.CashSession> => axiosInstance.post('/api/cash/sessions', data, { withCredentials: true }).then((res) => res.data)
 export interface ListMovementsParams {
   page?: number

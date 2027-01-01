@@ -9,7 +9,7 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { tDefault } from '../lang/i18n'
 import { sendApiError, tForRequest } from '../utils/apiError'
-import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, bookingLocationScopeClause, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { casablancaDayBounds, casablancaDayBoundsShifted } from '../utils/casablancaDate'
 import { effectivePaymentDueBy } from '../utils/paymentDue'
 import { getContractReceivables } from '../utils/contractReceivable'
@@ -110,8 +110,12 @@ export const getDashboardQueue = async (req: Request, res: Response) => {
     const [tomorrowStart, tomorrowEnd] = casablancaDayBoundsShifted(now, 1)
     const [, returnsHorizon] = casablancaDayBoundsShifted(now, 3)
 
+    // GA #9 slice 3 - branch-scoped staff queues only carry their
+    // branch's bookings (pickup or drop-off), like the booking list.
+    const branchClause = bookingLocationScopeClause(req.agency)
     const live: Record<string, unknown> = {
       deletedAt: null,
+      ...(branchClause || {}),
       status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
       lifecycle: { $ne: bookcarsTypes.ContractLifecycle.Cancelled },
       ...(adminAggregate ? {} : { supplier: { $in: suppliers } }),

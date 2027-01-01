@@ -5,6 +5,7 @@ import * as env from '../config/env.config'
 import Booking from '../models/Booking'
 import RentalPayment from '../models/RentalPayment'
 import CashSession from '../models/CashSession'
+import { findOpenCashSession } from './cashSessionLocation'
 import CashMovement from '../models/CashMovement'
 import Car from '../models/Car'
 import { currencyExponent, formatProviderAmount, toMinorUnits } from './paymentAmount'
@@ -362,17 +363,14 @@ export const linkLedgerCashPayment = async (
       account: bookcarsTypes.CashAccountType.Cash,
       status: bookcarsTypes.CashSessionStatus.Open,
     })
-    : await (async () => {
-      const q = CashSession.findOne({
-        supplier: payment.supplier,
-        account: bookcarsTypes.CashAccountType.Cash,
-        status: bookcarsTypes.CashSessionStatus.Open,
-      }).sort({ openedAt: -1 })
-      if (dbSession) {
-        q.session(dbSession)
-      }
-      return q
-    })()
+    // GA #9 slice 3 - land in the booking branch's drawer (or the
+    // legacy agency-wide one), never another branch's.
+    : await findOpenCashSession({
+      supplier: payment.supplier,
+      account: bookcarsTypes.CashAccountType.Cash,
+      bookingId: payment.booking,
+      dbSession,
+    })
   if (!cashSession) {
     logger.error(`[ledger.linkLedgerCashPayment] No open cash session for supplier ${payment.supplier.toString()}; cash payment ${payment._id.toString()} posted unlinked`)
     return null
@@ -475,17 +473,13 @@ export const linkLedgerBankPayment = async (
       account: bookcarsTypes.CashAccountType.Bank,
       status: bookcarsTypes.CashSessionStatus.Open,
     })
-    : await (async () => {
-      const q = CashSession.findOne({
-        supplier: payment.supplier,
-        account: bookcarsTypes.CashAccountType.Bank,
-        status: bookcarsTypes.CashSessionStatus.Open,
-      }).sort({ openedAt: -1 })
-      if (dbSession) {
-        q.session(dbSession)
-      }
-      return q
-    })()
+    // GA #9 slice 3 - same branch preference as the cash link.
+    : await findOpenCashSession({
+      supplier: payment.supplier,
+      account: bookcarsTypes.CashAccountType.Bank,
+      bookingId: payment.booking,
+      dbSession,
+    })
   if (!bankSession) {
     logger.error(`[ledger.linkLedgerBankPayment] No open bank session for supplier ${payment.supplier.toString()}; bank payment ${payment._id.toString()} posted unlinked`)
     return null
@@ -608,15 +602,15 @@ const linkReversalCashMovement = async (
     openSessionQuery.session(dbSession)
   }
   const openSession = openSessionQuery ? await openSessionQuery : null
-  const targetQuery = CashSession.findOne({
+  // GA #9 slice 3 - fallback prefers the original movement's
+  // branch drawer, then legacy; never another branch's.
+  const target = openSession || await findOpenCashSession({
     supplier: original.supplier,
     account: bookcarsTypes.CashAccountType.Cash,
-    status: bookcarsTypes.CashSessionStatus.Open,
-  }).sort({ openedAt: -1 })
-  if (dbSession) {
-    targetQuery.session(dbSession)
-  }
-  const target = openSession || await targetQuery
+    preferredLocationId: originalMovement?.location?.toString(),
+    bookingId: originalMovement?.location ? undefined : original.booking,
+    dbSession,
+  })
   // GH-33 - the fallback is a heuristic, not a true link: the reversal's
   // compensating movement lands in the latest open session, which may not
   // be the session that took the money. Log it loudly so the attribution
@@ -698,15 +692,13 @@ const linkReversalBankMovement = async (
     openSessionQuery.session(dbSession)
   }
   const openSession = openSessionQuery ? await openSessionQuery : null
-  const targetQuery = CashSession.findOne({
+  const target = openSession || await findOpenCashSession({
     supplier: original.supplier,
     account: bookcarsTypes.CashAccountType.Bank,
-    status: bookcarsTypes.CashSessionStatus.Open,
-  }).sort({ openedAt: -1 })
-  if (dbSession) {
-    targetQuery.session(dbSession)
-  }
-  const target = openSession || await targetQuery
+    preferredLocationId: originalMovement?.location?.toString(),
+    bookingId: originalMovement?.location ? undefined : original.booking,
+    dbSession,
+  })
   // GH-33 - the fallback is a heuristic, not a true link: the reversal's
   // compensating movement lands in the latest open session, which may not
   // be the session that took the money. Log it loudly so the attribution

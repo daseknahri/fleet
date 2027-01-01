@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
+import { findOpenCashSession } from './cashSessionLocation'
 
 /**
  * Full-proc Track B 2026-12-25 — journal truth for money-out paths that
@@ -59,12 +60,11 @@ const accountFor = (method: string): bookcarsTypes.CashAccountType => (
 /** Pre-flight: cash needs an open session before any ledger row is written. */
 export const assertJournalOutPossible = async (input: Pick<JournalOutInput, 'supplier' | 'currency' | 'method'>): Promise<void> => {
   if (input.method !== bookcarsTypes.RentalPaymentMethod.Cash) return
-  const session = await CashSession.findOne({
+  const session = await findOpenCashSession({
     supplier: input.supplier,
     account: bookcarsTypes.CashAccountType.Cash,
-    status: bookcarsTypes.CashSessionStatus.Open,
-    currency: input.currency.toUpperCase(),
-  }).select('_id').lean()
+    currency: input.currency,
+  })
   if (!session) {
     throw new JournalOutError('NO_CASH_SESSION', 'NO_CASH_SESSION: No cash session is open. Open a cash session first, then record this payment so the drawer stays true.')
   }
@@ -79,12 +79,13 @@ export const postJournalOut = async (input: JournalOutInput): Promise<{ linked: 
   }).select('_id status').lean()
   if (existing) return { linked: true, movementId: existing._id.toString(), status: existing.status === 'pending' ? 'pending' : 'confirmed' }
   const account = accountFor(input.method)
-  const session = await CashSession.findOne({
+  // GA #9 slice 3 - legacy/single drawer only; ambiguous branch
+  // drawers refuse (cash) instead of guessing a branch.
+  const session = await findOpenCashSession({
     supplier: input.supplier,
     account,
-    status: bookcarsTypes.CashSessionStatus.Open,
-    currency: input.currency.toUpperCase(),
-  }).sort({ openedAt: -1 })
+    currency: input.currency,
+  })
   if (!session) {
     if (account === bookcarsTypes.CashAccountType.Cash) {
       throw new JournalOutError('NO_CASH_SESSION', 'NO_CASH_SESSION: No cash session is open. Open a cash session first, then record this payment so the drawer stays true.')

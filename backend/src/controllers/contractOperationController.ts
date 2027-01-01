@@ -10,6 +10,7 @@ import Booking from '../models/Booking'
 import ClientCredit from '../models/ClientCredit'
 import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
+import { findOpenCashSession } from '../utils/cashSessionLocation'
 import ContractInspection from '../models/ContractInspection'
 import InspectionMediaUpload from '../models/InspectionMediaUpload'
 import ContractCharge from '../models/ContractCharge'
@@ -2110,11 +2111,12 @@ const postDepositSettlement = async (
       continue
     }
     const account = method === bookcarsTypes.RentalPaymentMethod.Cash ? bookcarsTypes.CashAccountType.Cash : bookcarsTypes.CashAccountType.Bank
-    const openSessionQuery = CashSession.findOne({ supplier: booking.supplier, account, status: bookcarsTypes.CashSessionStatus.Open }).select('_id').lean()
-    if (session) {
-      openSessionQuery.session(session)
-    }
-    if (!(await openSessionQuery)) {
+    // GA #9 slice 3 - the return needs THIS booking branch's drawer
+    // (or legacy), not any branch's open session.
+    const openSession = await findOpenCashSession({
+      supplier: booking.supplier, account, bookingId: booking._id, dbSession: session || undefined,
+    })
+    if (!openSession) {
       throw new Error(method === bookcarsTypes.RentalPaymentMethod.Cash
         ? 'DEPOSIT_SETTLEMENT_NO_CASH_SESSION: The settlement returns cash, but no cash session is open. Open a cash session first, then complete.'
         : 'DEPOSIT_SETTLEMENT_NO_BANK_SESSION: The settlement returns a wire transfer, but no bank session is open. Open a bank session first, then complete.')

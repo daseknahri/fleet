@@ -9,7 +9,7 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { tDefault } from '../lang/i18n'
 import { sendApiError, tForRequest } from '../utils/apiError'
-import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, bookingLocationScopeClause, hasAgencyPermission, locationScope } from '../utils/agencyAuthorization'
 import { getContractReceivables } from '../utils/contractReceivable'
 import { maskMoneyForRole } from '../utils/moneyMasking'
 import { notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
@@ -212,12 +212,15 @@ export const getBookingPicker = async (req: Request, res: Response) => {
     }
     const adminAggregate = sessionUser.type === bookcarsTypes.UserType.Admin && suppliers.length === 0
 
+    // GA #9 slice 3 - picker confined to the staff branch scope
+    // (in $and: the keyword search owns match.$or below).
+    const branchClause = bookingLocationScopeClause(req.agency)
     const match: Record<string, unknown> = {
       deletedAt: null,
       // Same live-row definition as getBookings: Void checkout
       // placeholders (expireAt set) never enter the picker; a
       // pay-later Pending hold carrying expireAt stays.
-      $and: [notTemporaryBookingFilter()],
+      $and: [notTemporaryBookingFilter(), ...(branchClause ? [branchClause] : [])],
       ...(adminAggregate ? {} : { supplier: { $in: suppliers } }),
       ...(Array.isArray(body.statuses) && body.statuses.length > 0
         ? { status: { $in: body.statuses } }
@@ -258,6 +261,8 @@ export const getBookingPicker = async (req: Request, res: Response) => {
         }).select('_id').sort({ fullName: 1, _id: 1 }).limit(SEARCH_ID_LIMIT).lean(),
         Car.find({
           ...(adminAggregate ? {} : { supplier: { $in: suppliers } }),
+          // GA #9 slice 3 - car search only matches scoped branches' cars.
+          ...(locationScope(req.agency) ? { locations: { $in: (locationScope(req.agency) as string[]).map((id) => new mongoose.Types.ObjectId(id)) } } : {}),
           $or: [
             { name: patterns.text },
             { licensePlate: patterns.text },

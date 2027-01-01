@@ -3,6 +3,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
+import { findOpenCashSession } from './cashSessionLocation'
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import { normalizeLedgerAmount } from './ledger'
@@ -93,15 +94,17 @@ export const linkExpensePaymentToBank = async (
       account: bookcarsTypes.CashAccountType.Bank,
       status: bookcarsTypes.CashSessionStatus.Open,
     })
-    : CashSession.findOne({
-      supplier: payment.supplier,
-      account: bookcarsTypes.CashAccountType.Bank,
-      status: bookcarsTypes.CashSessionStatus.Open,
-    }).sort({ openedAt: -1 })
-  if (dbSession) {
+    : null
+  if (dbSession && sessionQuery) {
     sessionQuery.session(dbSession)
   }
-  const bankSession = await sessionQuery
+  // GA #9 slice 3 - no branch known for an expense: legacy drawer,
+  // else the single open drawer, else unlinked (never guess a branch).
+  const bankSession = sessionQuery ? await sessionQuery : await findOpenCashSession({
+    supplier: payment.supplier,
+    account: bookcarsTypes.CashAccountType.Bank,
+    dbSession,
+  })
   if (!bankSession) {
     logger.error(`[expensePayment.linkExpensePaymentToBank] No open bank session for supplier ${payment.supplier.toString()}; expense payment ${payment._id.toString()} recorded unlinked`)
     return null
@@ -160,15 +163,15 @@ export const linkExpensePaymentToCash = async (
       account: bookcarsTypes.CashAccountType.Cash,
       status: bookcarsTypes.CashSessionStatus.Open,
     })
-    : CashSession.findOne({
-      supplier: payment.supplier,
-      account: bookcarsTypes.CashAccountType.Cash,
-      status: bookcarsTypes.CashSessionStatus.Open,
-    }).sort({ openedAt: -1 })
-  if (dbSession) {
+    : null
+  if (dbSession && sessionQuery) {
     sessionQuery.session(dbSession)
   }
-  const cashSession = await sessionQuery
+  const cashSession = sessionQuery ? await sessionQuery : await findOpenCashSession({
+    supplier: payment.supplier,
+    account: bookcarsTypes.CashAccountType.Cash,
+    dbSession,
+  })
   if (!cashSession) {
     logger.error(`[expensePayment.linkExpensePaymentToCash] No open cash session for supplier ${payment.supplier.toString()}; expense payment ${payment._id.toString()} recorded unlinked`)
     return null
@@ -232,12 +235,13 @@ export const reverseExpensePaymentMovement = async (
     status: bookcarsTypes.CashSessionStatus.Open,
   })
   if (!session) {
-    session = await CashSession.findOne({
+    // GA #9 slice 3 - compensating In prefers the original branch.
+    session = (await findOpenCashSession({
       supplier: payment.supplier,
       account: original.account,
       currency: original.currency,
-      status: bookcarsTypes.CashSessionStatus.Open,
-    }).sort({ openedAt: -1 })
+      preferredLocationId: original.location?.toString(),
+    })) || null
   }
   if (!session) {
     return 'no-session'
