@@ -560,8 +560,8 @@ const Car = ({
               <div className="reserved-periods-title">{strings.RESERVED_PERIODS_TITLE}</div>
               <p className="reserved-periods-help">{strings.RESERVED_PERIODS_HELP}</p>
               <ul className="reserved-periods-list">
-                {reservedPeriods.slice(0, 5).map((period) => (
-                  <li key={`${period.from}-${period.to}`} className="reserved-periods-item">
+                {reservedPeriods.slice(0, 5).map((period, index) => (
+                  <li key={`${period.from}-${period.to}-${index}`} className="reserved-periods-item">
                     {`${new Date(period.from).toLocaleDateString(language)} - ${new Date(period.to).toLocaleDateString(language)}`}
                   </li>
                 ))}

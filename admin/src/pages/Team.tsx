@@ -564,9 +564,19 @@ const Team = () => {
             </DialogActions>
           </Dialog>
 
-          <Dialog open={exceptionsTarget !== null} onClose={() => !saving && setExceptionsTarget(null)} fullWidth maxWidth="sm">
-            <DialogTitle>{strings.EXCEPTIONS}</DialogTitle>
-            <DialogContent className="agency-team__form">
+          {/* D1: shell chrome (floating pills/bottom nav/header, z 1398-1400)
+              sat above the MUI dialog (z 1300), covering title + save at 390.
+              Raise this dialog, cap paper to the viewport, scroll content. */}
+          <Dialog
+            open={exceptionsTarget !== null}
+            onClose={() => !saving && setExceptionsTarget(null)}
+            fullWidth
+            maxWidth="sm"
+            sx={{ zIndex: 1403 }}
+            slotProps={{ paper: { sx: { maxHeight: 'calc(100dvh - 32px)' } } }}
+          >
+            <DialogTitle sx={{ flexShrink: 0 }}>{strings.EXCEPTIONS}</DialogTitle>
+            <DialogContent className="agency-team__form" sx={{ overflowY: 'auto', minHeight: 0 }}>
               <Typography variant="body2" color="text.secondary">{strings.EXCEPTIONS_HINT}</Typography>
               <Typography variant="subtitle2" sx={{ mt: 2 }}>{strings.GRANT}</Typography>
               {EXCEPTION_PERMISSIONS.map((permission) => (
@@ -609,7 +619,7 @@ const Team = () => {
                 />
               ))}
             </DialogContent>
-            <DialogActions>
+            <DialogActions sx={{ flexShrink: 0 }}>
               <Button onClick={() => setExceptionsTarget(null)} disabled={saving}>{strings.CANCEL}</Button>
               <Button variant="contained" onClick={handleSaveExceptions} disabled={saving}>
                 {strings.SAVE}

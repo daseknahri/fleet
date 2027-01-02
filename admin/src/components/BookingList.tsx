@@ -140,7 +140,7 @@ const BookingList = ({
         : null
     return (
       <div className="booking-money-strip">
-        <span>{`${strings.MONEY_PAID} ${fmt(summary.paid)}/${fmt(summary.contractTotal)}`}</span>
+        <span>{strings.MONEY_PAID} <bdi dir="ltr">{`${fmt(summary.paid)}/${fmt(summary.contractTotal)}`}</bdi></span>
         {!dead && summary.remaining > 0.005 && (
           <span className="booking-money-strip__remaining">{`${strings.MONEY_REMAINING} ${fmt(summary.remaining)}`}</span>
         )}
@@ -150,7 +150,7 @@ const BookingList = ({
         {!dead && summary.overpaid > 0.005 && (
           <span className="booking-money-strip__overpaid">{`${strings.MONEY_OVERPAID} ${fmt(summary.overpaid)}`}</span>
         )}
-        {commission && <span>{`${strings.MONEY_COMMISSION} ${commission}`}</span>}
+        {commission && <span>{strings.MONEY_COMMISSION} <bdi dir="ltr">{commission}</bdi></span>}
         {summary.cautionHeld > 0.005 && (
           <span>{`${strings.MONEY_CAUTION_HELD} ${fmt(summary.cautionHeld)}`}</span>
         )}

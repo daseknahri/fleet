@@ -1051,13 +1051,13 @@ const Dashboard = () => {
         <Typography className="agency-dashboard__metric-label">{strings.AVAILABLE_CARS}</Typography>
         {summaryMode ? blockBody(summaryBlock.status, () => void loadSummary(), (
           <>
-            <Typography component="p" className="agency-dashboard__metric-value">{`${summaryBlock.data?.fleet?.available ?? 0} / ${summaryBlock.data?.fleet?.total ?? 0}`}</Typography>
+            <Typography component="p" className="agency-dashboard__metric-value"><bdi dir="ltr">{`${summaryBlock.data?.fleet?.available ?? 0} / ${summaryBlock.data?.fleet?.total ?? 0}`}</bdi></Typography>
             <Typography className="agency-dashboard__metric-detail">{`${summaryBlock.data?.fleet?.onRent ?? 0} ${strings.ON_RENT}`}</Typography>
             <Typography className="agency-dashboard__metric-detail">{strings.READY_TO_RENT}</Typography>
           </>
         )) : blockBody(carsBlock.status, () => void loadCars(supplierIdsRef.current), (
           <>
-            <Typography component="p" className="agency-dashboard__metric-value">{`${availableCars} / ${carsBlock.data.length}`}</Typography>
+            <Typography component="p" className="agency-dashboard__metric-value"><bdi dir="ltr">{`${availableCars} / ${carsBlock.data.length}`}</bdi></Typography>
             <Typography className="agency-dashboard__metric-detail">{`${onRentCars} ${strings.ON_RENT}`}</Typography>
             <Typography className="agency-dashboard__metric-detail">{strings.READY_TO_RENT}</Typography>
             {partialChip(carsBlock.partial)}

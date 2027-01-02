@@ -165,7 +165,7 @@ const Billing = () => {
                 <div className="commercial-row" key={invoice._id}>
                   <span className="label">{invoice.number} · {statusLabel(invoice.status)}</span>
                   <span className="value">
-                    {fmtMoney(invoice.paidAmount, invoice.currency)} / {fmtMoney(invoice.totalAmount, invoice.currency)}
+                    <bdi dir="ltr">{fmtMoney(invoice.paidAmount, invoice.currency)} / {fmtMoney(invoice.totalAmount, invoice.currency)}</bdi>
                     {' · '}{strings.DUE} {fmtDate(invoice.dueAt)}
                   </span>
                 </div>

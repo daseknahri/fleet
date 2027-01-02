@@ -456,7 +456,7 @@ const Reports = () => {
                 ))}
             </Box>
             <Box sx={{ width: '100%' }}>
-              {report.foreignTotals?.length ? <Typography>{strings.FOREIGN_TOTALS.replace('{list}', report.foreignTotals.map((f) => `${f.currency} ${f.collectedTrue}/${f.contractAmount}`).join(' · '))}</Typography> : null}
+              {report.foreignTotals?.length ? <Typography>{strings.FOREIGN_TOTALS.replace('{list}', report.foreignTotals.map((f) => `${f.currency} \u2066${f.collectedTrue}/${f.contractAmount}\u2069`).join(' · '))}</Typography> : null}
               <Typography>{strings.CONTRACTS}: {value('contracts')} · {strings.INVOICES}: {value('invoiceCount')} · {strings.PAID_EXPENSES}: {money(value('paidExpenses'))} · {strings.NET_ACCRUED}: {money(value('accruedMarginTrue'))} · {report.timezone} · v{report.metricDictionaryVersion}</Typography>
             </Box>
           </Box>
@@ -566,7 +566,7 @@ const Reports = () => {
                           {!drill ? <CircularProgress size={18} /> : (
                             <Box>
                               <Typography>
-                                {strings.DRILL_BOOKINGS}: {drill.bookings.map((b) => `${b.reference || b.id.slice(-8)} (${bMoney(b.contractAmount)} / ${bMoney(b.collected)} / ${bMoney(b.remaining)})`).join(' · ') || strings.DRILL_EMPTY}
+                                {strings.DRILL_BOOKINGS}: {drill.bookings.map((b) => `${b.reference || b.id.slice(-8)} (\u2066${bMoney(b.contractAmount)} / ${bMoney(b.collected)} / ${bMoney(b.remaining)}\u2069)`).join(' · ') || strings.DRILL_EMPTY}
                               </Typography>
                               <Typography>
                                 {strings.DRILL_PAYMENTS}: {drill.payments.map((p) => `${p.id.slice(-8)} (${bMoney(p.amount)})`).join(' · ') || strings.DRILL_EMPTY}
@@ -597,7 +597,7 @@ const Reports = () => {
           )}
           {builderResult && (
             <Typography sx={{ mt: 1 }}>
-              {strings.COLLECTED_FORMULA} · {strings.PAID_EXPENSES}: {bMoney(builderResult.totals.paidExpenses)} · {strings.NET_ACCRUED}: {bMoney(builderResult.totals.netAccruedTrue ?? builderResult.totals.netAccrued)}{builderResult.foreignTotals?.length ? ` · ${strings.FOREIGN_TOTALS.replace('{list}', builderResult.foreignTotals.map((f) => `${f.currency} ${f.collectedTrue}/${f.contractAmount}`).join(' · '))}` : ''}{builderResult.totals.trashedCollected ? ` · ${strings.TRASHED_EXCLUDED.replace('{amount}', bMoney(builderResult.totals.trashedCollected))}` : ''}
+              {strings.COLLECTED_FORMULA} · {strings.PAID_EXPENSES}: {bMoney(builderResult.totals.paidExpenses)} · {strings.NET_ACCRUED}: {bMoney(builderResult.totals.netAccruedTrue ?? builderResult.totals.netAccrued)}{builderResult.foreignTotals?.length ? ` · ${strings.FOREIGN_TOTALS.replace('{list}', builderResult.foreignTotals.map((f) => `${f.currency} \u2066${f.collectedTrue}/${f.contractAmount}\u2069`).join(' · '))}` : ''}{builderResult.totals.trashedCollected ? ` · ${strings.TRASHED_EXCLUDED.replace('{amount}', bMoney(builderResult.totals.trashedCollected))}` : ''}
             </Typography>
           )}
 
