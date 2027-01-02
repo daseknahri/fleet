@@ -52,10 +52,12 @@ describe('exact shell: Home / Management / Schedule / Settings / Logout', () => 
     }
   })
 
-  test('drawer sections hold 11 management + 19 more-tools rows', () => {
+  test('drawer sections hold 11 management + 20 more-tools rows', () => {
     expect(management.match(/\{ path:/g)).toHaveLength(11)
-    expect(moreTools.match(/\{ path:/g)).toHaveLength(19)
+    expect(moreTools.match(/\{ path:/g)).toHaveLength(20)
     expect(moreTools).toContain("path: '/pricing-catalog'")
+    // #11 public reviews (c01135fe): moderation door in More tools
+    expect(moreTools).toContain("path: '/reviews'")
     expect(header).toContain("path: '/'")
     expect(header).toContain("path: '/calendar'")
     expect(header).toContain("path: '/settings'")

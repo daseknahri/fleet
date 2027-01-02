@@ -380,8 +380,8 @@ const buildDueItems = async (
       const periodAmount = expense ? Number(expense.amount || def.amount) : def.amount
       const remainingAmount = round2(Math.max(0, periodAmount - paidAmount))
       const inMonth = occ.dueDate >= range.start && occ.dueDate < range.end
-      const inAdvance = occ.dueDate > now && occ.dueDate <= advance30
-      if (!inMonth && !inAdvance && remainingAmount <= 0.005) {
+      // Advance-30 is unpaid visibility only: a paid advance occurrence must not leak into an unrelated (e.g. next-year) month view and shadow that month's unpaid occurrence.
+      if (!inMonth && remainingAmount <= 0.005) {
         continue
       }
       items.push({

@@ -911,8 +911,8 @@ describe('R13-CX-01 — getFrontendCars attaches oneWayFee per car', () => {
     const payload: bookcarsTypes.GetCarsPayload = {
       suppliers: [SUPPLIER2_ID],
       pickupLocation: LOCATION2_ID,
-      from: new Date(2027, 0, 1),
-      to: new Date(2027, 1, 1),
+      from: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      to: new Date(Date.now() + 37 * 24 * 60 * 60 * 1000),
     }
     let res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
@@ -959,8 +959,8 @@ describe('R13-CX-07 — getFrontendCars sorts server-side', () => {
   const basePayload = (): bookcarsTypes.GetCarsPayload => ({
     suppliers: [SUPPLIER2_ID],
     pickupLocation: LOCATION2_ID,
-    from: new Date(2027, 0, 1),
-    to: new Date(2027, 1, 1),
+    from: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    to: new Date(Date.now() + 37 * 24 * 60 * 60 * 1000),
   })
   const mkProbe = (overrides: object) => new Car({
     name: 'Sort Probe',
@@ -1091,8 +1091,8 @@ describe('POST /api/frontend-cars/:page/:size', () => {
       fuelPolicy: [bookcarsTypes.FuelPolicy.LikeForLike],
       // C06: the booking window must be in the future - the window
       // enforcement refuses a past window with 400.
-      from: new Date(2027, 0, 1),
-      to: new Date(2027, 1, 1),
+      from: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      to: new Date(Date.now() + 37 * 24 * 60 * 60 * 1000),
     }
     let res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
@@ -1170,7 +1170,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(500)
-    payload.from = new Date(2027, 0, 1)
+    payload.from = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
 
     // test failure (to missing)
     payload.to = undefined
@@ -1178,7 +1178,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(500)
-    payload.to = new Date(2027, 1, 1)
+    payload.to = new Date(Date.now() + 37 * 24 * 60 * 60 * 1000)
 
     // test failure (no payload)
     res = await appRequest(app)

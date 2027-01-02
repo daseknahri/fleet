@@ -431,7 +431,7 @@ describe('R9-03 — early return / update() re-price moves the Draft invoice', (
     const issued = await appRequest(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(issued.status).toBe(200)
     expect(issued.body.total).toBe(3500)
-    expect(issued.body.number).toMatch(/^GA-2026-/)
+    expect(issued.body.number).toMatch(/^GA-\d{4}-/)
   })
 
   it('early return is refused 409 while an invoice is Issued; the contract is untouched', async () => {
@@ -537,7 +537,7 @@ describe('R9-04 — issue() refuses dead Drafts; Draft-void route stamps them', 
     const res = await appRequest(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(res.status).toBe(200)
     expect(res.body.status).toBe(bookcarsTypes.InvoiceStatus.Issued)
-    expect(res.body.number).toMatch(/^GA-2026-/)
+    expect(res.body.number).toMatch(/^GA-\d{4}-/)
   })
 
   it('void-draft route stamps the void; the Draft can no longer be issued or voided again', async () => {

@@ -30,7 +30,8 @@ import User from '../src/models/User'
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 const now = new Date()
 const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-const dueDay = new Date(now.getFullYear(), now.getMonth(), 5, 12)
+// Due today, not day-5: on Jan 2 day-5 is future, the period expense is dated the due date, and the report default range (Jan 1 to now) excludes it - fixture timing, product accrual date correct.
+const dueDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12)
 const iso = (d: Date) => d.toISOString()
 
 let supplier: any
